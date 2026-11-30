@@ -18,6 +18,7 @@
 #include "AreaTrigger.h"
 #include "AreaTriggerAI.h"
 #include "CellImpl.h"
+#include "Conversation.h"
 #include "GameObject.h"
 #include "GameObjectAI.h"
 #include "Log.h"
@@ -76,7 +77,16 @@ enum AzsunaCreatures
     NPC_STELLAGOSA_RIDE         = 90982,
     NPC_ILLIDARI_LEADER_CREDIT  = 112175,
     NPC_SENEGOS_POOL_CREDIT     = 90315,
-    NPC_AGAPANTHUS              = 90543
+    NPC_AGAPANTHUS              = 90543,
+    NPC_AGAPANTHUS_LEAVING      = 90896,
+    NPC_KEEPER_LEAVING_A        = 90897,
+    NPC_KEEPER_LEAVING_B        = 90898
+};
+
+enum AzsunaTexts
+{
+    SAY_AGAPANTHUS_LAST_WHELPLING = 0,      // 90543: the fourth whelpling is revived, badly
+    SAY_AGAPANTHUS_OVERRUN        = 0       // 90896: the player has lifted it
 };
 
 enum AzsunaSpells
@@ -84,8 +94,14 @@ enum AzsunaSpells
     SPELL_SOUL_GEM_TRANSFORM    = 178752,
     SPELL_SCYTHE_BEAM           = 178939,
     SPELL_TOSS_CRYSTAL_MISSILE  = 179913,
-    SPELL_TOSS_CRYSTALS_BAR     = 179916
+    SPELL_TOSS_CRYSTALS_BAR     = 179916,
+    SPELL_SUMMON_AGAPANTHUS     = 180535,
+    SPELL_SUMMON_KEEPER_A       = 180536,
+    SPELL_SUMMON_KEEPER_B       = 180537
 };
+
+// ConversationLine 928-930, Agapanthus's three lines on arrival; the conversation's own id is not in the client's data
+static constexpr uint32 CONVERSATION_AGAPANTHUS_ARRIVAL = 12200001;
 
 static constexpr float SoulGemRadius = 15.0f;
 static constexpr float QuestPollRadius = 30.0f;
@@ -94,6 +110,16 @@ static constexpr Milliseconds SoulCompelTime = 5s;
 static constexpr float SenegosPoolRadius = 20.0f;
 static constexpr Milliseconds WhelplingReviveTime = 2s;
 static constexpr Seconds WhelplingRespawnTime = 30s;
+
+// Agapanthus and her keepers leaving: line and take-off as in a retail video. The end of the flight (up, towards the
+// Whelplands to the north) and the moment the keepers go are estimates.
+static constexpr Milliseconds AgapanthusLineDelay = 600ms;
+static constexpr Milliseconds AgapanthusTakeoffDelay = 4400ms;
+static constexpr Milliseconds KeeperLeaveTime = 8s;
+static constexpr Position AgapanthusSpot = { 647.033f, 6607.35f, 60.271f, 2.15288f };
+static constexpr Position KeeperSpotA = { 647.773f, 6593.84f, 60.2899f, 2.2119f };
+static constexpr Position KeeperSpotB = { 657.635f, 6602.53f, 60.3276f, 2.06744f };
+static constexpr Position AgapanthusFlightEnd = { 665.0f, 6609.0f, 105.0f, 0.0f };
 
 // The quest POIs of The Scythe of Souls
 static constexpr Position AllariAtTheGems = { -156.0f, 6906.0f, 13.5f, 0.0f };
@@ -420,15 +446,80 @@ struct npc_death_of_the_eldest_senegos : public AzsunaQuestPollAI
     }
 };
 
-// 90543 - Agapanthus: "Investigate the visitors" is reaching her
+// 90543 - Agapanthus: "Investigate the visitors" is reaching her, and she speaks to the one who does
 struct npc_agapanthus : public AzsunaQuestPollAI
 {
     npc_agapanthus(Creature* creature) : AzsunaQuestPollAI(creature) { }
 
     void CheckPlayer(Player* player) override
     {
-        if (player->GetQuestStatus(QUEST_AGAPANTHUS) == QUEST_STATUS_INCOMPLETE)
-            player->KilledMonsterCredit(NPC_AGAPANTHUS);
+        if (player->GetQuestStatus(QUEST_AGAPANTHUS) != QUEST_STATUS_INCOMPLETE)
+            return;
+
+        // the credit completes the quest, so she speaks once; a raid group gets no credit, and no lines
+        player->KilledMonsterCredit(NPC_AGAPANTHUS);
+        if (player->GetQuestStatus(QUEST_AGAPANTHUS) != QUEST_STATUS_INCOMPLETE)
+            Conversation::CreateConversation(CONVERSATION_AGAPANTHUS_ARRIVAL, player, *player, player->GetGUID());
+    }
+};
+
+// 90896 - Agapanthus (Their Dying Breaths): the copy that says the last line and flies off. No data names the speaker of
+// the line: it is inferred, as phase 4476 takes 90543 away from the player the moment the quest is complete.
+struct npc_their_dying_breaths_agapanthus_leaving : public ScriptedAI
+{
+    npc_their_dying_breaths_agapanthus_leaving(Creature* creature) : ScriptedAI(creature) { }
+
+    void IsSummonedBy(WorldObject* summoner) override
+    {
+        ObjectGuid playerGuid = summoner->GetGUID();
+        _scheduler.Schedule(AgapanthusLineDelay, [this, playerGuid](TaskContext)
+        {
+            Talk(SAY_AGAPANTHUS_OVERRUN, ObjectAccessor::GetPlayer(*me, playerGuid));
+        });
+        _scheduler.Schedule(AgapanthusTakeoffDelay, [this](TaskContext)
+        {
+            me->SetDisableGravity(true);
+            me->GetMotionMaster()->MovePoint(POINT_FLOWN_OFF, AgapanthusFlightEnd, false);
+        });
+    }
+
+    void MovementInform(uint32 type, uint32 pointId) override
+    {
+        if (type == POINT_MOTION_TYPE && pointId == POINT_FLOWN_OFF)
+            me->DespawnOrUnsummon();
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        _scheduler.Update(diff);
+    }
+
+private:
+    static constexpr uint32 POINT_FLOWN_OFF = 1;
+    TaskScheduler _scheduler;
+};
+
+// 180527 - Create Whelpling (Their Dying Breaths): the Grievously Wounded Whelpling completes the quest, Agapanthus and
+// her keepers give way to the copies of the client's Summon Agapanthus (180535: 90896, with 180536 and 180537 the two
+// keepers, private to the summoner). Those have range 0 and summon at a nearby entry, which this core does not find, so
+// their work is done here: the player's phase is updated and the copies stand where the ones they replace stood.
+class spell_their_dying_breaths_create_whelpling : public SpellScript
+{
+    void HandleLeave()
+    {
+        Player* player = GetCaster()->ToPlayer();
+        if (!player || player->GetQuestStatus(QUEST_THEIR_DYING_BREATHS) != QUEST_STATUS_COMPLETE)
+            return;
+
+        PhasingHandler::OnConditionChange(player);
+        player->SummonCreature(NPC_AGAPANTHUS_LEAVING, AgapanthusSpot, TEMPSUMMON_TIMED_DESPAWN, 60s, 0, SPELL_SUMMON_AGAPANTHUS, player->GetGUID());
+        player->SummonCreature(NPC_KEEPER_LEAVING_A, KeeperSpotA, TEMPSUMMON_TIMED_DESPAWN, KeeperLeaveTime, 0, SPELL_SUMMON_KEEPER_A, player->GetGUID());
+        player->SummonCreature(NPC_KEEPER_LEAVING_B, KeeperSpotB, TEMPSUMMON_TIMED_DESPAWN, KeeperLeaveTime, 0, SPELL_SUMMON_KEEPER_B, player->GetGUID());
+    }
+
+    void Register() override
+    {
+        AfterHit += SpellHitFn(spell_their_dying_breaths_create_whelpling::HandleLeave);
     }
 };
 
@@ -459,10 +550,14 @@ struct npc_their_dying_breaths_whelpling : public ScriptedAI
             if (!reviver || reviver->GetQuestObjectiveData(QUEST_THEIR_DYING_BREATHS, OBJECTIVE_WHELPLINGS_REVIVED) <= revivedBefore)
                 return;
 
-            // the fourth stays: its next click (Create Whelpling, 180527, by the spellclick conditions) lifts it up as
-            // the Grievously Wounded Whelpling
+            // the fourth stays, and Agapanthus speaks of it: its next click (Create Whelpling, 180527, by the spellclick
+            // conditions) lifts it up as the Grievously Wounded Whelpling
             if (reviver->IsQuestObjectiveComplete(QUEST_THEIR_DYING_BREATHS, OBJECTIVE_WHELPLINGS_REVIVED))
+            {
+                if (Creature* agapanthus = me->FindNearestCreature(NPC_AGAPANTHUS, QuestPollRadius))
+                    agapanthus->AI()->Talk(SAY_AGAPANTHUS_LAST_WHELPLING, reviver);
                 return;
+            }
 
             me->DespawnOrUnsummon(0ms, WhelplingRespawnTime);
         });
@@ -2400,6 +2495,8 @@ void AddSC_zone_azsuna()
     RegisterCreatureAI(npc_death_of_the_eldest_senegos);
     RegisterCreatureAI(npc_agapanthus);
     RegisterCreatureAI(npc_their_dying_breaths_whelpling);
+    RegisterCreatureAI(npc_their_dying_breaths_agapanthus_leaving);
+    RegisterSpellScript(spell_their_dying_breaths_create_whelpling);
     RegisterCreatureAI(npc_farondis_escort);
     RegisterCreatureAI(npc_farondis_tidestone_giver);
     RegisterSpellScript(spell_death_of_the_eldest_toss_crystals);
