@@ -80,7 +80,8 @@ enum AzsunaCreatures
     NPC_AGAPANTHUS              = 90543,
     NPC_AGAPANTHUS_LEAVING      = 90896,
     NPC_KEEPER_LEAVING_A        = 90897,
-    NPC_KEEPER_LEAVING_B        = 90898
+    NPC_KEEPER_LEAVING_B        = 90898,
+    NPC_FLASHWYRM               = 107098
 };
 
 enum AzsunaTexts
@@ -97,7 +98,8 @@ enum AzsunaSpells
     SPELL_TOSS_CRYSTALS_BAR     = 179916,
     SPELL_SUMMON_AGAPANTHUS     = 180535,
     SPELL_SUMMON_KEEPER_A       = 180536,
-    SPELL_SUMMON_KEEPER_B       = 180537
+    SPELL_SUMMON_KEEPER_B       = 180537,
+    SPELL_EXCESS_MANA           = 181438
 };
 
 // ConversationLine 928-930, Agapanthus's three lines on arrival; the conversation's own id is not in the client's data
@@ -120,6 +122,9 @@ static constexpr Position AgapanthusSpot = { 647.033f, 6607.35f, 60.271f, 2.1528
 static constexpr Position KeeperSpotA = { 647.773f, 6593.84f, 60.2899f, 2.2119f };
 static constexpr Position KeeperSpotB = { 657.635f, 6602.53f, 60.3276f, 2.06744f };
 static constexpr Position AgapanthusFlightEnd = { 665.0f, 6609.0f, 105.0f, 0.0f };
+
+// from any crystal of the cave to the nearest of its Flashwyrms (an estimate: "a nearby one" is all the sources say)
+static constexpr float FlashwyrmDrawRange = 40.0f;
 
 // The quest POIs of The Scythe of Souls
 static constexpr Position AllariAtTheGems = { -156.0f, 6906.0f, 13.5f, 0.0f };
@@ -521,6 +526,65 @@ class spell_their_dying_breaths_create_whelpling : public SpellScript
     {
         AfterHit += SpellHitFn(spell_their_dying_breaths_create_whelpling::HandleLeave);
     }
+};
+
+// 240267 - Cracked Ley Crystal (Their Dying Breaths): opening one draws the nearest Flashwyrm, one for each player until
+// the crystal is taken (closing the loot window sets the same state again)
+struct go_cracked_ley_crystal : public GameObjectAI
+{
+    go_cracked_ley_crystal(GameObject* go) : GameObjectAI(go) { }
+
+    void OnLootStateChanged(uint32 state, Unit* unit) override
+    {
+        if (state == GO_READY || state == GO_JUST_DEACTIVATED)
+            _openers.clear();
+
+        if (state != GO_ACTIVATED || !unit || !_openers.insert(unit->GetGUID()).second)
+            return;
+
+        // searched from the player: the wyrms are in a phase, the crystal is in none
+        std::list<Creature*> wyrms;
+        unit->GetCreatureListWithEntryInGrid(wyrms, NPC_FLASHWYRM, FlashwyrmDrawRange);
+        wyrms.remove_if([](Creature* wyrm) { return !wyrm->IsAlive() || wyrm->IsInCombat(); });
+        wyrms.sort(Trinity::ObjectDistanceOrderPred(me));
+        if (!wyrms.empty())
+            wyrms.front()->AI()->AttackStart(unit);
+    }
+
+private:
+    GuidSet _openers;
+};
+
+// 107098 - Flashwyrm: neutral (faction 190), in the cave of the crystals
+struct npc_flashwyrm : public ScriptedAI
+{
+    npc_flashwyrm(Creature* creature) : ScriptedAI(creature) { }
+
+    void Reset() override
+    {
+        _scheduler.CancelAll();
+    }
+
+    void JustEngagedWith(Unit* /*who*/) override
+    {
+        // timing is an estimate
+        _scheduler.Schedule(4s, 6s, [this](TaskContext task)
+        {
+            DoCastSelf(SPELL_EXCESS_MANA);
+            task.Repeat(12s, 16s);
+        });
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        if (!UpdateVictim())
+            return;
+
+        _scheduler.Update(diff);
+    }
+
+private:
+    TaskScheduler _scheduler;
 };
 
 // 90880 - Mana-Drained Whelpling (Their Dying Breaths): the click casts Resuscitating (180713), which credits. A revived
@@ -2497,6 +2561,8 @@ void AddSC_zone_azsuna()
     RegisterCreatureAI(npc_their_dying_breaths_whelpling);
     RegisterCreatureAI(npc_their_dying_breaths_agapanthus_leaving);
     RegisterSpellScript(spell_their_dying_breaths_create_whelpling);
+    RegisterGameObjectAI(go_cracked_ley_crystal);
+    RegisterCreatureAI(npc_flashwyrm);
     RegisterCreatureAI(npc_farondis_escort);
     RegisterCreatureAI(npc_farondis_tidestone_giver);
     RegisterSpellScript(spell_death_of_the_eldest_toss_crystals);
