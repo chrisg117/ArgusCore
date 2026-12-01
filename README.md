@@ -23,6 +23,7 @@ What is playable on the `dev` branch. Counts only; details live in the specs.
 |-------|------------|-----------------|
 | Death Knight | Acherus open, campaign through The King Rises | Frost (Blades of the Fallen Prince) |
 | Demon Hunter | Fel Hammer open, campaign slice 1 | Havoc (Twinblades of the Deceiver) |
+| Paladin | Founded, hall not open yet | Retribution (Ashbringer), in progress |
 | Priest | Netherlight Temple entry and mission table | Shadow (Xal'atath) |
 | Warlock | Dreadscar Rift, in progress | Destruction (Scepter of Sargeras), in progress |
 | All other classes | None | None |
