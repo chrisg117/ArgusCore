@@ -112,6 +112,7 @@ static constexpr Milliseconds SoulCompelTime = 5s;
 static constexpr float SenegosPoolRadius = 20.0f;
 static constexpr Milliseconds WhelplingReviveTime = 2s;
 static constexpr Seconds WhelplingRespawnTime = 30s;
+static constexpr Milliseconds WhelplingFallTime = 1500ms;       // the fourth, as in a retail video (an estimate by its frames)
 
 // Agapanthus and her keepers leaving: line and take-off as in a retail video. The end of the flight (up, towards the
 // Whelplands to the north) and the moment the keepers go are estimates.
@@ -484,13 +485,13 @@ struct npc_their_dying_breaths_agapanthus_leaving : public ScriptedAI
         _scheduler.Schedule(AgapanthusTakeoffDelay, [this](TaskContext)
         {
             me->SetDisableGravity(true);
-            me->GetMotionMaster()->MovePoint(POINT_FLOWN_OFF, AgapanthusFlightEnd, false);
+            me->GetMotionMaster()->MoveTakeoff(POINT_FLOWN_OFF, AgapanthusFlightEnd, {}, {}, MovementWalkRunSpeedSelectionMode::ForceRun);
         });
     }
 
     void MovementInform(uint32 type, uint32 pointId) override
     {
-        if (type == POINT_MOTION_TYPE && pointId == POINT_FLOWN_OFF)
+        if (type == EFFECT_MOTION_TYPE && pointId == POINT_FLOWN_OFF)
             me->DespawnOrUnsummon();
     }
 
@@ -614,12 +615,17 @@ struct npc_their_dying_breaths_whelpling : public ScriptedAI
             if (!reviver || reviver->GetQuestObjectiveData(QUEST_THEIR_DYING_BREATHS, OBJECTIVE_WHELPLINGS_REVIVED) <= revivedBefore)
                 return;
 
-            // the fourth stays, and Agapanthus speaks of it: its next click (Create Whelpling, 180527, by the spellclick
-            // conditions) lifts it up as the Grievously Wounded Whelpling
+            // the fourth gets up only to fall down again, and Agapanthus speaks of it: its next click (Create Whelpling,
+            // 180527, by the spellclick conditions) lifts it up as the Grievously Wounded Whelpling
             if (reviver->IsQuestObjectiveComplete(QUEST_THEIR_DYING_BREATHS, OBJECTIVE_WHELPLINGS_REVIVED))
             {
-                if (Creature* agapanthus = me->FindNearestCreature(NPC_AGAPANTHUS, QuestPollRadius))
-                    agapanthus->AI()->Talk(SAY_AGAPANTHUS_LAST_WHELPLING, reviver);
+                me->SetStandState(UNIT_STAND_STATE_STAND);
+                _scheduler.Schedule(WhelplingFallTime, [this, playerGuid](TaskContext)
+                {
+                    me->SetStandState(UNIT_STAND_STATE_DEAD);
+                    if (Creature* agapanthus = me->FindNearestCreature(NPC_AGAPANTHUS, QuestPollRadius))
+                        agapanthus->AI()->Talk(SAY_AGAPANTHUS_LAST_WHELPLING, ObjectAccessor::GetPlayer(*me, playerGuid));
+                });
                 return;
             }
 
