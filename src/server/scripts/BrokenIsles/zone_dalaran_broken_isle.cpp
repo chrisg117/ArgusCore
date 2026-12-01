@@ -68,7 +68,8 @@ enum OrderCampaignDalaranIntro
     SPELL_SUMMON_KORVAS_DH                  = 195286,
     SPELL_SUMMON_RUNETOTEM_DRUID            = 199277,
 
-    NPC_KORVAS_BLOODTHORN_SUMMON            = 99343
+    NPC_KORVAS_BLOODTHORN_SUMMON            = 99343,
+    NPC_MAXWELL_TYROSUS_SUMMON              = 92909
 };
 
 // 224240 - 7.0 Order Campaign - Dalaran Aura
@@ -124,6 +125,11 @@ class spell_dalaran_order_campaign_intro_aura : public AuraScript
             }
             case CLASS_PALADIN:
             {
+                // The aura comes back on every entry into the zone; he stays five minutes and must not stack
+                if (player->FindNearestCreatureWithOptions(100.0f, { .CreatureId = NPC_MAXWELL_TYROSUS_SUMMON, .IgnorePhases = true,
+                    .OwnerGuid = player->GetGUID() }))
+                    break;
+
                 if (player->GetQuestStatus(QUEST_AN_URGENT_GATHERING) == QUEST_STATUS_NONE)
                     player->CastSpell(nullptr, SPELL_SUMMON_MAXWELL_TYROSUS_PALADIN, true);
                 break;
