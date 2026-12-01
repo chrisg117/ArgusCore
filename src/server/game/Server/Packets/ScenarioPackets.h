@@ -60,6 +60,17 @@ public:
     bool ScenarioComplete = false;
 };
 
+class ScenarioSpellsChanged final : public ServerPacket
+{
+public:
+    explicit ScenarioSpellsChanged() : ServerPacket(SMSG_SCENARIO_SPELL_UPDATE) { }
+
+    WorldPacket const* Write() override;
+
+    int32 ScenarioStepID = 0;
+    std::vector<ScenarioSpellUpdate> Spells;
+};
+
 class ScenarioProgressUpdate final : public ServerPacket
 {
 public:

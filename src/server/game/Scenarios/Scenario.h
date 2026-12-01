@@ -74,6 +74,9 @@ class TC_GAME_API Scenario : public CriteriaHandler
         ScenarioStepEntry const* GetFirstStep() const;
         ScenarioStepEntry const* GetLastStep() const;
 
+        // Spells the client offers as buttons in the objective tracker, until the step changes
+        void SetStepSpells(std::vector<uint32> spells);
+
         void SendScenarioState(Player const* player) const;
         void SendBootPlayer(Player const* player) const;
 
@@ -106,6 +109,7 @@ class TC_GAME_API Scenario : public CriteriaHandler
         ObjectGuid const _guid;
         ScenarioStepEntry const* _currentstep;
         std::map<ScenarioStepEntry const*, ScenarioStepState> _stepStates;
+        std::vector<uint32> _stepSpells;
 };
 
 #endif // Scenario_h__

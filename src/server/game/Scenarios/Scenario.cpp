@@ -24,6 +24,7 @@
 #include "ScenarioMgr.h"
 #include "ScenarioPackets.h"
 #include "WorldSession.h"
+#include <algorithm>
 
 Scenario::Scenario(Map* map, ScenarioData const* scenarioData) : _map(map), _data(scenarioData),
     _guid(ObjectGuid::Create<HighGuid::Scenario>(map->GetId(), scenarioData->Entry->ID, map->GenerateLowGuid<HighGuid::Scenario>())),
@@ -98,6 +99,7 @@ void Scenario::CompleteScenario()
 
 void Scenario::SetStep(ScenarioStepEntry const* step)
 {
+    SetStepSpells({ });
     _currentstep = step;
     if (step)
     {
@@ -113,6 +115,25 @@ void Scenario::SetStep(ScenarioStepEntry const* step)
         BuildScenarioStateFor(receiver, &scenarioState);
         receiver->SendDirectMessage(scenarioState.Write());
     });
+}
+
+void Scenario::SetStepSpells(std::vector<uint32> spells)
+{
+    if (!_currentstep || _stepSpells == spells)
+        return;
+
+    // The client only ever adds the spells of a scenario state, it takes this packet to remove one
+    WorldPackets::Scenario::ScenarioSpellsChanged spellsChanged;
+    spellsChanged.ScenarioStepID = _currentstep->ID;
+    for (uint32 oldSpell : _stepSpells)
+        if (std::find(spells.begin(), spells.end(), oldSpell) == spells.end())
+            spellsChanged.Spells.push_back({ oldSpell, false });
+
+    for (uint32 newSpell : spells)
+        spellsChanged.Spells.push_back({ newSpell, true });
+
+    _stepSpells = std::move(spells);
+    SendPacket(spellsChanged.Write());
 }
 
 void Scenario::OnPlayerEnter(Player* player)
@@ -273,6 +294,11 @@ void Scenario::BuildScenarioStateFor(Player const* player, WorldPackets::Scenari
         }
 
         scenarioState->PickedSteps.push_back(state.first->ID);
+    }
+    for (uint32 spellId : _stepSpells)
+    {
+        WorldPackets::Scenario::ScenarioSpellUpdate& spell = scenarioState->Spells.emplace_back();
+        spell.SpellID = spellId;
     }
     scenarioState->ScenarioComplete = IsComplete();
 }
