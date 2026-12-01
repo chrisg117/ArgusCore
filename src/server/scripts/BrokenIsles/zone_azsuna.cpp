@@ -114,15 +114,12 @@ static constexpr Milliseconds WhelplingReviveTime = 2s;
 static constexpr Seconds WhelplingRespawnTime = 30s;
 static constexpr Milliseconds WhelplingFallTime = 1500ms;       // the fourth, as in a retail video (an estimate by its frames)
 
-// Agapanthus and her keepers leaving: line and take-off as in a retail video. The end of the flight (up, towards the
-// Whelplands to the north) and the moment the keepers go are estimates.
+// Agapanthus and her keepers leaving: the line as in a retail video, the moment they go is an estimate
 static constexpr Milliseconds AgapanthusLineDelay = 600ms;
-static constexpr Milliseconds AgapanthusTakeoffDelay = 4400ms;
-static constexpr Milliseconds KeeperLeaveTime = 8s;
+static constexpr Milliseconds AgapanthusLeaveTime = 8s;
 static constexpr Position AgapanthusSpot = { 647.033f, 6607.35f, 60.271f, 2.15288f };
 static constexpr Position KeeperSpotA = { 647.773f, 6593.84f, 60.2899f, 2.2119f };
 static constexpr Position KeeperSpotB = { 657.635f, 6602.53f, 60.3276f, 2.06744f };
-static constexpr Position AgapanthusFlightEnd = { 665.0f, 6609.0f, 105.0f, 0.0f };
 
 // from any crystal of the cave to the nearest of its Flashwyrms (an estimate: "a nearby one" is all the sources say)
 static constexpr float FlashwyrmDrawRange = 40.0f;
@@ -469,8 +466,9 @@ struct npc_agapanthus : public AzsunaQuestPollAI
     }
 };
 
-// 90896 - Agapanthus (Their Dying Breaths): the copy that says the last line and flies off. No data names the speaker of
-// the line: it is inferred, as phase 4476 takes 90543 away from the player the moment the quest is complete.
+// 90896 - Agapanthus (Their Dying Breaths): the copy that says the last line. No data names the speaker of the line: it
+// is inferred, as phase 4476 takes 90543 away from the player the moment the quest is complete. In a retail video she then
+// flies off, which is not done.
 struct npc_their_dying_breaths_agapanthus_leaving : public ScriptedAI
 {
     npc_their_dying_breaths_agapanthus_leaving(Creature* creature) : ScriptedAI(creature) { }
@@ -482,17 +480,6 @@ struct npc_their_dying_breaths_agapanthus_leaving : public ScriptedAI
         {
             Talk(SAY_AGAPANTHUS_OVERRUN, ObjectAccessor::GetPlayer(*me, playerGuid));
         });
-        _scheduler.Schedule(AgapanthusTakeoffDelay, [this](TaskContext)
-        {
-            me->SetDisableGravity(true);
-            me->GetMotionMaster()->MoveTakeoff(POINT_FLOWN_OFF, AgapanthusFlightEnd, {}, {}, MovementWalkRunSpeedSelectionMode::ForceRun);
-        });
-    }
-
-    void MovementInform(uint32 type, uint32 pointId) override
-    {
-        if (type == EFFECT_MOTION_TYPE && pointId == POINT_FLOWN_OFF)
-            me->DespawnOrUnsummon();
     }
 
     void UpdateAI(uint32 diff) override
@@ -501,7 +488,6 @@ struct npc_their_dying_breaths_agapanthus_leaving : public ScriptedAI
     }
 
 private:
-    static constexpr uint32 POINT_FLOWN_OFF = 1;
     TaskScheduler _scheduler;
 };
 
@@ -518,9 +504,9 @@ class spell_their_dying_breaths_create_whelpling : public SpellScript
             return;
 
         PhasingHandler::OnConditionChange(player);
-        player->SummonCreature(NPC_AGAPANTHUS_LEAVING, AgapanthusSpot, TEMPSUMMON_TIMED_DESPAWN, 60s, 0, SPELL_SUMMON_AGAPANTHUS, player->GetGUID());
-        player->SummonCreature(NPC_KEEPER_LEAVING_A, KeeperSpotA, TEMPSUMMON_TIMED_DESPAWN, KeeperLeaveTime, 0, SPELL_SUMMON_KEEPER_A, player->GetGUID());
-        player->SummonCreature(NPC_KEEPER_LEAVING_B, KeeperSpotB, TEMPSUMMON_TIMED_DESPAWN, KeeperLeaveTime, 0, SPELL_SUMMON_KEEPER_B, player->GetGUID());
+        player->SummonCreature(NPC_AGAPANTHUS_LEAVING, AgapanthusSpot, TEMPSUMMON_TIMED_DESPAWN, AgapanthusLeaveTime, 0, SPELL_SUMMON_AGAPANTHUS, player->GetGUID());
+        player->SummonCreature(NPC_KEEPER_LEAVING_A, KeeperSpotA, TEMPSUMMON_TIMED_DESPAWN, AgapanthusLeaveTime, 0, SPELL_SUMMON_KEEPER_A, player->GetGUID());
+        player->SummonCreature(NPC_KEEPER_LEAVING_B, KeeperSpotB, TEMPSUMMON_TIMED_DESPAWN, AgapanthusLeaveTime, 0, SPELL_SUMMON_KEEPER_B, player->GetGUID());
     }
 
     void Register() override
