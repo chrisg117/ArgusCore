@@ -69,6 +69,16 @@ WorldPacket const* ScenarioState::Write()
     return &_worldPacket;
 }
 
+WorldPacket const* ScenarioSpellsChanged::Write()
+{
+    _worldPacket << int32(ScenarioStepID);
+    _worldPacket << Size<uint32>(Spells);
+    for (ScenarioSpellUpdate const& spell : Spells)
+        _worldPacket << spell;
+
+    return &_worldPacket;
+}
+
 WorldPacket const* ScenarioProgressUpdate::Write()
 {
     _worldPacket << CriteriaProgress;

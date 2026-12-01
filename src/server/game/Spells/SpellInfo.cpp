@@ -3455,6 +3455,9 @@ void SpellInfo::_LoadImmunityInfo()
         }
     }
 
+    if (HasAttribute(SPELL_ATTR8_ALLOW_WHILE_CHARMED))
+        _allowedMechanicMask |= (1 << MECHANIC_CHARM);
+
     if (HasAttribute(SPELL_ATTR5_ALLOW_WHILE_CONFUSED))
         _allowedMechanicMask |= (1 << MECHANIC_DISORIENTED);
 
