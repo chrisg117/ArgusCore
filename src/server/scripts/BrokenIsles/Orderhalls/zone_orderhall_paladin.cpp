@@ -17,7 +17,10 @@
 
 #include "ScriptMgr.h"
 #include "DB2Stores.h"
+#include "GameObject.h"
+#include "GameObjectAI.h"
 #include "MotionMaster.h"
+#include "MoveSplineInit.h"
 #include "ObjectAccessor.h"
 #include "Player.h"
 #include "PlayerChoice.h"
@@ -454,6 +457,413 @@ private:
     }
 };
 
+enum AUnitedForceData
+{
+    QUEST_WE_MEET_AT_LIGHTS_HOPE            = 38576,
+    QUEST_WE_MEET_AT_LIGHTS_HOPE_FLIGHT     = 42811,
+    QUEST_WE_MEET_AT_LIGHTS_HOPE_SANCTUM    = 42812,
+    QUEST_A_UNITED_FORCE                    = 38566,
+    QUEST_RISE_CHAMPIONS                    = 39696,
+
+    // quest_objectives.ID
+    OBJECTIVE_WALK_WITH_MAXWELL             = 280781,
+    OBJECTIVE_LIBRAM_SIGNED                 = 278031,
+
+    NPC_MAXWELL_SANCTUM                     = 100031,
+    NPC_MAXWELL_CEREMONY                    = 103479,
+    NPC_LADY_LIADRIN_CEREMONY               = 100239,
+    NPC_VINDICATOR_BOROS_CEREMONY           = 100240,
+
+    SPELL_SECRET_DOOR_CREDIT                = 197423,
+    SPELL_ORDER_FORMED                      = 191544,
+
+    SAY_MAXWELL_NEED_A_LEADER               = 0, // 103479: 94425
+    SAY_MAXWELL_PALADINS_OF_AZEROTH         = 1, // 94426
+    SAY_MAXWELL_MOMENT_OF_SILENCE           = 2, // 98557
+    SAY_MAXWELL_INSCRIBE_YOUR_NAME          = 3, // 101715
+    SAY_MAXWELL_NOBLE_DEEDS                 = 4, // 94427
+    SAY_MAXWELL_STAND_TOGETHER              = 5, // 98559
+    SAY_MAXWELL_SILVER_HAND_REBORN          = 6, // 94428
+    SAY_LIADRIN_STAND_BY_YOU                = 0, // 100239: 98600
+    SAY_BOROS_PLEDGE                        = 0, // 100240: 98602
+    SAY_MAXWELL_MY_LIFE                     = 0, // 90259: 120614
+
+    POINT_LIBRAM                            = 1,
+    POINT_SPEECH                            = 2,
+    POINT_RETURN                            = 3,
+    POINT_KNEEL                             = 4
+};
+
+static constexpr float CeremonyRange = 100.0f;
+static constexpr float CeremonyLeaveRange = 150.0f;
+static constexpr float CeremonyWalkSpeed = 2.5f;
+
+// Down the aisle and up the steps, right of the altar, to the Libram
+static std::array<G3D::Vector3, 9> const CeremonyWalk =
+{ {
+    { 2455.00f, -5433.00f, 48.90f },
+    { 2458.60f, -5435.00f, 47.60f },
+    { 2461.50f, -5437.80f, 46.79f },
+    { 2488.10f, -5462.00f, 46.79f },
+    { 2489.50f, -5463.50f, 46.79f },
+    { 2493.80f, -5467.70f, 48.92f },
+    { 2497.40f, -5471.00f, 48.92f },
+    { 2506.00f, -5479.20f, 51.66f },
+    { 2506.90f, -5480.00f, 51.66f }
+} };
+// To the front of the landing for the speech, and back
+static std::array<G3D::Vector3, 5> const SpeechWalk =
+{ {
+    { 2506.90f, -5480.00f, 51.66f },
+    { 2506.00f, -5479.20f, 51.66f },
+    { 2497.40f, -5471.00f, 48.92f },
+    { 2494.60f, -5468.40f, 48.92f },
+    { 2493.80f, -5467.70f, 48.92f }
+} };
+static std::array<G3D::Vector3, 5> const ReturnWalk =
+{ {
+    { 2493.80f, -5467.70f, 48.92f },
+    { 2494.60f, -5468.40f, 48.92f },
+    { 2497.40f, -5471.00f, 48.92f },
+    { 2506.00f, -5479.20f, 51.66f },
+    { 2506.90f, -5480.00f, 51.66f }
+} };
+
+// Lady Liadrin and Vindicator Boros step out of their pews and kneel before the altar
+struct CeremonyPledger
+{
+    uint32 Entry;
+    Position Seat;
+    std::array<G3D::Vector3, 3> Path;
+};
+static std::array<CeremonyPledger, 2> const CeremonyPledgers =
+{ {
+    { NPC_LADY_LIADRIN_CEREMONY, { 2468.97f, -5472.93f, 47.05f, 5.52f },
+        { { { 2468.97f, -5472.93f, 46.79f }, { 2471.10f, -5474.85f, 46.79f }, { 2481.87f, -5466.20f, 46.79f } } } },
+    { NPC_VINDICATOR_BOROS_CEREMONY, { 2492.36f, -5449.22f, 47.05f, 5.52f },
+        { { { 2492.36f, -5449.22f, 46.79f }, { 2493.84f, -5450.48f, 46.79f }, { 2485.45f, -5462.25f, 46.79f } } } }
+} };
+static constexpr float KneelOrientation = 5.55f;
+
+template <size_t N>
+static void WalkPath(Creature* walker, uint32 pointId, std::array<G3D::Vector3, N> const& points)
+{
+    walker->GetMotionMaster()->LaunchMoveSpline([&points](Movement::MoveSplineInit& init)
+    {
+        Movement::PointsArray path(points.begin(), points.end());
+        init.MovebyPath(path);
+        init.SetWalk(true);
+        init.SetVelocity(CeremonyWalkSpeed);
+    }, pointId, MOTION_PRIORITY_NORMAL, POINT_MOTION_TYPE);
+}
+Position const CeremonyStartPosition = { 2455.0f, -5433.0f, 48.90f, 2.37f };
+Position const LibramPosition = { 2506.9f, -5480.0f, 51.66f, 2.37f };
+
+static bool IsInCeremony(Player const* player)
+{
+    return player->GetQuestStatus(QUEST_A_UNITED_FORCE) == QUEST_STATUS_INCOMPLETE;
+}
+
+// 252662 - Secret Door, in the floor of Light's Hope Chapel
+struct go_lights_hope_secret_door : public GameObjectAI
+{
+    using GameObjectAI::GameObjectAI;
+
+    bool OnGossipHello(Player* player) override
+    {
+        for (uint32 questId : { QUEST_WE_MEET_AT_LIGHTS_HOPE, QUEST_WE_MEET_AT_LIGHTS_HOPE_FLIGHT, QUEST_WE_MEET_AT_LIGHTS_HOPE_SANCTUM })
+        {
+            if (player->GetQuestStatus(questId) == QUEST_STATUS_INCOMPLETE)
+            {
+                player->CastSpell(player, SPELL_SECRET_DOOR_CREDIT, true);
+                break;
+            }
+        }
+
+        return false;
+    }
+
+    // From below, the panel opens as the player comes up the stairs
+    void UpdateAI(uint32 diff) override
+    {
+        _checkTimer += diff;
+        if (_checkTimer < CheckInterval)
+            return;
+
+        _checkTimer = 0;
+        if (me->GetGoState() != GO_STATE_READY)
+            return;
+
+        std::vector<Player*> players;
+        me->GetPlayerListInGrid(players, OpenFromBelowRange);
+        for (Player* player : players)
+        {
+            if (player->GetPositionZ() < me->GetPositionZ() - 1.0f)
+            {
+                me->UseDoorOrButton();
+                break;
+            }
+        }
+    }
+
+private:
+    static constexpr uint32 CheckInterval = 500;
+    static constexpr float OpenFromBelowRange = 8.0f;
+
+    uint32 _checkTimer = 0;
+};
+
+// 100031 - Lord Maxwell Tyrosus, at the entrance of the Hall of Champions: hands each player over to a Maxwell of their own
+struct npc_lord_maxwell_tyrosus_sanctum : public ScriptedAI
+{
+    npc_lord_maxwell_tyrosus_sanctum(Creature* creature) : ScriptedAI(creature) { }
+
+    void OnQuestAccept(Player* player, Quest const* quest) override
+    {
+        if (quest->GetQuestId() == QUEST_A_UNITED_FORCE)
+            SummonCompanion(player);
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        _checkTimer += diff;
+        if (_checkTimer < CheckInterval)
+            return;
+
+        // A player who comes back in the middle of the ceremony takes it up where it was
+        _checkTimer = 0;
+        std::vector<Player*> players;
+        me->GetPlayerListInGrid(players, CeremonyRange);
+        for (Player* player : players)
+            if (IsInCeremony(player))
+                SummonCompanion(player);
+    }
+
+private:
+    void SummonCompanion(Player* player)
+    {
+        ObjectGuid& companionGuid = _companions[player->GetGUID()];
+        if (ObjectAccessor::GetCreature(*me, companionGuid))
+            return;
+
+        bool const walked = player->GetQuestObjectiveData(QUEST_A_UNITED_FORCE, OBJECTIVE_WALK_WITH_MAXWELL) > 0;
+        if (TempSummon* companion = player->SummonCreature(NPC_MAXWELL_CEREMONY, walked ? LibramPosition : CeremonyStartPosition,
+            TEMPSUMMON_MANUAL_DESPAWN, 0s, 0, 0, player->GetGUID()))
+            companionGuid = companion->GetGUID();
+    }
+
+    static constexpr uint32 CheckInterval = 2 * IN_MILLISECONDS;
+
+    std::unordered_map<ObjectGuid, ObjectGuid> _companions;
+    uint32 _checkTimer = 0;
+};
+
+// 103479 - Lord Maxwell Tyrosus, leading the ceremony. Timed by a recording of the live game
+struct npc_lord_maxwell_tyrosus_ceremony : public ScriptedAI
+{
+    npc_lord_maxwell_tyrosus_ceremony(Creature* creature) : ScriptedAI(creature) { }
+
+    void IsSummonedBy(WorldObject* summoner) override
+    {
+        Player* player = summoner->ToPlayer();
+        if (!player)
+            return;
+
+        _playerGuid = player->GetGUID();
+        _scheduler.Schedule(500ms, [this](TaskContext context)
+        {
+            Player* player = ObjectAccessor::GetPlayer(*me, _playerGuid);
+            if (!player || !IsInCeremony(player) || !player->IsInDist(me, CeremonyLeaveRange))
+            {
+                me->DespawnOrUnsummon();
+                return;
+            }
+
+            if (!_speaking && player->GetQuestObjectiveData(QUEST_A_UNITED_FORCE, OBJECTIVE_LIBRAM_SIGNED) > 0)
+                HoldSpeech();
+            context.Repeat();
+        });
+
+        if (player->GetQuestObjectiveData(QUEST_A_UNITED_FORCE, OBJECTIVE_WALK_WITH_MAXWELL) > 0)
+            return;
+
+        _scheduler.Schedule(1s, [this](TaskContext /*context*/) { TalkToPlayer(SAY_MAXWELL_NEED_A_LEADER); })
+            .Schedule(13s, [this](TaskContext /*context*/) { Walk(POINT_LIBRAM, CeremonyWalk); })
+            .Schedule(18s, [this](TaskContext /*context*/) { TalkToPlayer(SAY_MAXWELL_PALADINS_OF_AZEROTH); })
+            .Schedule(34s, [this](TaskContext /*context*/) { TalkToPlayer(SAY_MAXWELL_MOMENT_OF_SILENCE); });
+    }
+
+    void MovementInform(uint32 type, uint32 id) override
+    {
+        if (type != POINT_MOTION_TYPE)
+            return;
+
+        me->SetFacingTo(LibramPosition.GetOrientation());
+        if (id != POINT_LIBRAM)
+            return;
+
+        _scheduler.Schedule(4s, [this](TaskContext /*context*/) { TalkToPlayer(SAY_MAXWELL_INSCRIBE_YOUR_NAME); })
+            .Schedule(9s, [this](TaskContext /*context*/)
+            {
+                if (Player* player = ObjectAccessor::GetPlayer(*me, _playerGuid))
+                    player->KilledMonsterCredit(NPC_MAXWELL_SANCTUM);
+            });
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        _scheduler.Update(diff);
+    }
+
+private:
+    void HoldSpeech()
+    {
+        _speaking = true;
+        SeatPledgers();
+        _scheduler.Schedule(1s, [this](TaskContext /*context*/)
+        {
+            TalkToPlayer(SAY_MAXWELL_NOBLE_DEEDS);
+            Walk(POINT_SPEECH, SpeechWalk);
+        }).Schedule(23s, [this](TaskContext /*context*/)
+        {
+            TalkToPlayer(SAY_MAXWELL_STAND_TOGETHER);
+        }).Schedule(39s, [this](TaskContext /*context*/)
+        {
+            // Each speaks from the pew and then walks out
+            LetSpeak(0, SAY_LIADRIN_STAND_BY_YOU);
+            SendPledger(0);
+        }).Schedule(45s, [this](TaskContext /*context*/)
+        {
+            LetSpeak(1, SAY_BOROS_PLEDGE);
+            SendPledger(1);
+        }).Schedule(51s, [this](TaskContext /*context*/)
+        {
+            TalkToPlayer(SAY_MAXWELL_SILVER_HAND_REBORN);
+            if (Player* player = ObjectAccessor::GetPlayer(*me, _playerGuid))
+                player->CastSpell(player, SPELL_ORDER_FORMED, true);
+        }).Schedule(54s, [this](TaskContext /*context*/)
+        {
+            Walk(POINT_RETURN, ReturnWalk);
+        });
+    }
+
+    template <size_t N>
+    void Walk(uint32 pointId, std::array<G3D::Vector3, N> const& points)
+    {
+        WalkPath(me, pointId, points);
+    }
+
+    // The player's own Liadrin and Boros take the place of the ones in the pews, which the player no longer sees
+    void SeatPledgers()
+    {
+        Player* player = ObjectAccessor::GetPlayer(*me, _playerGuid);
+        if (!player)
+            return;
+
+        for (size_t i = 0; i < CeremonyPledgers.size(); ++i)
+        {
+            std::list<Creature*> creatures;
+            me->GetCreatureListWithEntryInGrid(creatures, CeremonyPledgers[i].Entry, CeremonyRange);
+            for (Creature* creature : creatures)
+                if (creature->GetPrivateObjectOwner() == _playerGuid)
+                    _pledgerGuids[i] = creature->GetGUID();
+
+            if (_pledgerGuids[i].IsEmpty())
+                if (TempSummon* pledger = player->SummonCreature(CeremonyPledgers[i].Entry, CeremonyPledgers[i].Seat, TEMPSUMMON_MANUAL_DESPAWN, 0s, 0, 0, _playerGuid))
+                    _pledgerGuids[i] = pledger->GetGUID();
+        }
+    }
+
+    void SendPledger(size_t index)
+    {
+        if (Creature* pledger = ObjectAccessor::GetCreature(*me, _pledgerGuids[index]))
+        {
+            pledger->SetStandState(UNIT_STAND_STATE_STAND);
+            WalkPath(pledger, POINT_KNEEL, CeremonyPledgers[index].Path);
+        }
+    }
+
+    void LetSpeak(size_t index, uint8 line)
+    {
+        if (Creature* speaker = ObjectAccessor::GetCreature(*me, _pledgerGuids[index]))
+            if (speaker->IsAIEnabled())
+                speaker->AI()->Talk(line, ObjectAccessor::GetPlayer(*me, _playerGuid));
+    }
+
+    void TalkToPlayer(uint8 line)
+    {
+        if (Player* player = ObjectAccessor::GetPlayer(*me, _playerGuid))
+            Talk(line, player);
+    }
+
+    TaskScheduler _scheduler;
+    ObjectGuid _playerGuid;
+    std::array<ObjectGuid, 2> _pledgerGuids;
+    bool _speaking = false;
+};
+
+// 100239, 100240 - Lady Liadrin and Vindicator Boros: the player's own, who leave the pews to kneel before the new Highlord
+struct npc_sanctum_ceremony_pledger : public ScriptedAI
+{
+    npc_sanctum_ceremony_pledger(Creature* creature) : ScriptedAI(creature) { }
+
+    void IsSummonedBy(WorldObject* summoner) override
+    {
+        Player* player = summoner->ToPlayer();
+        if (!player)
+            return;
+
+        _playerGuid = player->GetGUID();
+        me->SetStandState(UNIT_STAND_STATE_SIT_MEDIUM_CHAIR);
+
+        // They stand once A United Force is turned in, and stay while the player is in the Sanctum
+        _scheduler.Schedule(2s, [this](TaskContext context)
+        {
+            Player* player = ObjectAccessor::GetPlayer(*me, _playerGuid);
+            if (!player || !player->IsInDist(me, CeremonyLeaveRange) || player->GetQuestStatus(QUEST_A_UNITED_FORCE) == QUEST_STATUS_NONE)
+            {
+                me->DespawnOrUnsummon();
+                return;
+            }
+
+            if (player->GetQuestStatus(QUEST_A_UNITED_FORCE) == QUEST_STATUS_REWARDED && me->GetStandState() == UNIT_STAND_STATE_KNEEL)
+                me->SetStandState(UNIT_STAND_STATE_STAND);
+
+            context.Repeat();
+        });
+    }
+
+    void MovementInform(uint32 type, uint32 id) override
+    {
+        if (type != POINT_MOTION_TYPE || id != POINT_KNEEL)
+            return;
+
+        me->SetFacingTo(KneelOrientation);
+        me->SetStandState(UNIT_STAND_STATE_KNEEL);
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        _scheduler.Update(diff);
+    }
+
+private:
+    TaskScheduler _scheduler;
+    ObjectGuid _playerGuid;
+};
+
+// 90259 - Lord Maxwell Tyrosus, in the Sanctum: the first of the player's champions
+struct npc_lord_maxwell_tyrosus_champion : public ScriptedAI
+{
+    npc_lord_maxwell_tyrosus_champion(Creature* creature) : ScriptedAI(creature) { }
+
+    void OnQuestReward(Player* player, Quest const* quest, LootItemType /*type*/, uint32 /*opt*/) override
+    {
+        if (quest->GetQuestId() == QUEST_RISE_CHAMPIONS)
+            Talk(SAY_MAXWELL_MY_LIFE, player);
+    }
+};
+
 void AddSC_orderhall_paladin()
 {
     RegisterCreatureAI(npc_lord_maxwell_tyrosus_dalaran);
@@ -467,4 +877,10 @@ void AddSC_orderhall_paladin()
     new player_paladin_the_light_reveals();
     RegisterSpellScript(spell_paladin_deep_contemplation);
     new scene_paladin_uther_ceremony();
+
+    RegisterGameObjectAI(go_lights_hope_secret_door);
+    RegisterCreatureAI(npc_lord_maxwell_tyrosus_sanctum);
+    RegisterCreatureAI(npc_lord_maxwell_tyrosus_ceremony);
+    RegisterCreatureAI(npc_sanctum_ceremony_pledger);
+    RegisterCreatureAI(npc_lord_maxwell_tyrosus_champion);
 }
