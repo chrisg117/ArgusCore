@@ -78,6 +78,7 @@ enum UrsocEvents
     EVENT_ENERGY,
     EVENT_START_CHARGE,
     EVENT_CHARGE_TIMEOUT,
+    EVENT_ZONE_PULSE,
 };
 
 enum UrsocMisc
@@ -122,6 +123,7 @@ struct boss_ursoc : public BossAI
         events.ScheduleEvent(EVENT_ROAR, 37s);
         events.ScheduleEvent(EVENT_BERSERK, 5min);
         events.ScheduleEvent(EVENT_ENERGY, 1s);
+        events.ScheduleEvent(EVENT_ZONE_PULSE, 5s);
         RestartEnergy(19.0f);
     }
 
@@ -364,6 +366,12 @@ struct boss_ursoc : public BossAI
                     break;
                 case EVENT_START_CHARGE:
                     StartCharge();
+                    break;
+                case EVENT_ZONE_PULSE:
+                    // Players who left his threat list mid-fight (a battle res, a feign
+                    // death, a late arrival) join it again, as on retail.
+                    DoZoneInCombat();
+                    events.Repeat(5s);
                     break;
                 case EVENT_CHARGE_TIMEOUT:
                     // Barreling Impact never came (the charge was cut short): resume.
