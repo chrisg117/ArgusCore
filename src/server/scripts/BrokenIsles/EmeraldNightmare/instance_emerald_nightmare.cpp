@@ -122,7 +122,25 @@ BossBoundaryData const boundaries =
     // the farthest reading (88.4 yd) plus a margin. The check is 3D, so the
     // centre carries the floor height.
     { DATA_ILGYNOTH, new CircleBoundary(Position(-12837.2f, 12314.2f, -248.0f), 95.0f) },
-    { DATA_ELERETHE_RENFERAL, MakeElereteBoundary() }
+    { DATA_ELERETHE_RENFERAL, MakeElereteBoundary() },
+    // Ursoc: a 1 s position trail walked along the lair's edge (2026-12-02),
+    // pushed out 15 yd so no walked point lies closer than 10 yd to the edge.
+    // Offsets from his spawn; 2D, the lair is one floor.
+    { DATA_URSOC, new PolygonBoundary(Position(-12164.86f, -13101.71f), {
+      Position(-128.59f, 4.01f), Position(-127.91f, 21.65f), Position(-116.83f, 32.03f), Position(-104.99f, 38.05f),
+      Position(-97.59f, 40.42f), Position(-94.85f, 41.85f), Position(-93.41f, 43.29f), Position(-88.85f, 51.60f),
+      Position(-85.61f, 56.12f), Position(-83.17f, 65.93f), Position(-74.96f, 72.43f), Position(-67.98f, 81.41f),
+      Position(-54.21f, 84.28f), Position(-41.74f, 83.73f), Position(-30.27f, 81.10f), Position(-21.32f, 79.06f),
+      Position(-15.24f, 78.65f), Position(-10.59f, 79.76f), Position(7.39f, 83.35f), Position(20.85f, 81.42f),
+      Position(35.87f, 72.31f), Position(45.19f, 62.52f), Position(51.97f, 41.98f), Position(50.24f, 23.64f),
+      Position(47.55f, 13.12f), Position(54.45f, 2.35f), Position(54.71f, -13.29f), Position(52.32f, -22.82f),
+      Position(50.10f, -29.45f), Position(47.80f, -42.72f), Position(36.67f, -54.54f), Position(34.36f, -60.09f),
+      Position(31.24f, -68.12f), Position(29.74f, -70.27f), Position(30.28f, -75.90f), Position(27.46f, -91.00f),
+      Position(16.18f, -99.13f), Position(-0.27f, -106.11f), Position(-9.30f, -99.88f), Position(-15.68f, -99.12f),
+      Position(-17.25f, -98.53f), Position(-17.53f, -98.66f), Position(-34.16f, -111.34f), Position(-50.61f, -106.13f),
+      Position(-63.33f, -100.73f), Position(-72.29f, -95.39f), Position(-83.01f, -81.71f), Position(-83.30f, -75.17f),
+      Position(-86.01f, -73.03f), Position(-91.82f, -60.03f), Position(-91.94f, -55.19f), Position(-95.28f, -50.31f),
+      Position(-103.28f, -42.26f), Position(-109.55f, -35.23f), Position(-114.16f, -29.96f), Position(-133.38f, -13.92f) }) }
 };
 
 // A root wall grows across the entrance while Nythendra is fought; the one

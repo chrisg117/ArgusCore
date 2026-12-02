@@ -72,6 +72,9 @@ enum ENCreatureIds
     NPC_SKITTERING_SPIDERLING       = 108542,
     NPC_TWISTING_SHADOWS            = 106350,
     NPC_ELERETHE_EGG_SAC            = 108540,
+
+    // Ursoc
+    NPC_NIGHTMARE_IMAGE             = 100576,
 };
 
 enum ENGameObjectIds
