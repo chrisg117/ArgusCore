@@ -924,6 +924,9 @@ class TC_GAME_API InstanceMap : public Map
         Group* GetOwningGroup() const { return i_owningGroupRef.getTarget(); }
         void TrySetOwningGroup(Group* group);
 
+        ObjectGuid const& GetOwnerGuid() const { return i_ownerGuid; }
+        void SetOwnerGuid(ObjectGuid const& ownerGuid) { i_ownerGuid = ownerGuid; }
+
         std::string GetDebugInfo() const override;
     private:
         Optional<SystemTimePoint> i_instanceExpireEvent;
@@ -932,6 +935,7 @@ class TC_GAME_API InstanceMap : public Map
         std::unique_ptr<InstanceScenario> i_scenario;
         InstanceLock* i_instanceLock;
         GroupInstanceReference i_owningGroupRef;
+        ObjectGuid i_ownerGuid;
         Optional<uint32> i_lfgDungeonsId;
 };
 
