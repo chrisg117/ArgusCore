@@ -17707,6 +17707,18 @@ bool Player::LoadFromDB(ObjectGuid guid, CharacterDatabaseQueryHolder const& hol
     {
         // try finding instance by id first
         map = sMapMgr->FindMap(mapId, instanceId);
+
+        // instance ids are reused after a restart, only rejoin the instance if it still belongs to us or our group
+        if (map && map->IsDungeon())
+        {
+            Group* group = GetGroup();
+            ObjectGuid instanceOwnerGuid = group ? group->GetRecentInstanceOwner(mapId) : guid;
+            InstanceLock const* instanceLock = sInstanceLockMgr.FindActiveInstanceLock(instanceOwnerGuid, { mapId, map->GetDifficultyID() });
+            bool ownsInstance = (instanceLock && instanceLock->GetInstanceId() == instanceId)
+                || (group && group->GetRecentInstanceId(mapId) == instanceId);
+            if (!ownsInstance)
+                map = nullptr;
+        }
     }
 
     // Map could be changed before
