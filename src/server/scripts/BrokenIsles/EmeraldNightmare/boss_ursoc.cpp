@@ -167,8 +167,9 @@ struct boss_ursoc : public BossAI
         switch (action)
         {
             case ACTION_CHARGE:
-                if (me->IsEngaged())
-                    events.ScheduleEvent(EVENT_START_CHARGE, 0s);
+                // The gaze target died under the gaze: charge now instead of at 6 s.
+                if (me->IsEngaged() && !_charging)
+                    events.RescheduleEvent(EVENT_START_CHARGE, 0s);
                 break;
             case ACTION_ARRIVED:
                 Arrived();
@@ -202,13 +203,22 @@ struct boss_ursoc : public BossAI
         return type == DATA_GAZE_TARGET ? _gazeTarget : ObjectGuid::Empty;
     }
 
+    // Only players in his lair: the zone-in-combat pulse puts everyone in the
+    // instance on his threat list, hub and other wings included.
     Player* PickPlayer(bool skipTank)
     {
+        Unit* victim = me->GetVictim();
+        auto inLair = [this](Unit* unit)
+        {
+            Player* player = unit->ToPlayer();
+            return player && player->IsAlive() && !player->IsGameMaster() && IsInBoundary(player);
+        };
+
         Unit* target = nullptr;
         if (skipTank)
-            target = SelectTarget(SelectTargetMethod::Random, 1, 0.0f, true);
+            target = SelectTarget(SelectTargetMethod::Random, 0, [&](Unit* unit) { return unit != victim && inLair(unit); });
         if (!target)
-            target = SelectTarget(SelectTargetMethod::Random, 0, 0.0f, true);
+            target = SelectTarget(SelectTargetMethod::Random, 0, inLair);
         return target ? target->ToPlayer() : nullptr;
     }
 
@@ -235,7 +245,7 @@ struct boss_ursoc : public BossAI
         me->CastSpell(me, SPELL_BARRELING_MOMENTUM_AT, true);
         me->CastSpell(target, SPELL_BARRELING_MOMENTUM, true);
         RestartEnergy(float(events.GetTimeUntilEvent(EVENT_FOCUSED_GAZE).count()) / 1000.0f);
-        events.ScheduleEvent(EVENT_CHARGE_TIMEOUT, 5s);
+        events.ScheduleEvent(EVENT_CHARGE_TIMEOUT, 10s); // 198009 has no speed: SPEED_CHARGE 42 yd/s, the lair is ~190 yd
     }
 
     // Barreling Impact (198109) landed: the data casts it at the end of the charge.
@@ -347,6 +357,9 @@ struct boss_ursoc : public BossAI
                         Talk(TALK_GAZE, target);
                         me->CastSpell(target, SPELL_FOCUSED_GAZE, false);
                     }
+                    // The charge follows 6 s later whatever happens to the gaze target
+                    // (logout, hearth, death): StartCharge picks another if needed.
+                    events.ScheduleEvent(EVENT_START_CHARGE, 6s);
                     events.Repeat(40s);
                     break;
                 case EVENT_ROAR:
@@ -499,13 +512,13 @@ class spell_ursoc_nightmarish_cacophony_fear : public SpellScript
 };
 
 // 198006 - Focused Gaze
-// Ursoc charges when the gaze runs out (or its target dies under it).
+// Ursoc schedules the charge himself 6 s after the gaze; a target dying under
+// the gaze makes him charge at once (he picks someone else).
 class spell_ursoc_focused_gaze : public AuraScript
 {
     void HandleRemove(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/)
     {
-        AuraRemoveMode mode = GetTargetApplication()->GetRemoveMode();
-        if (mode != AURA_REMOVE_BY_EXPIRE && mode != AURA_REMOVE_BY_DEATH)
+        if (GetTargetApplication()->GetRemoveMode() != AURA_REMOVE_BY_DEATH)
             return;
 
         if (Creature* caster = Object::ToCreature(GetCaster()))
@@ -530,6 +543,14 @@ class spell_ursoc_barreling_impact : public SpellScript
         Creature* caster = Object::ToCreature(GetCaster());
         if (!caster || !caster->IsAIEnabled())
             return;
+
+        // The charge's arrival is delayed until the spline ends: nothing lands
+        // if Ursoc died or the fight reset while he was charging.
+        if (!caster->IsAlive() || !caster->IsEngaged())
+        {
+            PreventHitDamage();
+            return;
+        }
 
         SetHitDamage(GetHitDamage() / int32(1 + caster->AI()->GetData(DATA_MOMENTUM_HITS)));
     }
