@@ -110,6 +110,8 @@ struct boss_ursoc : public BossAI
     void JustEngagedWith(Unit* who) override
     {
         BossAI::JustEngagedWith(who);
+        // The whole raid joins the fight: Focused Gaze picks among everyone but the tank.
+        DoZoneInCombat();
         instance->SendEncounterUnit(ENCOUNTER_FRAME_ENGAGE, me, 1);
         Talk(TALK_AGGRO);
 
