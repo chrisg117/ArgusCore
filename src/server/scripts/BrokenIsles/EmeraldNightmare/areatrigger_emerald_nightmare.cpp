@@ -28,7 +28,10 @@
 namespace
 {
 // areatrigger_create_properties ids of the four hub portals, and the
-// WorldSafeLocs arrival point in the wing each one leads to.
+// WorldSafeLocs arrival point in the wing each one leads to. Each portal stands
+// on the client's "7.0 Nightmare Raid - Nexus - <wing>" spot (5677-5680) and
+// leads to the matching "Transfer Loc - <wing>" (the wing graveyards 5574-5578
+// carry names that do not match where they lie).
 struct HubPortal
 {
     uint32 CreatePropertiesId;
@@ -37,10 +40,10 @@ struct HubPortal
 
 HubPortal const hubPortals[] =
 {
-    { 152003, 5461 }, // Un'goro Crater
-    { 152004, 5578 }, // Thunder Bluff
-    { 152005, 5574 }, // Grizzly Hills
-    { 152006, 5575 }  // The Emerald Dreamway
+    { 152003, 5461 }, // Un'goro Crater (Il'gynoth)
+    { 152004, 5688 }, // Thunder Bluff (Elerethe Renferal)
+    { 152005, 5690 }, // The Emerald Dreamway (Dragons of Nightmare)
+    { 152006, 5691 }  // Grizzly Hills (Ursoc)
 };
 }
 
