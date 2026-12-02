@@ -19,6 +19,8 @@
 #include "DB2Stores.h"
 #include "GameObject.h"
 #include "GameObjectAI.h"
+#include "GameTables.h"
+#include "Item.h"
 #include "MotionMaster.h"
 #include "MoveSplineInit.h"
 #include "ObjectAccessor.h"
@@ -864,6 +866,70 @@ struct npc_lord_maxwell_tyrosus_champion : public ScriptedAI
     }
 };
 
+enum ASoundPlanData
+{
+    QUEST_FORGING_NEW_STRENGTH              = 39722,
+    QUEST_A_SOUND_PLAN                      = 39756,
+
+    SPELL_ZONE_BREADCRUMB_ALREADY_OBTAINED  = 215269
+};
+
+// The adventure map's zone quests: Paradise Lost, The Tranquil Forest, Stormheim (both factions), The Lone Mountain
+static constexpr uint32 SanctumZoneQuests[] = { 39718, 39731, 39735, 39864, 39733 };
+
+// 241144 - Altar of Ancient Kings
+// Forging New Strength has the first trait bought, and the Ashbringer has no artifact power when it is won: as at the other
+// halls' forges, the forge gives the first trait's cost to a weapon nothing has been bought for
+struct go_sanctum_altar_of_ancient_kings : GameObjectAI
+{
+    go_sanctum_altar_of_ancient_kings(GameObject* go) : GameObjectAI(go) { }
+
+    bool OnGossipHello(Player* player) override
+    {
+        if (player->GetQuestStatus(QUEST_FORGING_NEW_STRENGTH) != QUEST_STATUS_INCOMPLETE)
+            return false;
+
+        Aura const* artifactAura = player->GetAura(ARTIFACTS_ALL_WEAPONS_GENERAL_WEAPON_EQUIPPED_PASSIVE);
+        Item* artifact = artifactAura ? player->GetItemByGuid(artifactAura->GetCastItemGUID()) : nullptr;
+        if (!artifact || artifact->GetTotalPurchasedArtifactPowers())
+            return false;
+
+        if (GtArtifactLevelXPEntry const* firstTrait = sArtifactLevelXPGameTable.GetRow(1))
+        {
+            uint64 cost = uint64(firstTrait->XP);
+            uint64 artifactPower = artifact->GetUInt64Value(ITEM_FIELD_ARTIFACT_XP);
+            if (artifactPower < cost)
+                artifact->GiveArtifactXp(cost - artifactPower, nullptr, 0);
+        }
+
+        // The forge's window opens as it would
+        return false;
+    }
+};
+
+// 90250 - Lord Grayson Shadowbreaker, in the Sanctum
+struct npc_lord_grayson_shadowbreaker_sanctum : public ScriptedAI
+{
+    npc_lord_grayson_shadowbreaker_sanctum(Creature* creature) : ScriptedAI(creature) { }
+
+    // The Command Map is open to anyone in the hall, so a zone may be picked before A Sound Plan is taken;
+    // the map then has nothing left to offer, and this spell is the credit for that case
+    void OnQuestAccept(Player* player, Quest const* quest) override
+    {
+        if (quest->GetQuestId() != QUEST_A_SOUND_PLAN)
+            return;
+
+        for (uint32 zoneQuest : SanctumZoneQuests)
+        {
+            if (player->GetQuestStatus(zoneQuest) != QUEST_STATUS_NONE)
+            {
+                player->CastSpell(player, SPELL_ZONE_BREADCRUMB_ALREADY_OBTAINED, true);
+                return;
+            }
+        }
+    }
+};
+
 void AddSC_orderhall_paladin()
 {
     RegisterCreatureAI(npc_lord_maxwell_tyrosus_dalaran);
@@ -883,4 +949,6 @@ void AddSC_orderhall_paladin()
     RegisterCreatureAI(npc_lord_maxwell_tyrosus_ceremony);
     RegisterCreatureAI(npc_sanctum_ceremony_pledger);
     RegisterCreatureAI(npc_lord_maxwell_tyrosus_champion);
+    RegisterGameObjectAI(go_sanctum_altar_of_ancient_kings);
+    RegisterCreatureAI(npc_lord_grayson_shadowbreaker_sanctum);
 }
