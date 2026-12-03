@@ -16,6 +16,7 @@
  */
 
 #include "AreaBoundary.h"
+#include "Containers.h"
 #include "InstanceScript.h"
 #include "ScriptMgr.h"
 #include "emerald_nightmare.h"
@@ -231,10 +232,25 @@ class instance_emerald_nightmare : public InstanceMapScript
                 return type == DATA_DRAGON_ROSTER ? uint32(_dragonRoster) : 0;
             }
 
+            // Roll: two of the three cohorts, the first lander first. Asked for by
+            // whichever dragon appears first, so the order of spawning does not matter.
             void SetData(uint32 type, uint32 value) override
             {
-                if (type == DATA_DRAGON_ROSTER)
+                if (type != DATA_DRAGON_ROSTER)
+                    return;
+
+                if (value != DragonsRoster::Roll)
+                {
                     _dragonRoster = value;
+                    return;
+                }
+
+                if (_dragonRoster)
+                    return;
+
+                std::array<uint32, 3> order = { 0, 1, 2 };
+                Trinity::Containers::RandomShuffle(order);
+                _dragonRoster = DragonsRoster::Make(order[0], order[1]);
             }
 
         private:

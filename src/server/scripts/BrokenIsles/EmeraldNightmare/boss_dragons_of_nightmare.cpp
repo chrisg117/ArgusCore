@@ -285,18 +285,8 @@ struct boss_ysondre_nightmare : public BossAI
     {
         me->SetMaxPower(POWER_ENERGY, DragonMaxEnergy); // power is set to 0 in Creature::UpdateMaxPower
         me->SetPower(POWER_ENERGY, 0);
-        RollRoster();
-    }
-
-    // Two of the three cohorts, kept in the instance data until the raid resets.
-    void RollRoster()
-    {
-        if (instance->GetData(DATA_DRAGON_ROSTER))
-            return;
-
-        std::array<uint32, 3> order = { 0, 1, 2 };
-        Trinity::Containers::RandomShuffle(order);
-        instance->SetData(DATA_DRAGON_ROSTER, DragonsRoster::Make(order[0], order[1]));
+        // Two of the three cohorts, kept in the instance data until the raid resets.
+        instance->SetData(DATA_DRAGON_ROSTER, DragonsRoster::Roll);
     }
 
     // slot 0 lands at the pull and again at 40%, slot 1 at 70%.
@@ -545,8 +535,10 @@ namespace
 }
 
 // 102683 - Emeriss, 102682 - Lethon, 102681 - Taerar
-// Hidden at their portals until Ysondre sends ACTION_LAND; they fly in, fight on the
-// ground with their own abilities, and fly up to hover over their portal on ACTION_TAKE_OFF.
+// The first lander of the roster stands at its landing spot with Ysondre before the pull
+// (retail kill videos); pulling either pulls both. The others wait hidden at their portals
+// until Ysondre sends ACTION_LAND; they fly in, fight on the ground with their own
+// abilities, and fly up to hover over their portal on ACTION_TAKE_OFF.
 // On Normal the dragon in the air does nothing.
 struct npc_nightmare_dragon : public ScriptedAI
 {
@@ -556,7 +548,7 @@ struct npc_nightmare_dragon : public ScriptedAI
             SetBoundary(_instance->GetBossBoundary(DATA_DRAGONS_OF_NIGHTMARE));
     }
 
-    enum class State { Hidden, Landing, Grounded, Rising, Hovering };
+    enum class State { Hidden, Standby, Landing, Grounded, Rising, Hovering };
 
     CohortSpots const& Spots() const
     {
@@ -571,7 +563,45 @@ struct npc_nightmare_dragon : public ScriptedAI
         // Out of combat (hidden, waiting) the core would regenerate it away from the pool.
         me->SetRegenerateHealth(false);
         _landings = 0;
-        Hide();
+
+        int32 first = -1;
+        if (_instance)
+        {
+            _instance->SetData(DATA_DRAGON_ROSTER, DragonsRoster::Roll);
+            first = DragonsRoster::Cohort(_instance->GetData(DATA_DRAGON_ROSTER), 0);
+        }
+
+        if (first >= 0 && first == CohortIndex(me->GetEntry()) && _instance->GetBossState(DATA_DRAGONS_OF_NIGHTMARE) != DONE)
+            Standby();
+        else
+            Hide();
+    }
+
+    // The first lander waits on the ground at its landing spot, facing Ysondre's spot.
+    void Standby()
+    {
+        _state = State::Standby;
+        events.Reset();
+        me->SetVisible(true);
+        me->SetDisableGravity(false);
+        me->SetCanFly(false);
+        SetUnreachable(false);
+
+        Position spot = Spots().landing;
+        if (Creature* ysondre = GetYsondre(me))
+            spot.SetOrientation(spot.GetAbsoluteAngle(ysondre->GetHomePosition()));
+        me->SetHomePosition(spot);
+        me->NearTeleportTo(spot);
+    }
+
+    // Pulled before Ysondre: she joins, and her pull lands this cohort (ACTION_LAND).
+    void JustEngagedWith(Unit* /*who*/) override
+    {
+        if (_state != State::Standby)
+            return;
+        if (Creature* ysondre = GetYsondre(me))
+            if (ysondre->IsAlive() && !ysondre->IsEngaged())
+                DoZoneInCombat(ysondre);
     }
 
     void Hide()
@@ -634,6 +664,11 @@ struct npc_nightmare_dragon : public ScriptedAI
             case ACTION_LAND:
                 if (_state == State::Landing || _state == State::Grounded)
                     break;
+                if (_state == State::Standby)
+                {
+                    Land(); // already on the ground: the pull
+                    break;
+                }
                 _state = State::Landing;
                 me->SetVisible(true);
                 me->SetCanFly(true);

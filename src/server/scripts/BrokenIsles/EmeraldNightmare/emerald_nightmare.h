@@ -128,6 +128,9 @@ namespace EleretheRoom
 // stored plus one: the first lander in bits 0-3, the one landing at 70% in bits 4-7. 0 = not rolled.
 namespace DragonsRoster
 {
+    // SetData(DATA_DRAGON_ROSTER, Roll) rolls the pair if this instance has none yet.
+    constexpr uint32 Roll = 0xFFFFFFFF;
+
     constexpr uint32 Make(uint32 first, uint32 second) { return (first + 1) | ((second + 1) << 4); }
     // slot 0 = the first lander, 1 = the second; returns 0-2, or -1 when not rolled
     constexpr int32 Cohort(uint32 roster, uint32 slot) { return int32((roster >> (slot * 4)) & 0xF) - 1; }
