@@ -270,6 +270,13 @@ class instance_emerald_nightmare : public InstanceMapScript
                     player->RemoveAurasDueToSpell(spell);
             }
 
+            // The Gathering Clouds push is a movement force, not an aura; its id is built from Elerethe as in her script.
+            void StripCloudsForce(Player* player)
+            {
+                if (Creature* elerethe = GetCreature(DATA_ELERETHE_RENFERAL))
+                    player->RemoveMovementForce(ObjectGuid::Create<HighGuid::AreaTrigger>(elerethe->GetMapId(), 212708, elerethe->GetGUID().GetCounter()));
+            }
+
             void OnPlayerEnter(Player* player) override
             {
                 StripEleretheAuras(player);
@@ -278,6 +285,7 @@ class instance_emerald_nightmare : public InstanceMapScript
             void OnPlayerLeave(Player* player) override
             {
                 StripEleretheAuras(player);
+                StripCloudsForce(player);
             }
 
             // The Dragons of Nightmare roster (Ysondre rolls it): saved with the

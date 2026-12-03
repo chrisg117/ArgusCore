@@ -102,7 +102,8 @@ enum EleretheActions
 enum EleretheAreaTriggers
 {
     AT_EYE_OF_THE_STORM             = 152011, // custom create properties ids (152003-152010 are the hub portals)
-    AT_SHIMMERING_FEATHER           = 152012
+    AT_SHIMMERING_FEATHER           = 152012,
+    AT_VENOMOUS_POOL                = 7078    // not custom: 213123 and 225519 make it
 };
 
 enum EleretheEvents
@@ -322,13 +323,19 @@ static std::array<Position, 2> const BridgeMidpoints = { MakePosition(EleretheRo
 
 namespace
 {
-    // The living players she is fighting: on her threat list, GMs excluded. Not every player in the map.
+    // The living players she is fighting: on her threat list, inside her room, GMs excluded. The zone pulse puts
+    // everyone in the map in combat, so a player in the hub must not be picked for Vile Ambush or Web of Pain.
     std::vector<Player*> GetLivingPlayers(Unit const* source)
     {
+        AreaBoundary const* room = nullptr;
+        if (InstanceScript const* instance = source->GetInstanceScript())
+            if (CreatureBoundary const* boundary = instance->GetBossBoundary(DATA_ELERETHE_RENFERAL))
+                room = boundary->empty() ? nullptr : boundary->front();
+
         std::vector<Player*> players;
         for (ThreatReference const* ref : source->GetThreatManager().GetUnsortedThreatList())
             if (Player* player = ref->GetVictim()->ToPlayer())
-                if (player->IsAlive() && !player->IsGameMaster())
+                if (player->IsAlive() && !player->IsGameMaster() && (!room || room->IsWithinBoundary(player)))
                     players.push_back(player);
         return players;
     }
@@ -548,6 +555,23 @@ struct boss_elerethe_renferal : public BossAI
             TryFormChange();
     }
 
+    // Up in the web or in flight a new victim must not start a chase: it would replace the rise or the flight spline
+    // (same motion priority) and the landing would never come.
+    void AttackStart(Unit* who) override
+    {
+        if (_busy)
+            AttackStartNoMove(who);
+        else
+            BossAI::AttackStart(who);
+    }
+
+    // An interrupted Dark Storm is tried again, or the flight and the platform order would be lost.
+    void OnSpellFailed(SpellInfo const* spell) override
+    {
+        if (spell->Id == SPELL_DARK_STORM && _inRocForm && !_flightActive && _rocCount <= DarkStormRocForms)
+            events.ScheduleEvent(EVENT_DARK_STORM, 1s, GROUP_FORM, PHASE_ROC);
+    }
+
     void OnSpellCast(SpellInfo const* spell) override
     {
         switch (spell->Id)
@@ -607,6 +631,10 @@ struct boss_elerethe_renferal : public BossAI
             }
             return;
         }
+
+        // The link lasts 90 s and the cast comes every 30 s: the old pair ends when a new one is chosen.
+        instance->DoRemoveAurasDueToSpellOnPlayers(SPELL_WEB_OF_PAIN_SOURCE);
+        instance->DoRemoveAurasDueToSpellOnPlayers(SPELL_WEB_OF_PAIN_TARGET);
 
         Trinity::Containers::RandomResize(players, 2);
         _webTargets.clear();
@@ -708,9 +736,13 @@ struct boss_elerethe_renferal : public BossAI
         me->SetDisableGravity(false);
         me->SetCanFly(false);
         me->RemoveUnitFlag(UNIT_FLAG_UNINTERACTIBLE);
+        SetBusy(false);
+        // The failsafe landing finds her still up in the web: bring her down before the chase.
+        float const ground = me->GetMapHeight(me->GetPositionX(), me->GetPositionY(), me->GetPositionZ());
+        if (ground > INVALID_HEIGHT && me->GetPositionZ() - ground > 2.0f)
+            me->NearTeleportTo(me->GetPositionX(), me->GetPositionY(), ground, me->GetOrientation());
         if (Unit* victim = me->GetVictim())
             me->GetMotionMaster()->MoveChase(victim);
-        SetBusy(false);
     }
 
     // Dark Storm: three Feathers where she stands, the Eye where she will land, the storm on, and she
@@ -854,6 +886,9 @@ struct boss_elerethe_renferal : public BossAI
         me->SetDisableGravity(false);
         me->SetCanFly(false);
         me->RemoveUnitFlag(UNIT_FLAG_UNINTERACTIBLE);
+        // The failsafe (the spline never arrived) puts her on the landing rather than wherever she hangs.
+        if (me->GetExactDist(Platforms[_platform].landing) > 3.0f)
+            me->NearTeleportTo(Platforms[_platform].landing);
         me->SetFacingTo(Platforms[_platform].landing.GetOrientation());
         if (Unit* victim = me->GetVictim())
             me->GetMotionMaster()->MoveChase(victim);
@@ -1234,9 +1269,16 @@ struct npc_en_venomous_spiderling : public ScriptedAI
     }
 
     // The pool is made here, at the corpse (Task 1 (d)); 215489 would only hurt the corpse.
+    // The pool stays until the encounter resets, like Necrotic Venom's, so Elerethe owns it: a trigger owned by
+    // the spiderling would go with its corpse 10 s later.
     void JustDied(Unit* /*killer*/) override
     {
-        DoCastSelf(SPELL_VENOMOUS_POOL_CREATE, true);
+        InstanceScript* instance = me->GetInstanceScript();
+        Creature* boss = instance ? instance->GetCreature(DATA_ELERETHE_RENFERAL) : nullptr;
+        SpellInfo const* info = sSpellMgr->GetSpellInfo(SPELL_VENOMOUS_POOL_CREATE, me->GetMap()->GetDifficultyID());
+        if (!boss || !boss->IsAlive() || !info)
+            return;
+        AreaTrigger::CreateAreaTrigger({ AT_VENOMOUS_POOL, false }, me->GetPosition(), -1, boss, nullptr, { 0, 0 }, info);
     }
 
     void UpdateAI(uint32 diff) override
@@ -1602,6 +1644,22 @@ struct at_en_eye_of_the_storm : AreaTriggerAI
         if (unit->IsPlayer())
             unit->RemoveAurasDueToSpell(SPELL_EYE_OF_THE_STORM);
     }
+
+    // A player resurrected inside never enters again: give the aura to anyone alive inside who lacks it.
+    void OnUpdate(uint32 diff) override
+    {
+        if (_checkTimer > diff)
+        {
+            _checkTimer -= diff;
+            return;
+        }
+        _checkTimer = 500;
+        for (ObjectGuid const& guid : at->GetInsideUnits())
+            if (Player* player = ObjectAccessor::GetPlayer(*at, guid))
+                OnUnitEnter(player);
+    }
+
+    uint32 _checkTimer = 500;
 
     // Expiry and removal run OnUnitExit for everyone inside; this also covers a unit the search no longer lists.
     void OnRemove() override
