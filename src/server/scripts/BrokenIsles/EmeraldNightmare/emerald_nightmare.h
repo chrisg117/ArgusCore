@@ -44,6 +44,7 @@ enum ENDataTypes
     DATA_DRAGON_LETHON,
     DATA_DRAGON_TAERAR,
     DATA_DRAGON_ROSTER,             // the two cohorts of this instance, see DragonsRoster
+    DATA_CENARIUS_MALFURION,
 };
 
 enum ENCreatureIds
@@ -89,6 +90,9 @@ enum ENCreatureIds
     NPC_ESSENCE_OF_CORRUPTION       = 103691,
     NPC_SEEPING_FOG                 = 103697,
     NPC_NIGHTMARE_PORTAL            = 107146,
+
+    // Cenarius
+    NPC_CENARIUS_MALFURION          = 106482,
 };
 
 enum ENGameObjectIds

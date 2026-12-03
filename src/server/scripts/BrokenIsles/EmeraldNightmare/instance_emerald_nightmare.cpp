@@ -151,7 +151,15 @@ BossBoundaryData const boundaries =
       Position(-1.54f, -96.76f), Position(22.73f, -98.85f), Position(30.46f, -99.17f), Position(84.45f, -68.89f),
       Position(91.40f, -64.89f), Position(134.72f, 4.39f), Position(138.58f, 12.23f), Position(136.34f, 52.71f),
       Position(131.91f, 61.41f), Position(124.33f, 72.39f), Position(64.10f, 106.39f), Position(57.37f, 106.49f),
-      Position(-32.02f, 105.09f), Position(-81.27f, 92.82f), Position(-89.20f, 82.24f), Position(-93.33f, 71.29f) }) }
+      Position(-32.02f, 105.09f), Position(-81.27f, 92.82f), Position(-89.20f, 82.24f), Position(-93.33f, 71.29f) }) },
+    // Cenarius: the convex hull of a 1 s trail walked along the Moonglade grove's edge,
+    // entrance included (2026-12-03), pushed out 15 yd. Offsets from his spawn; 2D.
+    { DATA_CENARIUS, new PolygonBoundary(Position(11366.60f, -12742.70f), {
+      Position(-61.00f, 47.08f), Position(-57.94f, 4.84f), Position(-50.14f, -10.26f), Position(-2.61f, -20.49f),
+      Position(38.67f, -18.61f), Position(51.76f, -10.59f), Position(59.98f, 2.10f), Position(61.93f, 13.75f),
+      Position(63.91f, 74.45f), Position(63.59f, 89.44f), Position(47.46f, 100.15f), Position(28.23f, 104.66f),
+      Position(-12.26f, 109.89f), Position(-23.07f, 106.82f), Position(-50.49f, 96.71f), Position(-57.48f, 80.96f),
+      Position(-59.41f, 71.51f) }) }
 };
 
 // A root wall grows across the entrance while Nythendra is fought; the one
@@ -176,6 +184,7 @@ ObjectData const creatureData[] =
     { BOSS_LETHON,              DATA_DRAGON_LETHON      },
     { BOSS_TAERAR,              DATA_DRAGON_TAERAR      },
     { BOSS_CENARIUS,            DATA_CENARIUS           },
+    { NPC_CENARIUS_MALFURION,   DATA_CENARIUS_MALFURION },
     { BOSS_XAVIUS,              DATA_XAVIUS             },
     { NPC_EYE_OF_ILGYNOTH,      DATA_EYE_OF_ILGYNOTH    },
     { 0,                        0                       }  // END
