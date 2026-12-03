@@ -159,7 +159,10 @@ BossBoundaryData const boundaries =
       Position(38.67f, -18.61f), Position(51.76f, -10.59f), Position(59.98f, 2.10f), Position(61.93f, 13.75f),
       Position(63.91f, 74.45f), Position(63.59f, 89.44f), Position(47.46f, 100.15f), Position(28.23f, 104.66f),
       Position(-12.26f, 109.89f), Position(-23.07f, 106.82f), Position(-50.49f, 96.71f), Position(-57.48f, 80.96f),
-      Position(-59.41f, 71.51f) }) }
+      Position(-59.41f, 71.51f) }) },
+    // Xavius: placeholder until the user's room readings: a circle around his spot in the
+    // Rift of Aln (flat floor). The check is 3D, so the centre carries the floor height.
+    { DATA_XAVIUS, new CircleBoundary(Position(-3018.3f, -5054.9f, XaviusRoom::FloorZ), 90.0f) }
 };
 
 // A root wall grows across the entrance while Nythendra is fought; the one
@@ -186,6 +189,7 @@ ObjectData const creatureData[] =
     { BOSS_CENARIUS,            DATA_CENARIUS           },
     { NPC_CENARIUS_MALFURION,   DATA_CENARIUS_MALFURION },
     { BOSS_XAVIUS,              DATA_XAVIUS             },
+    { NPC_XAVIUS_DREAM_OF_YSERA, DATA_XAVIUS_DREAM_OF_YSERA },
     { NPC_EYE_OF_ILGYNOTH,      DATA_EYE_OF_ILGYNOTH    },
     { 0,                        0                       }  // END
 };

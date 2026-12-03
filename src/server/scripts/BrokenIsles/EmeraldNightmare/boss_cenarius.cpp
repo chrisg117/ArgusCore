@@ -26,6 +26,7 @@
 #include "ObjectAccessor.h"
 #include "Player.h"
 #include "ScriptedCreature.h"
+#include "ScriptedGossip.h"
 #include "ScriptMgr.h"
 #include "SpellAuraEffects.h"
 #include "SpellAuras.h"
@@ -753,6 +754,17 @@ struct npc_cenarius_malfurion : public ScriptedAI
                 if (cenarius->IsAlive() && cenarius->IsEngaged())
                     cenarius->AI()->Talk(TALK_CLEANSED);
         });
+    }
+
+    // After Cenarius, "Send me to the Rift of Aln!" (gossip 120678/120679; a condition on
+    // Cenarius' state shows the option) takes the player to Xavius.
+    bool OnGossipSelect(Player* player, uint32 /*menuId*/, uint32 /*gossipListId*/) override
+    {
+        CloseGossipMenuFor(player);
+        InstanceScript* instance = me->GetInstanceScript();
+        if (instance && instance->GetBossState(DATA_CENARIUS) == DONE)
+            player->NearTeleportTo(XaviusRoom::ArrivalX, XaviusRoom::ArrivalY, XaviusRoom::FloorZ, XaviusRoom::ArrivalO);
+        return true;
     }
 
     void OnSpellCast(SpellInfo const* spell) override

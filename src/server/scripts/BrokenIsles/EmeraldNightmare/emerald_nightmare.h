@@ -45,6 +45,7 @@ enum ENDataTypes
     DATA_DRAGON_TAERAR,
     DATA_DRAGON_ROSTER,             // the two cohorts of this instance, see DragonsRoster
     DATA_CENARIUS_MALFURION,
+    DATA_XAVIUS_DREAM_OF_YSERA,
 };
 
 enum ENCreatureIds
@@ -93,6 +94,9 @@ enum ENCreatureIds
 
     // Cenarius
     NPC_CENARIUS_MALFURION          = 106482,
+
+    // Xavius
+    NPC_XAVIUS_DREAM_OF_YSERA       = 105245,
 };
 
 enum ENGameObjectIds
@@ -138,6 +142,18 @@ namespace DragonsRoster
     constexpr uint32 Make(uint32 first, uint32 second) { return (first + 1) | ((second + 1) << 4); }
     // slot 0 = the first lander, 1 = the second; returns 0-2, or -1 when not rolled
     constexpr int32 Cohort(uint32 roster, uint32 slot) { return int32((roster >> (slot * 4)) & 0xF) - 1; }
+}
+
+// The Rift of Aln (Xavius). Placeholders until the user's readings: the floor is flat at
+// z 147.71 (a real client dropped at ten spots, 2026-12-03). Arrival = WorldSafeLocs 5534;
+// Xavius 40 yd in from it along its facing, facing back toward it.
+namespace XaviusRoom
+{
+    constexpr float FloorZ = 147.71f;
+    constexpr float ArrivalX = -2990.4f, ArrivalY = -5026.2f, ArrivalO = 3.94f;
+    constexpr float HorrorEdgeDistance = 55.0f;       // calibrate 5: the Inconceivable Horrors' edge spots
+    constexpr float TentacleDistance = 18.0f;         // calibrate 7: the four tentacle spots
+    constexpr float CorruptionHorrorDistance = 15.0f; // calibrate 4: in front of Xavius
 }
 
 template <class AI, class T>
