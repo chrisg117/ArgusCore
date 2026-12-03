@@ -18,6 +18,7 @@
 #include "AreaBoundary.h"
 #include "Containers.h"
 #include "InstanceScript.h"
+#include "Player.h"
 #include "ScriptMgr.h"
 #include "emerald_nightmare.h"
 #include <array>
@@ -46,7 +47,10 @@ namespace
     constexpr float ElereteBoundaryHeadroom = 40.0f;
 }
 
-static AreaBoundary const* MakeElereteBoundary()
+// The first three pieces are the platforms, the other four the bridge webs.
+static constexpr size_t EleretePlatformPieces = 3;
+
+static std::array<BoundaryPiece, 7> const& GetElerethePieces()
 {
     static std::array<BoundaryPiece, 7> const pieces =
     {{
@@ -98,10 +102,17 @@ static AreaBoundary const* MakeElereteBoundary()
           { Position(11.98f, -31.18f), Position(-5.03f, -8.51f), Position(-30.33f, 20.90f),
             Position(-15.16f, 33.94f), Position(10.57f, 4.03f), Position(27.98f, -19.17f) } }
     }};
+    return pieces;
+}
 
+// The union of pieces [first, last), each a polygon cut to its z band.
+static AreaBoundary const* MakeElereteBoundary(size_t first = 0, size_t last = 7)
+{
+    std::array<BoundaryPiece, 7> const& pieces = GetElerethePieces();
     AreaBoundary const* result = nullptr;
-    for (BoundaryPiece const& piece : pieces)
+    for (size_t i = first; i < last; ++i)
     {
+        BoundaryPiece const& piece = pieces[i];
         AreaBoundary const* part = new BoundaryIntersectionBoundary(
             new PolygonBoundary(Position(piece.originX, piece.originY), std::vector<Position>(piece.vertices)),
             new ZRangeBoundary(piece.minZ, piece.topZ + ElereteBoundaryHeadroom));
@@ -109,6 +120,18 @@ static AreaBoundary const* MakeElereteBoundary()
     }
 
     return result;
+}
+
+AreaBoundary const* EleretheRoom::GetPlatformBoundary()
+{
+    static AreaBoundary const* const platforms = MakeElereteBoundary(0, EleretePlatformPieces);
+    return platforms;
+}
+
+AreaBoundary const* EleretheRoom::GetBridgeBoundary()
+{
+    static AreaBoundary const* const bridges = MakeElereteBoundary(EleretePlatformPieces, 7);
+    return bridges;
 }
 
 // Nythendra: the room is a circle fitted through three points on its edge
@@ -236,6 +259,25 @@ class instance_emerald_nightmare : public InstanceMapScript
                 // Once Il'gynoth is dead the hollow stays open.
                 if (go->GetEntry() == GO_EYE_OF_ILGYNOTH_FORCEFIELD && GetBossState(DATA_ILGYNOTH) == DONE)
                     HandleGameObject(ObjectGuid::Empty, true, go);
+            }
+
+            // Elerethe auras the data does not end on a login or a map change: a player who logs out or leaves
+            // mid-fight must not bring them back (pool damage, the poison, the web spiderlings, the mark).
+            static void StripEleretheAuras(Player* player)
+            {
+                for (uint32 spell : { 213124u /*Venomous Pool*/, 215449u /*Necrotic Venom mark*/, 215460u /*Necrotic Venom*/,
+                                      210327u /*Web Crawlers*/, 221913u /*Feather dive*/, 210863u /*Twisting Shadows mark*/ })
+                    player->RemoveAurasDueToSpell(spell);
+            }
+
+            void OnPlayerEnter(Player* player) override
+            {
+                StripEleretheAuras(player);
+            }
+
+            void OnPlayerLeave(Player* player) override
+            {
+                StripEleretheAuras(player);
             }
 
             // The Dragons of Nightmare roster (Ysondre rolls it): saved with the

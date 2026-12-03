@@ -15,6 +15,7 @@
  * with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include "AreaBoundary.h"
 #include "AreaTrigger.h"
 #include "AreaTriggerAI.h"
 #include "CellImpl.h"
@@ -39,6 +40,7 @@
 #include <array>
 #include <cmath>
 #include <functional>
+#include <unordered_map>
 #include <vector>
 
 enum EleretheSpells
@@ -47,7 +49,7 @@ enum EleretheSpells
     SPELL_BIRD_TRANSFORM            = 226039, // the Roc display aura
     SPELL_ARACHNID_FORM             = 210326, // cast: Roc to Spider
     SPELL_SPIDER_TRANSFORM          = 226055, // the Spider display aura
-    SPELL_SWARM                     = 214450, // passive
+    SPELL_SWARM                     = 214450, // a Venomous Spiderling's passive: buffs her (and other spiders) within 10 yd
     SPELL_BERSERK                   = 26662,
 
     // Spider form
@@ -55,11 +57,16 @@ enum EleretheSpells
     SPELL_NECROTIC_VENOM_AURA       = 215449, // the 10 s mark, applied to each chosen player
     SPELL_NECROTIC_VENOM_DOT        = 215460, // when the mark runs out: damage and a pool under the player (225519)
     SPELL_NECROTIC_VENOM_POOL       = 225519, // creates area trigger 7078, cast by 215460's tick
+    SPELL_NECROTIC_VENOM_SPLASH     = 215459, // 215460's tick: a dummy on the allies within 7 yd of the player
+    SPELL_NECROTIC_VENOM_SPLASH_DMG = 215461, // the splash damage those allies take
     SPELL_FEEDING_TIME              = 212364,
     SPELL_VILE_AMBUSH               = 214339, // missile, then a jump to the point (214346) and a knockback on arrival
+    SPELL_VILE_AMBUSH_LANDING       = 214348, // the landing: damage to all (falls off with distance) and the knockback
     SPELL_WEB_OF_PAIN               = 215288,
     SPELL_WEB_OF_PAIN_SOURCE        = 215300,
     SPELL_WEB_OF_PAIN_TARGET        = 215307,
+    SPELL_PAIN_LASH                 = 215306, // a player who runs through the beam between the pair
+    SPELL_WEB_CRAWLERS              = 210327, // on a player walking a bridge web: a spiderling every 4 s
     SPELL_DRIPPING_FANGS            = 210229, // spiderling passive
     SPELL_WEB_VISUAL                = 213023, // self aura: spells/webspin.m2 (a silk strand), while a spiderling drops
     SPELL_VENOMOUS_POOL_CREATE      = 213123, // spiderling death: creates area trigger 7078
@@ -72,6 +79,7 @@ enum EleretheSpells
     SPELL_TWISTING_SHADOWS_FIXATE   = 221877, // the tornado's target
     SPELL_GATHERING_CLOUDS          = 212707, // 2.5 s cast, 8 s wind that pushes players back
     SPELL_GATHERING_CLOUDS_WIND     = 212708, // the 8 s aura it triggers on her; the push hangs on it
+    SPELL_GATHERING_CLOUDS_DAMAGE   = 212709, // each second's quills: more damage further from her
     SPELL_RAKING_TALONS             = 215582, // 2 s cast, a stacking debuff
     SPELL_RAKING_TALONS_REPEAT      = 222037, // the quick second hit
     SPELL_RAZOR_WING                = 210547, // 4.5 s cast, a cone in front of her
@@ -81,7 +89,14 @@ enum EleretheSpells
     SPELL_DARK_STORM_TICK           = 213936, // damage to every enemy in 1000 yd, cast once a second by the script
     SPELL_FOUL_WINDS                = 211137, // 45 s marker; its aura (276) is a stub in this core, the ramp is in the script
     SPELL_EYE_OF_THE_STORM          = 211127, // safe aura while inside the Eye
-    SPELL_SHIMMERING_FEATHER        = 212993  // the Feather's aura (Task 6 adds the crush)
+    SPELL_SHIMMERING_FEATHER        = 212993, // the Feather's aura: each jump leaps (212986) and grants the dive
+    SPELL_FEATHER_DIVE_OVERRIDE     = 221913, // 6 s: the action bar override (OverrideSpellData 760) with the dive 221993,
+                                              // which jumps to a spot and kills the spiderlings there (221994, 9 yd)
+};
+
+enum EleretheActions
+{
+    ACTION_EGG_SAC_RESTORE = 1  // the encounter reset: a popped sac is back
 };
 
 enum EleretheAreaTriggers
@@ -156,7 +171,8 @@ static constexpr float RocFormSeconds = 132.0f;
 static constexpr uint32 MAX_ENERGY = 100;
 
 // Calibrate: Spider form abilities (DBM 7.3.31 times; see global-constraints.md).
-static constexpr Milliseconds NecroticVenomFirst = 12200ms;
+// DBM keys Necrotic Venom on SPELL_CAST_SUCCESS at 12.2 s: the 1.5 s cast starts 1.5 s before.
+static constexpr Milliseconds NecroticVenomFirst = 10700ms;
 static constexpr Milliseconds NecroticVenomRepeat = 21800ms;
 static constexpr uint8 NecroticVenomCasts = 4;
 static constexpr Milliseconds FeedingTimeFirst = 15500ms;
@@ -174,7 +190,8 @@ static constexpr uint32 SpiderlingFallFailsafeMs = 4000;   // a 20 yd fall takes
 static constexpr uint32 NecroticVenomMaxTargets = 2;       // 1 when a single player is in the fight
 
 // Calibrate: Roc form abilities (DBM 7.3.31 times from the form's transform; see global-constraints.md).
-static constexpr Milliseconds TwistingShadowsFirst = 6600ms;
+// DBM keys Twisting Shadows on SPELL_CAST_SUCCESS at 6.6 s: the 1.3 s cast starts 1.3 s before.
+static constexpr Milliseconds TwistingShadowsFirst = 5300ms;
 static constexpr std::array<Milliseconds, 3> TwistingShadowsGaps = { 40s, 21500ms, 32500ms };  // 4 casts
 static constexpr Milliseconds GatheringCloudsFirst = 15800ms;
 static constexpr Milliseconds DarkStormFirst = 26s;          // first and second Roc form only (Task 5)
@@ -187,8 +204,10 @@ static constexpr Milliseconds RazorWingRepeat = 32500ms;
 static constexpr uint8 RazorWingCasts = 3;
 static constexpr uint32 TwistingShadowsMaxTargets = 2;       // 1 when a single player is in the fight
 
-// Calibrate: the Twisting Shadows tornado.
-static constexpr Milliseconds TornadoDuration = 4s;          // = the 4 s of 210850
+// Calibrate: the Twisting Shadows tornado. It lasts as long as 210877's summon (2 min) and stuns (210850, 4 s)
+// whoever it reaches; a player it has stunned is left alone for TornadoRehit so they can walk out of it.
+static constexpr Milliseconds TornadoDuration = 120s;        // = 210877's summon duration
+static constexpr uint32 TornadoRehitMs = 8000;               // 4 s stun + 4 s to get away
 static constexpr float TornadoSpeedRate = 0.5f;              // "slowly"
 static constexpr float TornadoReach = 5.0f;                  // yards: a player this close gets 210850
 static constexpr float TornadoFixateRange = 100.0f;
@@ -212,6 +231,31 @@ static constexpr float FeatherVisualScale = 1.0f;
 // a negative magnitude pushes away (TrinityCore master uses -5 for Aqu'sirr, -20 for Leymor's Arcane Eruption).
 static constexpr float GatheringCloudsPushMagnitude = -6.0f;  // yd/s away from her
 static constexpr float GatheringCloudsRecentre = 2.0f;        // yards she may move before the force's origin follows
+
+// Calibrate: Gathering Clouds' quills hurt more the further the player is (212707's text gives no numbers).
+static constexpr float CloudsFullDamageRange = 10.0f;      // yards: base damage up to here
+static constexpr float CloudsExtraPerYard = 0.03f;         // +3% per yard beyond it
+static constexpr float CloudsMaxMultiplier = 3.0f;
+
+// Calibrate: Vile Ambush's landing falls off with distance from the impact (214348's text gives no numbers).
+static constexpr float AmbushFullDamageRange = 5.0f;       // yards: full damage up to here
+static constexpr float AmbushZeroRange = 50.0f;            // linear down to AmbushMinFraction here
+static constexpr float AmbushMinFraction = 0.1f;
+
+// Calibrate: Web of Pain. 100% of the damage either player takes is dealt to the other too (215288's text),
+// more once they are over 20 yd apart; Pain Lash hits whoever stands in the beam between them.
+static constexpr float WebOfPainFarRange = 20.0f;
+static constexpr float WebOfPainFarMultiplier = 2.0f;      // "reflected damage is increased": no number in the data
+static constexpr float PainLashWidth = 1.5f;               // yards either side of the beam
+static constexpr float PainLashHeight = 5.0f;              // yards above or below the beam
+static constexpr uint32 PainLashCooldownMs = 1500;         // per player, so one crossing is one lash
+
+// Calibrate: the bridge webs and egg sacs.
+static constexpr uint32 BridgeCheckMs = 1000;              // how often Web Crawlers is put on or taken off
+static constexpr uint32 EggSacCheckMs = 500;
+static constexpr float EggSacPopRange = 3.0f;
+static constexpr uint8 SkitteringPerSac = 4;               // Icy Veins: 4-5
+static constexpr uint32 ZonePulseMs = 5000;                // players who join late are put in the fight
 
 // Calibrate: how high above the web she flies over a bridge's middle.
 static constexpr float FlightHeight = 20.0f;
@@ -374,6 +418,8 @@ struct boss_elerethe_renferal : public BossAI
         _stormElapsed = 0;
         _stormTickTimer = 0;
         _stormTicks = 0;
+        _zonePulseTimer = 0;
+        _bridgeCheckTimer = 0;
     }
 
     void Reset() override
@@ -391,7 +437,10 @@ struct boss_elerethe_renferal : public BossAI
         BossAI::JustEngagedWith(who);
         instance->SendEncounterUnit(ENCOUNTER_FRAME_ENGAGE, me, 1);
         Talk(TALK_AGGRO);
-        DoCastSelf(SPELL_SWARM, true);
+        // BossAI does not put the raid in combat: everyone in the room is, on the pull and every few seconds.
+        DoZoneInCombat();
+        _zonePulseTimer = ZonePulseMs;
+        _bridgeCheckTimer = BridgeCheckMs;
 
         _berserkTimer = 540000;
         StartSpiderForm();
@@ -505,12 +554,12 @@ struct boss_elerethe_renferal : public BossAI
         {
             case SPELL_DARKWING_FORM:
                 me->RemoveAurasDueToSpell(SPELL_SPIDER_TRANSFORM);
-                DoCastSelf(SPELL_BIRD_TRANSFORM, true);
+                CastTransform(SPELL_BIRD_TRANSFORM);
                 StartRocForm();
                 break;
             case SPELL_ARACHNID_FORM:
                 me->RemoveAurasDueToSpell(SPELL_BIRD_TRANSFORM);
-                DoCastSelf(SPELL_SPIDER_TRANSFORM, true);
+                CastTransform(SPELL_SPIDER_TRANSFORM);
                 ++_formCount;
                 Talk(TALK_SPIDER_FORM);
                 StartSpiderForm();
@@ -535,6 +584,14 @@ struct boss_elerethe_renferal : public BossAI
             default:
                 break;
         }
+    }
+
+    // DBM starts every form timer from this cast's UNIT_SPELLCAST_SUCCEEDED. A triggered cast of a spell with no
+    // visual sends no SPELL_GO, so it goes out as a normal cast that only skips the cost and the cast in progress.
+    void CastTransform(uint32 spellId)
+    {
+        CastSpellExtraArgs args(TriggerCastFlags(TRIGGERED_IGNORE_POWER_COST | TRIGGERED_IGNORE_CAST_IN_PROGRESS | TRIGGERED_DONT_REPORT_CAST_ERROR));
+        me->CastSpell(me, spellId, args);
     }
 
     // Two distinct random players get the Web of Pain pair. Solo it is skipped (the line too).
@@ -563,7 +620,9 @@ struct boss_elerethe_renferal : public BossAI
     // Feeding Time: she rises out of reach and spiderlings drop around the players.
     void StartFeedingTime()
     {
-        DoCastSelf(SPELL_FEEDING_TIME, true);
+        // Not triggered: 212364 has no visual, and a triggered cast without one sends no SPELL_GO, so DBM's
+        // UNIT_SPELLCAST_SUCCEEDED (its Feeding Time key) would never fire.
+        me->CastSpell(me, SPELL_FEEDING_TIME, false);
         Talk(TALK_FEEDING_TIME);
         Talk(TALK_FEEDING_TIME_EMOTE);
 
@@ -894,6 +953,58 @@ struct boss_elerethe_renferal : public BossAI
         instance->DoRemoveAurasDueToSpellOnPlayers(SPELL_TWISTING_SHADOWS_MARK);
         instance->DoRemoveAurasDueToSpellOnPlayers(SPELL_TWISTING_SHADOWS_AURA);
         instance->DoRemoveAurasDueToSpellOnPlayers(SPELL_RAKING_TALONS);
+        instance->DoRemoveAurasDueToSpellOnPlayers(SPELL_WEB_CRAWLERS);
+        instance->DoRemoveAurasDueToSpellOnPlayers(SPELL_FEATHER_DIVE_OVERRIDE);
+    }
+
+    // Popped egg sacs come back for the next attempt.
+    void RestoreEggSacs()
+    {
+        std::list<Creature*> sacs;
+        me->GetCreatureListWithEntryInGrid(sacs, NPC_ELERETHE_EGG_SAC, 400.0f);
+        for (Creature* sac : sacs)
+            if (CreatureAI* ai = sac->AI())
+                ai->DoAction(ACTION_EGG_SAC_RESTORE);
+    }
+
+    // Every few seconds: anyone in the room who is not yet fighting her is put in the fight.
+    void UpdateZonePulse(uint32 diff)
+    {
+        if (_zonePulseTimer > diff)
+        {
+            _zonePulseTimer -= diff;
+            return;
+        }
+        _zonePulseTimer = ZonePulseMs;
+        DoZoneInCombat();
+    }
+
+    // A player on a bridge web (inside a bridge piece of the room, not on a platform) carries Web Crawlers, which
+    // brings a spiderling every 4 s; stepping off the web takes it off.
+    void UpdateBridges(uint32 diff)
+    {
+        if (_bridgeCheckTimer > diff)
+        {
+            _bridgeCheckTimer -= diff;
+            return;
+        }
+        _bridgeCheckTimer = BridgeCheckMs;
+
+        AreaBoundary const* bridges = EleretheRoom::GetBridgeBoundary();
+        AreaBoundary const* platforms = EleretheRoom::GetPlatformBoundary();
+        for (Player* player : GetLivingPlayers(me))
+        {
+            bool const onWeb = bridges->IsWithinBoundary(player) && !platforms->IsWithinBoundary(player);
+            bool const has = player->HasAura(SPELL_WEB_CRAWLERS, me->GetGUID());
+            if (onWeb && !has)
+            {
+                CastSpellExtraArgs args(TRIGGERED_FULL_MASK);
+                args.SetOriginalCaster(me->GetGUID());
+                player->CastSpell(player, SPELL_WEB_CRAWLERS, args);
+            }
+            else if (!onWeb && has)
+                player->RemoveAurasDueToSpell(SPELL_WEB_CRAWLERS, me->GetGUID());
+        }
     }
 
     void EnterEvadeMode(EvadeReason why) override
@@ -908,7 +1019,7 @@ struct boss_elerethe_renferal : public BossAI
         me->InterruptNonMeleeSpells(false);
 
         CleanUp();
-        // Task 6: tell the instance to respawn the egg sacs.
+        RestoreEggSacs();
         _EnterEvadeMode();
         ResetState();
         me->SetPower(POWER_ENERGY, 0);
@@ -949,6 +1060,8 @@ struct boss_elerethe_renferal : public BossAI
         UpdateEnergy(diff);
         UpdateBerserk(diff);
         UpdateStorm(diff);
+        UpdateZonePulse(diff);
+        UpdateBridges(diff);
 
         events.Update(diff);
 
@@ -961,7 +1074,9 @@ struct boss_elerethe_renferal : public BossAI
             // phase; the energy timer keeps the form change due.
             // The flight's failsafe is exempt too: it exists to end the busy time.
             bool const ambush = eventId == EVENT_VILE_AMBUSH || eventId == EVENT_VILE_AMBUSH_FAILSAFE || eventId == EVENT_FLIGHT_FAILSAFE;
-            if (_busy && !ambush)
+            // Necrotic Venom keeps its DBM rhythm (21.8 s) from up in the web: only the flight holds it.
+            bool const venomInWeb = eventId == EVENT_NECROTIC_VENOM && !_flightActive;
+            if (_busy && !ambush && !venomInWeb)
             {
                 events.Repeat(1s);
                 continue;
@@ -1060,6 +1175,8 @@ private:
     uint32 _stormElapsed;
     uint32 _stormTickTimer;
     uint32 _stormTicks;
+    uint32 _zonePulseTimer;
+    uint32 _bridgeCheckTimer;
 };
 
 // 106311 - Venomous Spiderling
@@ -1070,6 +1187,8 @@ struct npc_en_venomous_spiderling : public ScriptedAI
     void JustAppeared() override
     {
         DoCastSelf(SPELL_DRIPPING_FANGS, true);
+        // Swarm is the spider's: every 0.5 s it buffs the allies within 10 yd (Elerethe among them), one stack per spider.
+        DoCastSelf(SPELL_SWARM, true);
         DoZoneInCombat();
 
         // Dropped from the ceiling (Feeding Time, the bridge drop): fall on a web strand, then fight.
@@ -1265,10 +1384,33 @@ struct at_en_venomous_pool : AreaTriggerAI
     }
 };
 
-// 108542 - Skittering Spiderling (Task 6)
+// 108542 - Skittering Spiderling: comes out of a popped egg sac and runs at the player who popped it.
 struct npc_en_skittering_spiderling : public ScriptedAI
 {
     npc_en_skittering_spiderling(Creature* creature) : ScriptedAI(creature) { }
+
+    void JustAppeared() override
+    {
+        DoZoneInCombat();
+    }
+
+    // The sac tells it who popped it, right after the summon.
+    void SetGUID(ObjectGuid const& guid, int32 /*id*/) override
+    {
+        if (Player* player = ObjectAccessor::GetPlayer(*me, guid))
+            if (player->IsAlive() && !player->IsGameMaster())
+            {
+                AddThreat(player, 1000.0f);
+                AttackStart(player);
+            }
+    }
+
+    void UpdateAI(uint32 /*diff*/) override
+    {
+        if (!me->IsEngaged())
+            DoZoneInCombat();
+        UpdateVictim();
+    }
 };
 
 // 106350 - Twisting Shadows: the tornado a 210863 mark leaves behind. It follows a player slowly and
@@ -1317,6 +1459,7 @@ struct npc_en_twisting_shadows : public ScriptedAI
             me->SendPlaySpellVisualKit(SPELL_VISUAL_KIT_TWISTING_SHADOWS, 0, uint32(TornadoDuration.count()));
         }
 
+        _clock += diff;
         if (_checkTimer > diff)
         {
             _checkTimer -= diff;
@@ -1340,6 +1483,12 @@ struct npc_en_twisting_shadows : public ScriptedAI
             if (!player->IsAlive() || player->IsGameMaster() || player->HasAura(SPELL_TWISTING_SHADOWS_AURA))
                 continue;
 
+            // A player this tornado stunned gets TornadoRehitMs to walk away before it can stun them again.
+            auto const last = _lastHit.find(player->GetGUID());
+            if (last != _lastHit.end() && _clock - last->second < TornadoRehitMs)
+                continue;
+            _lastHit[player->GetGUID()] = _clock;
+
             CastSpellExtraArgs args(TRIGGERED_FULL_MASK);
             args.SetOriginalCaster(me->GetGUID());
             player->CastSpell(player, SPELL_TWISTING_SHADOWS_AURA, args);
@@ -1350,6 +1499,8 @@ private:
     uint32 _checkTimer;
     bool _visualShown;
     ObjectGuid _target;
+    uint32 _clock = 0;
+    std::unordered_map<ObjectGuid, uint32> _lastHit;
 };
 
 // 210864 - Twisting Shadows (cast): marks up to two players (one when solo) with 210863.
@@ -1594,10 +1745,278 @@ class spell_en_gathering_clouds_wind : public AuraScript
     Position _origin;
 };
 
-// 108540 - Egg Sac (Task 6)
+// 108540 - Surging Egg Sac: while she is fought, a player who comes within 3 yd pops it. It releases Skittering
+// Spiderlings at that player and is gone until the encounter resets (the boss restores it on evade).
+// The spiderlings are the boss's summons, so her evade and death clear them.
 struct npc_en_elerethe_egg_sac : public ScriptedAI
 {
-    npc_en_elerethe_egg_sac(Creature* creature) : ScriptedAI(creature) { }
+    npc_en_elerethe_egg_sac(Creature* creature) : ScriptedAI(creature), _checkTimer(EggSacCheckMs), _popped(false)
+    {
+        me->SetReactState(REACT_PASSIVE);
+    }
+
+    void DoAction(int32 action) override
+    {
+        if (action != ACTION_EGG_SAC_RESTORE || !_popped)
+            return;
+
+        _popped = false;
+        me->SetVisible(true);
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        if (_popped)
+            return;
+
+        if (_checkTimer > diff)
+        {
+            _checkTimer -= diff;
+            return;
+        }
+        _checkTimer = EggSacCheckMs;
+
+        InstanceScript* instance = me->GetInstanceScript();
+        if (!instance || instance->GetBossState(DATA_ELERETHE_RENFERAL) != IN_PROGRESS)
+            return;
+
+        Creature* boss = instance->GetCreature(DATA_ELERETHE_RENFERAL);
+        Player* popper = FindNearestLivingPlayer(me, EggSacPopRange);
+        if (!boss || !popper)
+            return;
+
+        Pop(boss, popper);
+    }
+
+    void Pop(Creature* boss, Player* popper)
+    {
+        _popped = true;
+        for (uint8 i = 0; i < SkitteringPerSac; ++i)
+        {
+            Position spot = me->GetRandomNearPosition(3.0f);
+            if (Creature* spider = boss->SummonCreature(NPC_SKITTERING_SPIDERLING, spot, TEMPSUMMON_CORPSE_TIMED_DESPAWN, 10s))
+                if (CreatureAI* ai = spider->AI())
+                    ai->SetGUID(popper->GetGUID(), 0);
+        }
+        me->SetVisible(false);
+    }
+
+private:
+    uint32 _checkTimer;
+    bool _popped;
+};
+
+// 215459 - Necrotic Venom (the splash): each ally within 7 yd of the poisoned player takes 215461, from Elerethe.
+class spell_en_necrotic_venom_splash : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_NECROTIC_VENOM_SPLASH_DMG });
+    }
+
+    void HandleDummy(SpellEffIndex /*effIndex*/)
+    {
+        Unit* target = GetHitUnit();
+        InstanceScript* instance = target ? target->GetInstanceScript() : nullptr;
+        Creature* boss = instance ? instance->GetCreature(DATA_ELERETHE_RENFERAL) : nullptr;
+        if (!boss || !boss->IsAlive() || !target->IsPlayer())
+            return;
+
+        boss->CastSpell(target, SPELL_NECROTIC_VENOM_SPLASH_DMG, CastSpellExtraArgs(TRIGGERED_FULL_MASK));
+    }
+
+    void Register() override
+    {
+        OnEffectHitTarget += SpellEffectFn(spell_en_necrotic_venom_splash::HandleDummy, EFFECT_0, SPELL_EFFECT_DUMMY);
+    }
+};
+
+// 214348 - Vile Ambush (the landing): full damage near the impact, less further out (the spell text; no numbers).
+class spell_en_vile_ambush_landing : public SpellScript
+{
+    void HandleDamage(SpellEffIndex /*effIndex*/)
+    {
+        float const dist = GetCaster()->GetExactDist2d(GetHitUnit());
+        if (dist <= AmbushFullDamageRange)
+            return;
+
+        float const t = std::min((dist - AmbushFullDamageRange) / (AmbushZeroRange - AmbushFullDamageRange), 1.0f);
+        float const fraction = 1.0f - t * (1.0f - AmbushMinFraction);
+        SetHitDamage(int32(float(GetHitDamage()) * fraction));
+    }
+
+    void Register() override
+    {
+        OnEffectHitTarget += SpellEffectFn(spell_en_vile_ambush_landing::HandleDamage, EFFECT_0, SPELL_EFFECT_SCHOOL_DAMAGE);
+    }
+};
+
+// 212709 - Gathering Clouds (the quills): more damage the further the player is from her (the spell text; no numbers).
+class spell_en_gathering_clouds_damage : public SpellScript
+{
+    void HandleDamage(SpellEffIndex /*effIndex*/)
+    {
+        float const dist = GetCaster()->GetExactDist2d(GetHitUnit());
+        if (dist <= CloudsFullDamageRange)
+            return;
+
+        float const multiplier = std::min(1.0f + (dist - CloudsFullDamageRange) * CloudsExtraPerYard, CloudsMaxMultiplier);
+        SetHitDamage(int32(float(GetHitDamage()) * multiplier));
+    }
+
+    void Register() override
+    {
+        OnEffectHitTarget += SpellEffectFn(spell_en_gathering_clouds_damage::HandleDamage, EFFECT_0, SPELL_EFFECT_SCHOOL_DAMAGE);
+    }
+};
+
+namespace
+{
+    // The other player of a Web of Pain pair: the one carrying the other half from the same Elerethe.
+    Player* FindWebPartner(Unit* holder, uint32 ownSpell, ObjectGuid caster)
+    {
+        uint32 const otherSpell = ownSpell == SPELL_WEB_OF_PAIN_SOURCE ? SPELL_WEB_OF_PAIN_TARGET : SPELL_WEB_OF_PAIN_SOURCE;
+        Player* partner = nullptr;
+        holder->GetMap()->DoOnPlayers([&](Player* player)
+        {
+            if (!partner && player != holder && player->IsAlive() && player->HasAura(otherSpell, caster))
+                partner = player;
+        });
+        return partner;
+    }
+}
+
+// 215300 / 215307 - Web of Pain (the two halves of the link). Their 1-point absorb is the hook: nothing is absorbed,
+// and the same damage is dealt to the partner (double once they are over 20 yd apart). The reflected hit is dealt
+// directly, so it is not reflected back.
+class spell_en_web_of_pain_link : public AuraScript
+{
+    void HandleAbsorb(AuraEffect* /*aurEff*/, DamageInfo const& dmgInfo, uint32& absorbAmount)
+    {
+        absorbAmount = 0;
+
+        Unit* holder = GetTarget();
+        Unit* caster = GetCaster();
+        if (!caster || !caster->IsAlive() || !dmgInfo.GetDamage())
+            return;
+
+        Player* partner = FindWebPartner(holder, GetId(), caster->GetGUID());
+        if (!partner)
+            return;
+
+        float multiplier = holder->GetExactDist(partner) > WebOfPainFarRange ? WebOfPainFarMultiplier : 1.0f;
+        SpellNonMeleeDamage reflected(caster, partner, GetSpellInfo(), { GetSpellInfo()->GetSpellXSpellVisualId(caster), 0 }, GetSpellInfo()->GetSchoolMask());
+        reflected.damage = uint32(float(dmgInfo.GetDamage()) * multiplier);
+        caster->DealSpellDamage(&reflected, false);
+        caster->SendSpellNonMeleeDamageLog(&reflected);
+    }
+
+    void Register() override
+    {
+        OnEffectAbsorb += AuraEffectAbsorbFn(spell_en_web_of_pain_link::HandleAbsorb, EFFECT_0);
+    }
+};
+
+// 215300 - Web of Pain (the source half; its 0.25 s dummy): a player standing in the beam between the pair is lashed
+// (215306: damage and a knockback, cast by that player on themselves, Elerethe as the original caster).
+class spell_en_web_of_pain_beam : public AuraScript
+{
+    void HandlePeriodic(AuraEffect const* aurEff)
+    {
+        _clock += aurEff->GetPeriod();
+
+        Unit* source = GetTarget();
+        Unit* caster = GetCaster();
+        if (!caster || !caster->IsAlive())
+            return;
+
+        Player* partner = FindWebPartner(source, SPELL_WEB_OF_PAIN_SOURCE, caster->GetGUID());
+        if (!partner)
+            return;
+
+        float const ax = source->GetPositionX(), ay = source->GetPositionY(), az = source->GetPositionZ();
+        float const dx = partner->GetPositionX() - ax, dy = partner->GetPositionY() - ay, dz = partner->GetPositionZ() - az;
+        float const lengthSq = dx * dx + dy * dy;
+        if (lengthSq < 1.0f)
+            return;
+
+        source->GetMap()->DoOnPlayers([&](Player* player)
+        {
+            if (player == source || player == partner || !player->IsAlive() || player->IsGameMaster())
+                return;
+
+            // Where along the beam the player stands (0 at the source, 1 at the partner), and how far off it.
+            float const t = ((player->GetPositionX() - ax) * dx + (player->GetPositionY() - ay) * dy) / lengthSq;
+            if (t <= 0.0f || t >= 1.0f)
+                return;
+            float const ox = ax + dx * t - player->GetPositionX(), oy = ay + dy * t - player->GetPositionY();
+            if (ox * ox + oy * oy > PainLashWidth * PainLashWidth || std::fabs(az + dz * t - player->GetPositionZ()) > PainLashHeight)
+                return;
+
+            auto const last = _lastLash.find(player->GetGUID());
+            if (last != _lastLash.end() && _clock - last->second < PainLashCooldownMs)
+                return;
+            _lastLash[player->GetGUID()] = _clock;
+
+            CastSpellExtraArgs args(TRIGGERED_FULL_MASK);
+            args.SetOriginalCaster(caster->GetGUID());
+            player->CastSpell(player, SPELL_PAIN_LASH, args);
+        });
+    }
+
+    void Register() override
+    {
+        OnEffectPeriodic += AuraEffectPeriodicFn(spell_en_web_of_pain_beam::HandlePeriodic, EFFECT_1, SPELL_AURA_PERIODIC_DUMMY);
+    }
+
+    uint32 _clock = 0;
+    std::unordered_map<ObjectGuid, uint32> _lastLash;
+};
+
+// 210327 - Web Crawlers (on a player walking a bridge web): every 4 s a Venomous Spiderling. The data summons it at
+// the player as the player's own pet-less summon; here Elerethe (the aura's caster) summons it at the player, so her
+// evade and death clear it like every other spiderling.
+class spell_en_web_crawlers : public AuraScript
+{
+    void HandlePeriodic(AuraEffect const* /*aurEff*/)
+    {
+        PreventDefaultAction();
+
+        Unit* target = GetTarget();
+        Creature* boss = GetCaster() ? GetCaster()->ToCreature() : nullptr;
+        if (!boss || !boss->IsAlive() || !boss->IsEngaged() || !target->IsAlive())
+            return;
+
+        Position spot = target->GetRandomNearPosition(3.0f);
+        spot.m_positionZ = target->GetPositionZ();
+        boss->SummonCreature(NPC_VENOMOUS_SPIDERLING, spot, TEMPSUMMON_CORPSE_TIMED_DESPAWN, 10s);
+    }
+
+    void Register() override
+    {
+        OnEffectPeriodic += AuraEffectPeriodicFn(spell_en_web_crawlers::HandlePeriodic, EFFECT_0, SPELL_AURA_PERIODIC_TRIGGER_SPELL);
+    }
+};
+
+// 212993 - Shimmering Feather: each jump leaps (the data's own proc, 212986) and, for 6 s, puts the dive (221993,
+// through the action bar override 221913) on the bar. The dive jumps to a spot and its landing (221994) kills the
+// spiderlings within 9 yd; conditions limit 221994's entry targets to the two spiderlings.
+class spell_en_shimmering_feather : public AuraScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_FEATHER_DIVE_OVERRIDE });
+    }
+
+    void HandleProc(AuraEffect const* /*aurEff*/, ProcEventInfo& /*eventInfo*/)
+    {
+        GetTarget()->CastSpell(GetTarget(), SPELL_FEATHER_DIVE_OVERRIDE, CastSpellExtraArgs(TRIGGERED_FULL_MASK));
+    }
+
+    void Register() override
+    {
+        AfterEffectProc += AuraEffectProcFn(spell_en_shimmering_feather::HandleProc, EFFECT_0, SPELL_AURA_PROC_TRIGGER_SPELL);
+    }
 };
 
 void AddSC_boss_elerethe_renferal()
@@ -1616,4 +2035,11 @@ void AddSC_boss_elerethe_renferal()
     RegisterAreaTriggerAI(at_en_shimmering_feather);
     RegisterSpellScript(spell_en_dark_storm_damage);
     RegisterSpellScript(spell_en_gathering_clouds_wind);
+    RegisterSpellScript(spell_en_necrotic_venom_splash);
+    RegisterSpellScript(spell_en_vile_ambush_landing);
+    RegisterSpellScript(spell_en_gathering_clouds_damage);
+    RegisterSpellScript(spell_en_web_of_pain_link);
+    RegisterSpellScript(spell_en_web_of_pain_beam);
+    RegisterSpellScript(spell_en_web_crawlers);
+    RegisterSpellScript(spell_en_shimmering_feather);
 }

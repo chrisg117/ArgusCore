@@ -21,6 +21,8 @@
 #include "CreatureAIImpl.h"
 #include <array>
 
+class AreaBoundary;
+
 #define DataHeader "EmeraldNightmare"
 #define ENScriptName "instance_emerald_nightmare"
 
@@ -130,6 +132,11 @@ namespace EleretheRoom
     // Calibrate: the platform radii (yd), used by the boss script; the room boundary is
     // fitted to a walked trail (see the instance script).
     constexpr std::array<float, 3> PlatformRadii = { 45.0f, 45.0f, 45.0f };
+
+    // Parts of the walked room boundary (instance script): the three platforms, and the bridge
+    // webs between them. A player inside a bridge part and not on a platform is on a web.
+    AreaBoundary const* GetPlatformBoundary();
+    AreaBoundary const* GetBridgeBoundary();
 }
 
 // Dragons of Nightmare: the roster is two cohort indexes (0 Emeriss, 1 Lethon, 2 Taerar), each
