@@ -271,12 +271,19 @@ struct boss_xavius : public BossAI
     void CleanUp()
     {
         instance->SendEncounterUnit(ENCOUNTER_FRAME_DISENGAGE, me);
-        summons.DespawnAll();
         me->RemoveAllAreaTriggers();
 
-        // A charmed player is released before the auras go (the charm aura's removal does it).
-        for (uint32 spellId : { SPELL_CORRUPTION_MADNESS, SPELL_DESCENT_INTO_MADNESS, SPELL_DREAM_SIMULACRUM, SPELL_AWAKENING_CHARGE,
-            SPELL_NIGHTMARE_TORMENT, SPELL_NIGHTMARE_TORMENT_DECAY, SPELL_INSANITY_LEVEL_1, SPELL_INSANITY_LEVEL_2, SPELL_HYPNOPHOBIA,
+        // Encounter frames of live Corruption Horrors go before they are despawned.
+        for (ObjectGuid const& guid : summons)
+            if (Creature* summon = ObjectAccessor::GetCreature(*me, guid))
+                if (summon->GetEntry() == NPC_CORRUPTION_HORROR && summon->IsAlive())
+                    instance->SendEncounterUnit(ENCOUNTER_FRAME_DISENGAGE, summon);
+        summons.DespawnAll();
+
+        // A charmed player is released first (the charm aura's removal does it); the bar goes
+        // before Dream Simulacrum so no dreamer's wake-up yells at the end.
+        for (uint32 spellId : { SPELL_CORRUPTION_MADNESS, SPELL_DESCENT_INTO_MADNESS, SPELL_NIGHTMARE_TORMENT, SPELL_DREAM_SIMULACRUM,
+            SPELL_AWAKENING_CHARGE, SPELL_NIGHTMARE_TORMENT_DECAY, SPELL_INSANITY_LEVEL_1, SPELL_INSANITY_LEVEL_2, SPELL_HYPNOPHOBIA,
             SPELL_DARKENING_SOUL, SPELL_BLACKENING_SOUL, SPELL_BLACKENED, SPELL_NIGHTMARE_BLADES_MARK, SPELL_BONDS_OF_TERROR,
             SPELL_BONDS_OF_TERROR_PARTNER, SPELL_CORRUPTION_METEOR_MARK, SPELL_TAINTED_DISCHARGE, SPELL_TORMENTING_FIXATION })
             instance->DoRemoveAurasDueToSpellOnPlayers(spellId);
@@ -504,7 +511,12 @@ struct boss_xavius : public BossAI
 
     void BondsOfTerror()
     {
-        Player* first = PickPlayer(true);
+        // Nobody already bound (as the first player or the partner) is picked again.
+        GuidSet bound;
+        for (uint32 spellId : { SPELL_BONDS_OF_TERROR, SPELL_BONDS_OF_TERROR_PARTNER })
+            for (Player* player : PlayersWith(spellId))
+                bound.insert(player->GetGUID());
+        Player* first = PickPlayer(true, bound);
         if (!first)
             return;
         // 209034 force-casts 210449 on the target, which picks the partner (spell script).
@@ -622,6 +634,26 @@ struct boss_xavius : public BossAI
 
         while (uint32 eventId = events.ExecuteEvent())
         {
+            // Xavius' own casts wait out Nightmare Infusion's 1.5 s cast (a non-triggered
+            // cast would fail with "spell in progress"); the bookkeeping events do not.
+            switch (eventId)
+            {
+                case EVENT_ZONE_PULSE:
+                case EVENT_TORMENT_CHECK:
+                case EVENT_ENERGY:
+                case EVENT_ABOMINATION:
+                case EVENT_UNFATHOMABLE:
+                case EVENT_BLADES_HIT:
+                    break;
+                default:
+                    if (me->HasUnitState(UNIT_STATE_CASTING))
+                    {
+                        events.Repeat(200ms);
+                        continue;
+                    }
+                    break;
+            }
+
             switch (eventId)
             {
                 case EVENT_ZONE_PULSE:
@@ -687,11 +719,6 @@ struct boss_xavius : public BossAI
                     events.Repeat(40s);
                     break;
                 case EVENT_NIGHTMARE_INFUSION:
-                    if (me->HasUnitState(UNIT_STATE_CASTING))
-                    {
-                        events.Repeat(200ms);
-                        break;
-                    }
                     me->CastSpell(me, SPELL_NIGHTMARE_INFUSION, false);
                     events.Repeat(_phase == PHASE_THREE ? 31500ms : 61500ms);
                     break;
@@ -849,11 +876,25 @@ static void WakeDreamer(Player* player)
         return;
 
     Creature* body = FindBody(player);
-    if (body)
-        player->CastSpell(body, SPELL_AWAKENING_CHARGE, true);
+    if (!body)
+    {
+        // No body (gone or never made): the player wakes where they stand. Deferred, since this
+        // may run inside Dream Simulacrum's own absorb handler.
+        player->m_Events.AddEventAtOffset([player]()
+        {
+            if (!player->HasAura(SPELL_DREAM_SIMULACRUM))
+                return;
+            player->RemoveAurasDueToSpell(SPELL_DREAM_SIMULACRUM);
+            player->CastSpell(player, SPELL_HYPNOPHOBIA, true);
+        }, 1ms);
+        return;
+    }
+
+    player->CastSpell(body, SPELL_AWAKENING_CHARGE, true);
 
     // Without a navmesh in the Rift the charge may not arrive: the wake-up lands anyway.
-    ObjectGuid bodyGuid = body ? body->GetGUID() : ObjectGuid::Empty;
+    // (206103's 5 s aura guards against a second wake-up meanwhile.)
+    ObjectGuid bodyGuid = body->GetGUID();
     player->m_Events.AddEventAtOffset([player, bodyGuid]()
     {
         if (!player->HasAura(SPELL_DREAM_SIMULACRUM))
@@ -877,8 +918,24 @@ class spell_xavius_nightmare_torment : public AuraScript
     void HandleTick(AuraEffect const* /*aurEff*/)
     {
         Player* player = GetTarget()->ToPlayer();
-        if (!player || !player->IsAlive())
+        if (!player)
             return;
+
+        // The aura is saved with the character: one that outlives the fight (a logout during
+        // the pull, the wipe or the kill) goes at the first tick outside it.
+        Creature* xavius = GetXavius(player);
+        if (!xavius || !xavius->IsAlive() || !xavius->IsEngaged())
+        {
+            Remove();
+            return;
+        }
+
+        if (!player->IsAlive())
+            return;
+
+        // The Normal decay (226227) is removed on leaving and entering the world.
+        if (!player->HasAura(SPELL_NIGHTMARE_TORMENT_DECAY))
+            player->CastSpell(player, SPELL_NIGHTMARE_TORMENT_DECAY, CastSpellExtraArgs(true).SetOriginalCaster(xavius->GetGUID()));
 
         int32 corruption = player->GetPower(POWER_ALTERNATE_POWER);
         Toggle(player, SPELL_INSANITY_LEVEL_1, corruption >= 33);
@@ -910,8 +967,16 @@ class spell_xavius_nightmare_torment : public AuraScript
         target->SetPower(POWER_ALTERNATE_POWER, 0);
     }
 
+    // Effect 2 is a 2,147,000,064 heal absorb in the data; taken as is it would block every
+    // heal on the raid for the whole fight. Nothing is absorbed.
+    void HandleHealAbsorb(AuraEffect* /*aurEff*/, HealInfo& /*healInfo*/, uint32& absorbAmount)
+    {
+        absorbAmount = 0;
+    }
+
     void Register() override
     {
+        OnEffectAbsorbHeal += AuraEffectAbsorbHealFn(spell_xavius_nightmare_torment::HandleHealAbsorb, EFFECT_2);
         OnEffectPeriodic += AuraEffectPeriodicFn(spell_xavius_nightmare_torment::HandleTick, EFFECT_1, SPELL_AURA_PERIODIC_DUMMY);
         AfterEffectRemove += AuraEffectRemoveFn(spell_xavius_nightmare_torment::HandleRemove, EFFECT_0, SPELL_AURA_ENABLE_ALT_POWER, AURA_EFFECT_HANDLE_REAL);
     }
@@ -1121,7 +1186,8 @@ class spell_xavius_bonds_of_terror_pick : public SpellScript
         Creature* xavius = caster ? GetXavius(caster) : nullptr;
         targets.remove_if([caster, xavius](WorldObject* target)
         {
-            return target == caster || !IsValidPlayer(target->ToUnit(), xavius) || target->ToUnit()->HasAura(SPELL_BONDS_OF_TERROR_PARTNER);
+            return target == caster || !IsValidPlayer(target->ToUnit(), xavius)
+                || target->ToUnit()->HasAura(SPELL_BONDS_OF_TERROR_PARTNER) || target->ToUnit()->HasAura(SPELL_BONDS_OF_TERROR);
         });
         if (targets.size() > 1)
             Trinity::Containers::RandomResize(targets, 1);
