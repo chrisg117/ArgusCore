@@ -140,7 +140,17 @@ BossBoundaryData const boundaries =
       Position(-17.25f, -98.53f), Position(-17.53f, -98.66f), Position(-34.16f, -111.34f), Position(-50.61f, -106.13f),
       Position(-63.33f, -100.73f), Position(-72.29f, -95.39f), Position(-83.01f, -81.71f), Position(-83.30f, -75.17f),
       Position(-86.01f, -73.03f), Position(-91.82f, -60.03f), Position(-91.94f, -55.19f), Position(-95.28f, -50.31f),
-      Position(-103.28f, -42.26f), Position(-109.55f, -35.23f), Position(-114.16f, -29.96f), Position(-133.38f, -13.92f) }) }
+      Position(-103.28f, -42.26f), Position(-109.55f, -35.23f), Position(-114.16f, -29.96f), Position(-133.38f, -13.92f) }) },
+    // Dragons of Nightmare: the convex hull of a 1 s trail walked along the Dreamway
+    // room's edge, water included (2026-12-02), pushed out 15 yd. Offsets from
+    // Ysondre's spawn; 2D, so the cohorts' hover points above the portals count as inside.
+    { DATA_DRAGONS_OF_NIGHTMARE, new PolygonBoundary(Position(581.80f, -12845.45f), {
+      Position(-97.52f, 56.11f), Position(-93.72f, 10.36f), Position(-92.51f, 3.83f), Position(-89.50f, -0.98f),
+      Position(-85.48f, -7.37f), Position(-29.71f, -81.99f), Position(-19.57f, -92.34f), Position(-9.82f, -94.88f),
+      Position(-1.54f, -96.76f), Position(22.73f, -98.85f), Position(30.46f, -99.17f), Position(84.45f, -68.89f),
+      Position(91.40f, -64.89f), Position(134.72f, 4.39f), Position(138.58f, 12.23f), Position(136.34f, 52.71f),
+      Position(131.91f, 61.41f), Position(124.33f, 72.39f), Position(64.10f, 106.39f), Position(57.37f, 106.49f),
+      Position(-32.02f, 105.09f), Position(-81.27f, 92.82f), Position(-89.20f, 82.24f), Position(-93.33f, 71.29f) }) }
 };
 
 // A root wall grows across the entrance while Nythendra is fought; the one
@@ -152,14 +162,18 @@ DoorData const doorData[] =
     { 0,                            0,              EncounterDoorBehavior::OpenWhenNotInProgress }  // END
 };
 
-// The four Dragons of Nightmare are left out: how they are tracked is decided
-// with that encounter's script.
+// Dragons of Nightmare: Ysondre carries the encounter; the cohorts are found
+// through their own data ids.
 ObjectData const creatureData[] =
 {
     { BOSS_NYTHENDRA,           DATA_NYTHENDRA          },
     { BOSS_ILGYNOTH,            DATA_ILGYNOTH           },
     { BOSS_ELERETHE_RENFERAL,   DATA_ELERETHE_RENFERAL  },
     { BOSS_URSOC,               DATA_URSOC              },
+    { BOSS_YSONDRE,             DATA_DRAGONS_OF_NIGHTMARE },
+    { BOSS_EMERISS,             DATA_DRAGON_EMERISS     },
+    { BOSS_LETHON,              DATA_DRAGON_LETHON      },
+    { BOSS_TAERAR,              DATA_DRAGON_TAERAR      },
     { BOSS_CENARIUS,            DATA_CENARIUS           },
     { BOSS_XAVIUS,              DATA_XAVIUS             },
     { NPC_EYE_OF_ILGYNOTH,      DATA_EYE_OF_ILGYNOTH    },
@@ -190,7 +204,8 @@ class instance_emerald_nightmare : public InstanceMapScript
 
         struct instance_emerald_nightmare_InstanceMapScript: public InstanceScript
         {
-            instance_emerald_nightmare_InstanceMapScript(InstanceMap* map) : InstanceScript(map)
+            instance_emerald_nightmare_InstanceMapScript(InstanceMap* map) : InstanceScript(map),
+                _dragonRoster(*this, "DragonRoster", 0)
             {
                 SetHeaders(DataHeader);
                 SetBossNumber(EncounterCount);
@@ -208,6 +223,22 @@ class instance_emerald_nightmare : public InstanceMapScript
                 if (go->GetEntry() == GO_EYE_OF_ILGYNOTH_FORCEFIELD && GetBossState(DATA_ILGYNOTH) == DONE)
                     HandleGameObject(ObjectGuid::Empty, true, go);
             }
+
+            // The Dragons of Nightmare roster (Ysondre rolls it): saved with the
+            // instance, so the pair stays the same until the raid resets.
+            uint32 GetData(uint32 type) const override
+            {
+                return type == DATA_DRAGON_ROSTER ? uint32(_dragonRoster) : 0;
+            }
+
+            void SetData(uint32 type, uint32 value) override
+            {
+                if (type == DATA_DRAGON_ROSTER)
+                    _dragonRoster = value;
+            }
+
+        private:
+            PersistentInstanceScriptValue<uint32> _dragonRoster;
         };
 
         InstanceScript* GetInstanceScript(InstanceMap* map) const override

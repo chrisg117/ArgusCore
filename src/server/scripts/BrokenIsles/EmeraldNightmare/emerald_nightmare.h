@@ -40,6 +40,10 @@ enum ENDataTypes
     // Extra data, after the encounters
     DATA_EYE_OF_ILGYNOTH,
     DATA_ILGYNOTH_FORCEFIELD,
+    DATA_DRAGON_EMERISS,
+    DATA_DRAGON_LETHON,
+    DATA_DRAGON_TAERAR,
+    DATA_DRAGON_ROSTER,             // the two cohorts of this instance, see DragonsRoster
 };
 
 enum ENCreatureIds
@@ -75,6 +79,16 @@ enum ENCreatureIds
 
     // Ursoc
     NPC_NIGHTMARE_IMAGE             = 100576,
+
+    // Dragons of Nightmare
+    NPC_NIGHTMARE_BLOOM             = 102804,
+    NPC_DREAD_HORROR                = 103044,
+    NPC_DEFILED_DRUID_SPIRIT        = 103080,
+    NPC_SPIRIT_SHADE                = 103100,
+    NPC_SHADE_OF_TAERAR             = 103145,
+    NPC_ESSENCE_OF_CORRUPTION       = 103691,
+    NPC_SEEPING_FOG                 = 103697,
+    NPC_NIGHTMARE_PORTAL            = 107146,
 };
 
 enum ENGameObjectIds
@@ -108,6 +122,15 @@ namespace EleretheRoom
     // Calibrate: the platform radii (yd), used by the boss script; the room boundary is
     // fitted to a walked trail (see the instance script).
     constexpr std::array<float, 3> PlatformRadii = { 45.0f, 45.0f, 45.0f };
+}
+
+// Dragons of Nightmare: the roster is two cohort indexes (0 Emeriss, 1 Lethon, 2 Taerar), each
+// stored plus one: the first lander in bits 0-3, the one landing at 70% in bits 4-7. 0 = not rolled.
+namespace DragonsRoster
+{
+    constexpr uint32 Make(uint32 first, uint32 second) { return (first + 1) | ((second + 1) << 4); }
+    // slot 0 = the first lander, 1 = the second; returns 0-2, or -1 when not rolled
+    constexpr int32 Cohort(uint32 roster, uint32 slot) { return int32((roster >> (slot * 4)) & 0xF) - 1; }
 }
 
 template <class AI, class T>
