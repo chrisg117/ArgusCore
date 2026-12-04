@@ -67,7 +67,7 @@ enum IlgynothSpells
     SPELL_NIGHTMARE_EXPLOSION   = 209471, // 2.5 s cast
 
     // Heart
-    SPELL_REABSORPTION          = 212942, // an Ichor reached the chamber: raid damage from the heart
+    SPELL_REABSORPTION          = 212942, // an Ichor reached the chamber: it transforms itself, raid damage
     SPELL_DARK_RECONSTITUTION   = 210781, // 50 s cast; kills what is left in the chamber
     SPELL_FINAL_TORPOR          = 223121, // 90 s cast; kills everyone
     SPELL_CURSED_BLOOD          = 215128, // 8 s DoT, 300 yd; capped to a few players by the script
@@ -103,7 +103,10 @@ enum IlgynothEvents
     EVENT_EYE_OF_FATE,
 
     // Eye
-    EVENT_NIGHTMARE_GAZE
+    EVENT_NIGHTMARE_GAZE,
+
+    // Heart, both phases
+    EVENT_ZONE_PULSE
 };
 
 enum IlgynothTalks
@@ -127,8 +130,7 @@ enum IlgynothTalks
 enum IlgynothActions
 {
     ACTION_PULL         = 1, // the Eye was engaged: engage the heart
-    ACTION_EYE_DIED     = 2, // the Eye died: start the heart phase
-    ACTION_ICHOR_INSIDE = 3  // an Ichor came into the chamber: Reabsorption
+    ACTION_EYE_DIED     = 2  // the Eye died: start the heart phase
 };
 
 enum IlgynothPhases
@@ -161,6 +163,26 @@ bool IsInsideChamber(Position const& obj)
     return std::fabs(obj.GetPositionZ() - HeartPosition.GetPositionZ()) <= ChamberHeight;
 }
 
+// The room: the encounter boundary, and the chamber behind the mouth (part of it lies
+// beyond the boundary circle).
+bool IsInIlgynothRoom(InstanceScript const* instance, Unit const* unit)
+{
+    if (IsInsideChamber(*unit))
+        return true;
+
+    CreatureBoundary const* boundary = instance ? instance->GetBossBoundary(DATA_ILGYNOTH) : nullptr;
+    Position const pos = unit->GetPosition();
+    return !boundary || CreatureAI::IsInBounds(*boundary, &pos);
+}
+
+// The zone pulse puts every player in the instance in combat, hub and other wings
+// included: abilities pick only living players in the room.
+bool IsRoomTarget(InstanceScript const* instance, Unit const* unit)
+{
+    Player const* player = unit ? unit->ToPlayer() : nullptr;
+    return player && player->IsAlive() && !player->IsGameMaster() && IsInIlgynothRoom(instance, player);
+}
+
 // The outside phase's adds. Times are seconds from the start of the phase, from
 // DBM 7.3.31 Ilgynoth.lua (phase1EasyDeathglares {26,62,85,55} from 21.5;
 // phase1EasyCorruptors {86,95,35}: 79, then +95, +35; phase2ComboDeathglares
@@ -181,6 +203,9 @@ Milliseconds const HorrorFirst          = 60s;
 Milliseconds const HorrorAfter          = 95s;
 Milliseconds const HorrorInterval       = 280s;
 Milliseconds const RandomTentacleTime   = 60s;
+// DBM's wave times are the first Mind Flay / Spew cast; a new tentacle casts 1 s after it appears.
+Milliseconds const TentacleFirstCast    = 1s;
+Milliseconds const ZonePulseInterval    = 5s;
 
 // The heart phase. The warnings come 5 s before the cast ends (DBM 7.3.31).
 Milliseconds const CursedBloodInterval  = 15s;
@@ -322,11 +347,6 @@ struct boss_ilgynoth : public BossAI
             case ACTION_EYE_DIED:
                 StartHeartPhase();
                 break;
-            case ACTION_ICHOR_INSIDE:
-                // The heart is the caster, so the raid damage comes from it.
-                if (_heartPhase && me->IsAlive())
-                    me->CastSpell(me, SPELL_REABSORPTION, CastSpellExtraArgs(TRIGGERED_FULL_MASK));
-                break;
             default:
                 break;
         }
@@ -363,9 +383,37 @@ struct boss_ilgynoth : public BossAI
                 instance->SendEncounterUnit(ENCOUNTER_FRAME_ENGAGE, dominator, 3 + i);
             }
 
-        events.ScheduleEvent(EVENT_WAVE_DEATHGLARE, DeathglareList().times[0], 0, PHASE_OUTSIDE);
-        events.ScheduleEvent(EVENT_WAVE_CORRUPTOR, CorruptorList().times[0], 0, PHASE_OUTSIDE);
+        // Later waves keep DBM's gaps from one first cast to the next, so only the first moves.
+        events.ScheduleEvent(EVENT_WAVE_DEATHGLARE, DeathglareList().times[0] - TentacleFirstCast, 0, PHASE_OUTSIDE);
+        events.ScheduleEvent(EVENT_WAVE_CORRUPTOR, CorruptorList().times[0] - TentacleFirstCast, 0, PHASE_OUTSIDE);
         events.ScheduleEvent(EVENT_WAVE_HORROR, afterHeart ? HorrorAfter : HorrorFirst, 0, PHASE_OUTSIDE);
+        events.ScheduleEvent(EVENT_ZONE_PULSE, ZonePulseInterval);
+    }
+
+    // Players who left the fight (a battle res, a feign death, a late arrival) join it again,
+    // for the heart and its adds. Nobody alive in the room is a wipe, even while players
+    // live elsewhere in the instance (the pulse keeps those in combat).
+    void ZonePulse()
+    {
+        bool anyoneInRoom = false;
+        for (MapReference const& ref : me->GetMap()->GetPlayers())
+            if (IsRoomTarget(instance, ref.GetSource()))
+            {
+                anyoneInRoom = true;
+                break;
+            }
+
+        if (!anyoneInRoom)
+        {
+            EnterEvadeMode(EvadeReason::NoHostiles);
+            return;
+        }
+
+        DoZoneInCombat();
+        for (ObjectGuid const& guid : summons)
+            if (Creature* summon = ObjectAccessor::GetCreature(*me, guid))
+                if (summon->IsAlive() && summon->GetEntry() != NPC_NIGHTMARE_ICHOR) // an Ichor keeps to its fixate
+                    DoZoneInCombat(summon);
     }
 
     WaveList const& DeathglareList() const { return _afterHeart ? DeathglareAfter : DeathglareFirst; }
@@ -415,11 +463,12 @@ struct boss_ilgynoth : public BossAI
             me->SummonCreature(entry, RandomRingPoint(), TEMPSUMMON_MANUAL_DESPAWN);
     }
 
-    Creature* SummonHorror()
+    // DBM starts the Horror bar from this emote only when its target is the Horror.
+    void SummonHorror()
     {
+        Creature* horror = me->SummonCreature(NPC_NIGHTMARE_HORROR, HorrorPosition, TEMPSUMMON_MANUAL_DESPAWN);
         if (Creature* eye = instance->GetCreature(DATA_EYE_OF_ILGYNOTH))
-            eye->AI()->Talk(TALK_EYE_HORROR);
-        return me->SummonCreature(NPC_NIGHTMARE_HORROR, HorrorPosition, TEMPSUMMON_MANUAL_DESPAWN);
+            eye->AI()->Talk(TALK_EYE_HORROR, horror);
     }
 
     void ExecuteEvent(uint32 eventId)
@@ -469,6 +518,10 @@ struct boss_ilgynoth : public BossAI
                 UpdateChamberMarks();
                 events.Repeat(ChamberMarkInterval);
                 break;
+            case EVENT_ZONE_PULSE:
+                events.Repeat(ZonePulseInterval);
+                ZonePulse(); // may evade, which resets the events
+                break;
             default:
                 break;
         }
@@ -517,6 +570,7 @@ struct boss_ilgynoth : public BossAI
         }
 
         events.ScheduleEvent(EVENT_CURSED_BLOOD, CursedBloodInterval, 0, PHASE_HEART);
+        events.ScheduleEvent(EVENT_ZONE_PULSE, ZonePulseInterval);
     }
 
     // The marker is the heart's own: players inside the chamber carry it, the others do not.
@@ -661,7 +715,11 @@ struct boss_ilgynoth : public BossAI
         events.Update(diff);
 
         while (uint32 eventId = events.ExecuteEvent())
+        {
             ExecuteEvent(eventId);
+            if (!me->IsEngaged())
+                return;
+        }
     }
 
 private:
@@ -722,6 +780,8 @@ struct npc_eye_of_ilgynoth : public ScriptedAI
 
     void JustEngagedWith(Unit* /*who*/) override
     {
+        // The whole raid, not only the puller, so Gaze has everyone to pick from.
+        DoZoneInCombat();
         _events.ScheduleEvent(EVENT_NIGHTMARE_GAZE, GazeMin, GazeMax);
         _instance->SendEncounterUnit(ENCOUNTER_FRAME_ENGAGE, me, 2);
         if (Creature* heart = _instance->GetCreature(DATA_ILGYNOTH))
@@ -765,7 +825,7 @@ struct npc_eye_of_ilgynoth : public ScriptedAI
         while (uint32 eventId = _events.ExecuteEvent())
             if (eventId == EVENT_NIGHTMARE_GAZE)
             {
-                if (Unit* target = SelectTarget(SelectTargetMethod::Random, 0, 0.0f, true))
+                if (Unit* target = SelectTarget(SelectTargetMethod::Random, 0, [this](Unit* unit) { return IsRoomTarget(_instance, unit); }))
                     DoCast(target, SPELL_NIGHTMARE_GAZE);
                 _events.Repeat(GazeMin, GazeMax);
                 break;
@@ -793,16 +853,9 @@ struct npc_nightmare_ichor : public ScriptedAI
         PickTarget();
     }
 
-    bool InRoom(Unit const* unit) const
-    {
-        CreatureBoundary const* boundary = _instance ? _instance->GetBossBoundary(DATA_ILGYNOTH) : nullptr;
-        Position const pos = unit->GetPosition();
-        return !boundary || CreatureAI::IsInBounds(*boundary, &pos);
-    }
-
     bool IsGoodTarget(Unit const* unit) const
     {
-        return unit && unit->IsAlive() && InRoom(unit);
+        return IsRoomTarget(_instance, unit);
     }
 
     void ReleaseTarget()
@@ -832,12 +885,21 @@ struct npc_nightmare_ichor : public ScriptedAI
 
         Player* target = Trinity::Containers::SelectRandomContainerElement(candidates);
         _fixate = target->GetGUID();
-        DoCast(target, SPELL_FIXATE, CastSpellExtraArgs(TRIGGERED_FULL_MASK));
+        // Applied, not cast: 210099 is a channel whose area (300 yd, one random enemy) picks
+        // its own target, and cast here it never landed (no aura in any recording). DBM
+        // reads the aura (SPELL_AURA_APPLIED 210099, the Ichor as its source).
+        me->AddAura(SPELL_FIXATE, target);
         AttackStart(target);
     }
 
     void DamageTaken(Unit* /*attacker*/, uint32& damage, DamageEffectType /*type*/, SpellInfo const* /*spell*/) override
     {
+        if (_absorbed)
+        {
+            damage = 0;
+            return;
+        }
+
         if (damage < me->GetHealth() - 1)
             return;
 
@@ -858,6 +920,22 @@ struct npc_nightmare_ichor : public ScriptedAI
     {
         if (spell->Id == SPELL_NIGHTMARE_EXPLOSION)
             _exploded = true; // resolved in UpdateAI, not inside the spell's own cast
+    }
+
+    // Reabsorption is the Ichor's own spell: it turns the caster into 79417 (an invisible
+    // model) and sends the raid damage out as a missile (18 yd/s). So the Ichor casts it,
+    // stays out of the fight, and goes once the missiles have landed.
+    void Reabsorb()
+    {
+        _absorbed = true;
+        ReleaseTarget();
+        me->AttackStop();
+        me->StopMoving();
+        me->GetMotionMaster()->Clear();
+        me->GetMotionMaster()->MoveIdle();
+        me->SetUnitFlag(UNIT_FLAG_UNINTERACTIBLE);
+        DoCastSelf(SPELL_REABSORPTION, CastSpellExtraArgs(TRIGGERED_FULL_MASK));
+        me->DespawnOrUnsummon(ReabsorbDespawn);
     }
 
     void UpdateAI(uint32 /*diff*/) override
@@ -885,14 +963,15 @@ struct npc_nightmare_ichor : public ScriptedAI
             return;
         }
 
+        if (_absorbed)
+            return;
+
         if (Creature* heart = _instance->GetCreature(DATA_ILGYNOTH))
             if (heart->IsAlive() && IsInsideChamber(*me))
                 if (boss_ilgynoth* heartAI = CAST_AI(boss_ilgynoth, heart->AI()))
                     if (heartAI->IsHeartPhase())
                     {
-                        heart->AI()->DoAction(ACTION_ICHOR_INSIDE);
-                        ReleaseTarget();
-                        me->DespawnOrUnsummon();
+                        Reabsorb();
                         return;
                     }
 
@@ -905,6 +984,9 @@ private:
     ObjectGuid _fixate;
     bool _exploding = false;
     bool _exploded = false;
+    bool _absorbed = false;
+
+    static constexpr Milliseconds ReabsorbDespawn = 20s; // the missile reaches 300 yd in about 17 s
 };
 
 // The adds are rooted (the Horror aside), engage everyone in the zone as they appear
@@ -930,7 +1012,7 @@ struct ilgynoth_add_ai : public ScriptedAI
                     heart->AI()->EnterEvadeMode();
     }
 
-    Unit* RandomPlayer() { return SelectTarget(SelectTargetMethod::Random, 0, 0.0f, true); }
+    Unit* RandomPlayer() { return SelectTarget(SelectTargetMethod::Random, 0, [this](Unit* unit) { return IsRoomTarget(_instance, unit); }); }
 
 protected:
     InstanceScript* _instance;
@@ -949,7 +1031,9 @@ struct npc_dominator_tentacle : public ilgynoth_add_ai
 
     void JustEngagedWith(Unit* /*who*/) override
     {
-        _events.ScheduleEvent(EVENT_FURY, 6s);
+        _clock = 0ms;
+        _nextFury = FuryFirst;
+        _events.ScheduleEvent(EVENT_FURY, FuryFirst);
         _events.ScheduleEvent(EVENT_GROUND_SLAM, 12s);
     }
 
@@ -959,15 +1043,32 @@ struct npc_dominator_tentacle : public ilgynoth_add_ai
         SummonIchors(me, ICHORS);
     }
 
+    // A random player in the room within Ground Slam's 40 yd: one farther away would only
+    // make the cast fail.
+    Unit* SlamTarget()
+    {
+        return SelectTarget(SelectTargetMethod::Random, 0, [this](Unit* unit)
+        {
+            return IsRoomTarget(_instance, unit) && me->IsWithinCombatRange(unit, SlamRange);
+        });
+    }
+
     void UpdateAI(uint32 diff) override
     {
         if (!UpdateVictim())
             return;
 
         _events.Update(diff);
+        _clock += Milliseconds(diff);
 
-        if (me->HasUnitState(UNIT_STATE_CASTING))
+        // A Slam or a roar is being cast.
+        if (me->GetCurrentSpell(CURRENT_GENERIC_SPELL))
             return;
+
+        // Fury is a 6 s channel, and DBM 7.3.31 has Fury (10.9 s) and Slam (20.5 s) as fixed
+        // "next" timers although most Slams fall inside a Fury: the Slam goes out on time and
+        // cuts the channel short. Fury is never due during its own channel.
+        bool const channeling = me->GetCurrentSpell(CURRENT_CHANNELED_SPELL) != nullptr;
 
         while (uint32 eventId = _events.ExecuteEvent())
         {
@@ -975,17 +1076,17 @@ struct npc_dominator_tentacle : public ilgynoth_add_ai
             {
                 case EVENT_FURY:
                     DoCastVictim(SPELL_NIGHTMARISH_FURY);
-                    _events.Repeat(10900ms);
+                    // On a fixed beat from the engage: a Fury that waited for a Slam's cast
+                    // does not push the next ones back.
+                    _nextFury += FuryInterval;
+                    _events.ScheduleEvent(EVENT_FURY, std::max(_nextFury - _clock, 0ms));
                     break;
                 case EVENT_GROUND_SLAM:
-                    if (Unit* target = RandomPlayer())
-                    {
-                        Talk(TALK_GROUND_SLAM, target);
-                        DoCast(target, SPELL_GROUND_SLAM);
-                        _events.Repeat(20500ms);
-                    }
-                    else
-                        _events.Repeat(1s);
+                    // With nobody in range this one is skipped; the beat stays.
+                    if (Unit* target = SlamTarget())
+                        if (DoCast(target, SPELL_GROUND_SLAM, CastSpellExtraArgs(TRIGGERED_IGNORE_CAST_IN_PROGRESS)) == SPELL_CAST_OK)
+                            Talk(TALK_GROUND_SLAM, target);
+                    _events.Repeat(20500ms);
                     break;
                 default:
                     break;
@@ -995,8 +1096,15 @@ struct npc_dominator_tentacle : public ilgynoth_add_ai
                 return;
         }
 
+        if (channeling)
+            return;
+
         // Nothing else was due: with nobody in reach the roar goes out back to back. It is
-        // checked here, not scheduled, so that a due Fury or Slam always goes first.
+        // checked here, not scheduled, and never starts within its own cast time of a Fury or
+        // a Slam, so those keep their times.
+        if (_events.GetTimeUntilEvent(EVENT_FURY) <= RoarCastTime || _events.GetTimeUntilEvent(EVENT_GROUND_SLAM) <= RoarCastTime)
+            return;
+
         bool const anyInReach = SelectTarget(SelectTargetMethod::MaxThreat, 0, [this](Unit* unit)
         {
             return me->IsWithinMeleeRange(unit);
@@ -1004,6 +1112,15 @@ struct npc_dominator_tentacle : public ilgynoth_add_ai
         if (!anyInReach)
             DoCastAOE(SPELL_RUPTURING_ROAR);
     }
+
+private:
+    static constexpr Milliseconds RoarCastTime = 2s;
+    static constexpr Milliseconds FuryFirst = 6s;
+    static constexpr Milliseconds FuryInterval = 10900ms;
+    static constexpr float SlamRange = 40.0f; // the spell's range
+
+    Milliseconds _clock = 0ms;
+    Milliseconds _nextFury = 0ms;
 };
 
 // 105322 - Deathglare Tentacle
@@ -1076,7 +1193,10 @@ struct npc_ilgynoth_corruptor_tentacle : public ilgynoth_add_ai
         while (uint32 eventId = _events.ExecuteEvent())
             if (eventId == EVENT_SPEW_CORRUPTION)
             {
-                Unit* target = SelectTarget(SelectTargetMethod::Random, 0, 0.0f, true, true, -int32(SPELL_SPEW_CORRUPTION));
+                Unit* target = SelectTarget(SelectTargetMethod::Random, 0, [this](Unit* unit)
+                {
+                    return IsRoomTarget(_instance, unit) && !unit->HasAura(SPELL_SPEW_CORRUPTION);
+                });
                 if (!target)
                     target = RandomPlayer();
                 if (target && DoCast(target, SPELL_SPEW_CORRUPTION) == SPELL_CAST_OK)
@@ -1092,14 +1212,16 @@ struct npc_ilgynoth_corruptor_tentacle : public ilgynoth_add_ai
 // Eye of Fate costs the Horror's full 100 energy (SpellPower.db2), so the Horror is an
 // energy creature (unit_class 4). The script owns the energy: this fork only regenerates a
 // creature's power with UNIT_FLAG2_REGENERATE_POWER (cleared below), and the script adds
-// 10 per second from the moment Emerge ends, so the bar is full 14 s after the Horror
-// appears (DBM 7.3.31) and, the cast spending it, again 10 s after every Eye of Fate.
+// 10 per second. DBM 7.3.31: the emote comes 4 s before Seeping Corruption (the end of the
+// Emerge channel), and the first Eye of Fate 14 s after Seeping, 18 s after the emote; then
+// every 10 s, the cast spending the bar. So the energy starts 8 s after the Horror appears.
 struct npc_nightmare_horror : public ilgynoth_add_ai
 {
     static constexpr uint8 ICHORS = 4;
     static constexpr uint32 MAX_ENERGY = 100;
     static constexpr uint32 ENERGY_PER_SECOND = 10;
-    static constexpr uint32 EMERGE_TIME = 4000; // ms, the Emerge channel; energy starts after it
+    static constexpr uint32 EMERGE_TIME = 4000; // ms, the Emerge channel; Seeping Corruption after it
+    static constexpr uint32 ENERGY_START = 8000; // ms
 
     npc_nightmare_horror(Creature* creature) : ilgynoth_add_ai(creature, false) { }
 
@@ -1110,9 +1232,6 @@ struct npc_nightmare_horror : public ilgynoth_add_ai
         me->SetMaxPower(POWER_ENERGY, MAX_ENERGY); // power is set to 0 in Creature::UpdateMaxPower
         me->SetPower(POWER_ENERGY, 0);
         DoCastSelf(SPELL_HORROR_EMERGE);
-        // Seeping Corruption is a passive periodic aura, so it is cast triggered: a normal cast
-        // fails with SPELL_FAILED_SPELL_IN_PROGRESS while the Emerge channel is running.
-        DoCastSelf(SPELL_SEEPING_CORRUPTION, CastSpellExtraArgs(TRIGGERED_FULL_MASK));
     }
 
     void JustDied(Unit* /*killer*/) override
@@ -1123,7 +1242,15 @@ struct npc_nightmare_horror : public ilgynoth_add_ai
     void UpdateAI(uint32 diff) override
     {
         _age += diff;
-        if (_age >= EMERGE_TIME && me->GetPower(POWER_ENERGY) < MAX_ENERGY)
+        // Not cast fully triggered: that sends no SPELL_GO, and DBM starts the first Eye of
+        // Fate bar from it. It waits for the channel to end: a new cast would cut it.
+        if (!_seeping && _age >= EMERGE_TIME && me->IsAlive() && !me->GetCurrentSpell(CURRENT_CHANNELED_SPELL))
+        {
+            _seeping = true;
+            DoCastSelf(SPELL_SEEPING_CORRUPTION, CastSpellExtraArgs(TriggerCastFlags(TRIGGERED_IGNORE_POWER_COST | TRIGGERED_IGNORE_CAST_IN_PROGRESS | TRIGGERED_DONT_REPORT_CAST_ERROR)));
+        }
+
+        if (_age >= ENERGY_START && me->GetPower(POWER_ENERGY) < MAX_ENERGY)
         {
             _energyTimer += diff;
             while (_energyTimer >= 1000)
@@ -1158,6 +1285,7 @@ struct npc_nightmare_horror : public ilgynoth_add_ai
 
 private:
     uint32 _age = 0;
+    bool _seeping = false;
     uint32 _energyTimer = 0;
     uint32 _retryTimer = 0;
 };
