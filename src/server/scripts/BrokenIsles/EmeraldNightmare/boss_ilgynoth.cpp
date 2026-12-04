@@ -659,6 +659,8 @@ struct boss_ilgynoth : public BossAI
         RemovePools();
         // A plain removal does not burst.
         instance->DoRemoveAurasDueToSpellOnPlayers(SPELL_CURSED_BLOOD);
+        // The Ichors' fixates are infinite and outlive a despawned Ichor.
+        instance->DoRemoveAurasDueToSpellOnPlayers(SPELL_FIXATE);
     }
 
     // Pools belong to the adds that cast them and go with them; this catches stragglers.
@@ -1014,6 +1016,21 @@ struct ilgynoth_add_ai : public ScriptedAI
 
     Unit* RandomPlayer() { return SelectTarget(SelectTargetMethod::Random, 0, [this](Unit* unit) { return IsRoomTarget(_instance, unit); }); }
 
+    // The zone pulse keeps the whole instance on the threat list: a victim outside the room
+    // (Fury, Eye of Fate, the Horror's chase) loses its threat to a player in the room.
+    void KeepVictimInRoom()
+    {
+        Unit* victim = me->GetVictim();
+        if (!victim || IsRoomTarget(_instance, victim))
+            return;
+
+        if (Unit* target = RandomPlayer())
+        {
+            me->GetThreatManager().ResetThreat(victim);
+            AddThreat(target, 1.0f);
+        }
+    }
+
 protected:
     InstanceScript* _instance;
     EventMap _events;
@@ -1058,6 +1075,7 @@ struct npc_dominator_tentacle : public ilgynoth_add_ai
         if (!UpdateVictim())
             return;
 
+        KeepVictimInRoom();
         _events.Update(diff);
         _clock += Milliseconds(diff);
 
@@ -1244,11 +1262,9 @@ struct npc_nightmare_horror : public ilgynoth_add_ai
         _age += diff;
         // Not cast fully triggered: that sends no SPELL_GO, and DBM starts the first Eye of
         // Fate bar from it. It waits for the channel to end: a new cast would cut it.
+        // Retried every update until it lands (a stun or silence at 4 s).
         if (!_seeping && _age >= EMERGE_TIME && me->IsAlive() && !me->GetCurrentSpell(CURRENT_CHANNELED_SPELL))
-        {
-            _seeping = true;
-            DoCastSelf(SPELL_SEEPING_CORRUPTION, CastSpellExtraArgs(TriggerCastFlags(TRIGGERED_IGNORE_POWER_COST | TRIGGERED_IGNORE_CAST_IN_PROGRESS | TRIGGERED_DONT_REPORT_CAST_ERROR)));
-        }
+            _seeping = DoCastSelf(SPELL_SEEPING_CORRUPTION, CastSpellExtraArgs(TriggerCastFlags(TRIGGERED_IGNORE_POWER_COST | TRIGGERED_IGNORE_CAST_IN_PROGRESS | TRIGGERED_DONT_REPORT_CAST_ERROR))) == SPELL_CAST_OK;
 
         if (_age >= ENERGY_START && me->GetPower(POWER_ENERGY) < MAX_ENERGY)
         {
@@ -1267,6 +1283,8 @@ struct npc_nightmare_horror : public ilgynoth_add_ai
 
         if (!UpdateVictim())
             return;
+
+        KeepVictimInRoom();
 
         if (me->GetPower(POWER_ENERGY) < MAX_ENERGY)
             return;
