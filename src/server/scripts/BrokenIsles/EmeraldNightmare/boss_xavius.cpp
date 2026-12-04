@@ -92,6 +92,9 @@ enum XaviusSpells
     // Phase 3
     SPELL_WRITHING_DEEP             = 226194, // 100 energy
     SPELL_NIGHTMARE_BOLT            = 206920,
+
+    // Outro
+    SPELL_TELEPORT_TO_THE_EMERALD_DREAM = 225949, // loading-screen teleport to WorldSafeLocs 5859
 };
 
 enum XaviusTalks
@@ -110,6 +113,12 @@ enum XaviusTalks
 
     // Dream of Ysera
     TALK_YSERA_DREAM                = 0,
+
+    // Cenarius in the Emerald Dream (the outro)
+    TALK_CENARIUS_HEROES            = 0,
+    TALK_CENARIUS_CANCER            = 1,
+    TALK_CENARIUS_TRIUMPH           = 2,
+    TALK_CENARIUS_PASSAGE           = 3,
 };
 
 enum XaviusEvents
@@ -156,6 +165,7 @@ enum XaviusMisc
 
     ACTION_DREAM                    = 1,
     ACTION_RESET                    = 2,
+    ACTION_OUTRO                    = 3,
 
     DATA_BODY_OWNER                 = 1,
     DATA_TERROR_TARGET              = 2,
@@ -311,9 +321,40 @@ struct boss_xavius : public BossAI
         if (Creature* ysera = instance->GetCreature(DATA_XAVIUS_DREAM_OF_YSERA))
             ysera->AI()->DoAction(ACTION_RESET);
         _JustDied();
-        // A dead creature's AI is not updated: the second line goes through its event queue.
+        // A dead creature's AI is not updated: the second line and the outro go through its
+        // event queue.
         Creature* self = me;
         me->m_Events.AddEventAtOffset([self]() { if (self->IsAIEnabled()) self->AI()->Talk(TALK_DEATH_2); }, 4s);
+
+        // The outro (retail kill video, 2026-12-04): 6 s after the kill the raid is sent into the
+        // Emerald Dream, where Xavius' corpse lies near the landing and Cenarius speaks.
+        GuidVector raid;
+        for (MapReference const& ref : me->GetMap()->GetPlayers())
+            if (Player* player = ref.GetSource())
+                if (!player->IsGameMaster() && IsInBoundary(player))
+                    raid.push_back(player->GetGUID());
+        me->m_Events.AddEventAtOffset([self, raid]()
+        {
+            for (ObjectGuid const& guid : raid)
+                if (Player* player = ObjectAccessor::GetPlayer(*self, guid))
+                {
+                    if (player->IsAlive())
+                        player->CastSpell(player, SPELL_TELEPORT_TO_THE_EMERALD_DREAM, true);
+                    else
+                        player->NearTeleportTo(XaviusRoom::DreamLandingX, XaviusRoom::DreamLandingY, XaviusRoom::DreamLandingZ, XaviusRoom::DreamLandingO);
+                }
+            if (InstanceScript* instance = self->GetInstanceScript())
+                if (Creature* cenarius = instance->GetCreature(DATA_XAVIUS_CENARIUS))
+                    cenarius->AI()->DoAction(ACTION_OUTRO);
+        }, 6s);
+
+        // The corpse follows once the raid has landed (225949 has a 4 s loading delay). A corpse
+        // moved into a grid nobody has loaded is put back at its spawn, so the grid is loaded first.
+        me->m_Events.AddEventAtOffset([self]()
+        {
+            self->GetMap()->LoadGrid(XaviusRoom::DreamCorpseX, XaviusRoom::DreamCorpseY);
+            self->NearTeleportTo(XaviusRoom::DreamCorpseX, XaviusRoom::DreamCorpseY, XaviusRoom::DreamCorpseZ, self->GetOrientation());
+        }, 11s);
     }
 
     void KilledUnit(Unit* victim) override
@@ -818,6 +859,40 @@ struct npc_xavius_dream_of_ysera : public ScriptedAI
 private:
     SummonList _summons{ me };
     GuidSet _dreamed;
+};
+
+// 106912 - Cenarius (cleansed, in the Emerald Dream)
+// The outro: once the raid lands in the Dream he speaks from his dais, at the times of the
+// retail kill video (lines at 20, 28, 45 and 54 s after the port). Once per instance.
+struct npc_xavius_cenarius : public ScriptedAI
+{
+    npc_xavius_cenarius(Creature* creature) : ScriptedAI(creature) { }
+
+    void JustAppeared() override
+    {
+        me->SetReactState(REACT_PASSIVE);
+    }
+
+    void DoAction(int32 action) override
+    {
+        if (action != ACTION_OUTRO || _outroDone)
+            return;
+
+        _outroDone = true;
+        _scheduler.Schedule(20s, [this](TaskContext) { Talk(TALK_CENARIUS_HEROES); });
+        _scheduler.Schedule(28s, [this](TaskContext) { Talk(TALK_CENARIUS_CANCER); });
+        _scheduler.Schedule(45s, [this](TaskContext) { Talk(TALK_CENARIUS_TRIUMPH); });
+        _scheduler.Schedule(54s, [this](TaskContext) { Talk(TALK_CENARIUS_PASSAGE); });
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        _scheduler.Update(diff);
+    }
+
+private:
+    TaskScheduler _scheduler;
+    bool _outroDone = false;
 };
 
 // 1520050 - Dreaming Body (custom)
@@ -1545,6 +1620,7 @@ void AddSC_boss_xavius()
     RegisterEmeraldNightmareCreatureAI(boss_xavius);
     RegisterEmeraldNightmareCreatureAI(npc_xavius_dream_of_ysera);
     RegisterEmeraldNightmareCreatureAI(npc_xavius_dreaming_body);
+    RegisterEmeraldNightmareCreatureAI(npc_xavius_cenarius);
     RegisterEmeraldNightmareCreatureAI(npc_xavius_corruption_horror);
     RegisterEmeraldNightmareCreatureAI(npc_xavius_lurking_terror);
     RegisterEmeraldNightmareCreatureAI(npc_xavius_inconceivable_horror);

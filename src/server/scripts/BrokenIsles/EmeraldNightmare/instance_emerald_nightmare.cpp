@@ -213,6 +213,7 @@ ObjectData const creatureData[] =
     { NPC_CENARIUS_MALFURION,   DATA_CENARIUS_MALFURION },
     { BOSS_XAVIUS,              DATA_XAVIUS             },
     { NPC_XAVIUS_DREAM_OF_YSERA, DATA_XAVIUS_DREAM_OF_YSERA },
+    { NPC_XAVIUS_CENARIUS,      DATA_XAVIUS_CENARIUS    },
     { NPC_EYE_OF_ILGYNOTH,      DATA_EYE_OF_ILGYNOTH    },
     { 0,                        0                       }  // END
 };

@@ -48,6 +48,7 @@ enum ENDataTypes
     DATA_DRAGON_ROSTER,             // the two cohorts of this instance, see DragonsRoster
     DATA_CENARIUS_MALFURION,
     DATA_XAVIUS_DREAM_OF_YSERA,
+    DATA_XAVIUS_CENARIUS,
 };
 
 enum ENCreatureIds
@@ -99,6 +100,7 @@ enum ENCreatureIds
 
     // Xavius
     NPC_XAVIUS_DREAM_OF_YSERA       = 105245,
+    NPC_XAVIUS_CENARIUS             = 106912, // cleansed Cenarius in the Emerald Dream (the outro)
 };
 
 enum ENGameObjectIds
@@ -161,6 +163,11 @@ namespace XaviusRoom
     constexpr float HorrorEdgeDistance = 55.0f;       // calibrate 5: the Inconceivable Horrors' edge spots
     constexpr float TentacleDistance = 18.0f;         // calibrate 7: the four tentacle spots
     constexpr float CorruptionHorrorDistance = 15.0f; // calibrate 4: in front of Xavius
+
+    // The outro: after the kill the raid is sent into the Emerald Dream (225949 to WorldSafeLocs
+    // 5859, area 8041); Xavius' corpse lies near the landing (calibrate: placeholder).
+    constexpr float DreamLandingX = -2981.4f, DreamLandingY = 8548.0f, DreamLandingZ = 35.3f, DreamLandingO = 4.31f;
+    constexpr float DreamCorpseX = -2974.1f, DreamCorpseY = 8524.1f, DreamCorpseZ = 35.9f;
 }
 
 template <class AI, class T>
