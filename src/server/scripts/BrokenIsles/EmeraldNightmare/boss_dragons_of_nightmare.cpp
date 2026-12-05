@@ -285,7 +285,7 @@ struct boss_ysondre_nightmare : public BossAI
     {
         me->SetMaxPower(POWER_ENERGY, DragonMaxEnergy); // power is set to 0 in Creature::UpdateMaxPower
         me->SetPower(POWER_ENERGY, 0);
-        // Two of the three cohorts, kept in the instance data until the raid resets.
+        // Two of the three cohorts: this week's pair (DragonsRoster::ForWeek).
         instance->SetData(DATA_DRAGON_ROSTER, DragonsRoster::Roll);
     }
 

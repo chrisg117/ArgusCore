@@ -16,12 +16,14 @@
  */
 
 #include "AreaBoundary.h"
-#include "Containers.h"
+#include "GameTime.h"
 #include "InstanceScript.h"
 #include "Player.h"
 #include "ScriptMgr.h"
+#include "World.h"
 #include "emerald_nightmare.h"
 #include <array>
+#include <chrono>
 #include <vector>
 
 // Elerethe Renferal: fitted 2026-10-20 to a trail walked as a GM (one closed loop per
@@ -242,8 +244,7 @@ class instance_emerald_nightmare : public InstanceMapScript
 
         struct instance_emerald_nightmare_InstanceMapScript: public InstanceScript
         {
-            instance_emerald_nightmare_InstanceMapScript(InstanceMap* map) : InstanceScript(map),
-                _dragonRoster(*this, "DragonRoster", 0)
+            instance_emerald_nightmare_InstanceMapScript(InstanceMap* map) : InstanceScript(map)
             {
                 SetHeaders(DataHeader);
                 SetBossNumber(EncounterCount);
@@ -289,15 +290,17 @@ class instance_emerald_nightmare : public InstanceMapScript
                 StripCloudsForce(player);
             }
 
-            // The Dragons of Nightmare roster (Ysondre rolls it): saved with the
-            // instance, so the pair stays the same until the raid resets.
+            // The Dragons of Nightmare roster: the same pair for every raid on the realm,
+            // changing at each weekly raid reset (ResetSchedule.WeekDay / .Hour), as on retail.
             uint32 GetData(uint32 type) const override
             {
-                return type == DATA_DRAGON_ROSTER ? uint32(_dragonRoster) : 0;
+                return type == DATA_DRAGON_ROSTER ? _dragonRoster : 0;
             }
 
-            // Roll: two of the three cohorts, the first lander first. Asked for by
-            // whichever dragon appears first, so the order of spawning does not matter.
+            // Roll: this week's pair, the first lander first, fixed for the life of this
+            // instance so a reset passing mid-fight changes nothing. Asked for by whichever
+            // dragon appears first, so the order of spawning does not matter. Any other
+            // value sets the pair directly.
             void SetData(uint32 type, uint32 value) override
             {
                 if (type != DATA_DRAGON_ROSTER)
@@ -309,16 +312,36 @@ class instance_emerald_nightmare : public InstanceMapScript
                     return;
                 }
 
-                if (_dragonRoster)
-                    return;
+                if (!_dragonRoster)
+                    _dragonRoster = DragonsRoster::ForWeek(WeeklyResetIndex());
+            }
 
-                std::array<uint32, 3> order = { 0, 1, 2 };
-                Trinity::Containers::RandomShuffle(order);
-                _dragonRoster = DragonsRoster::Make(order[0], order[1]);
+            // Counts weekly raid resets: the date of the most recent one, in weeks since the
+            // epoch. Consecutive resets are exactly seven days apart, so the count goes up by
+            // one at each reset whatever the time zone or daylight saving does.
+            static uint32 WeeklyResetIndex()
+            {
+                tm date = *GameTime::GetDateAndTime();
+                int32 const resetDay = int32(sWorld->getIntConfig(CONFIG_RESET_SCHEDULE_WEEK_DAY));
+                int32 const resetHour = int32(sWorld->getIntConfig(CONFIG_RESET_SCHEDULE_HOUR));
+                int32 daysBack = date.tm_wday - resetDay;
+                if (daysBack < 0 || (daysBack == 0 && date.tm_hour < resetHour))
+                    daysBack += 7;
+
+                date.tm_mday -= daysBack;
+                date.tm_hour = 12; // no daylight saving shift moves noon to another day
+                date.tm_min = 0;
+                date.tm_sec = 0;
+                date.tm_isdst = -1;
+                mktime(&date); // normalizes the day of the month
+
+                std::chrono::sys_days const day = std::chrono::year(date.tm_year + 1900) / std::chrono::month(date.tm_mon + 1)
+                    / std::chrono::day(date.tm_mday);
+                return uint32(day.time_since_epoch().count() / 7);
             }
 
         private:
-            PersistentInstanceScriptValue<uint32> _dragonRoster;
+            uint32 _dragonRoster = 0;
         };
 
         InstanceScript* GetInstanceScript(InstanceMap* map) const override

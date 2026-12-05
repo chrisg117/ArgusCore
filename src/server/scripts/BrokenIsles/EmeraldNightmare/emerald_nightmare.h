@@ -145,10 +145,14 @@ namespace EleretheRoom
 // stored plus one: the first lander in bits 0-3, the one landing at 70% in bits 4-7. 0 = not rolled.
 namespace DragonsRoster
 {
-    // SetData(DATA_DRAGON_ROSTER, Roll) rolls the pair if this instance has none yet.
+    // SetData(DATA_DRAGON_ROSTER, Roll) picks this week's pair if this instance has none yet.
     constexpr uint32 Roll = 0xFFFFFFFF;
 
     constexpr uint32 Make(uint32 first, uint32 second) { return (first + 1) | ((second + 1) << 4); }
+    // A three-week cycle (reconstructed: retail changed the pair every week, its order is not
+    // known): Emeriss + Lethon, Lethon + Taerar, Taerar + Emeriss. Each dragon lands first once,
+    // lands second once and sits out once.
+    constexpr uint32 ForWeek(uint32 week) { return Make(week % 3, (week + 1) % 3); }
     // slot 0 = the first lander, 1 = the second; returns 0-2, or -1 when not rolled
     constexpr int32 Cohort(uint32 roster, uint32 slot) { return int32((roster >> (slot * 4)) & 0xF) - 1; }
 }
