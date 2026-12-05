@@ -88,8 +88,8 @@ enum NythendraMisc
     BURSTS_PER_VERMIN               = 3
 };
 
-// Her sleep before the Decays are dead (calibrate 1: the lying pose against the video).
-UnitStandStateType const SleepStandState = UNIT_STAND_STATE_SLEEP;
+// Her sleep before the Decays are dead: lying on her side as in the video (user 2026-12-05); SLEEP lay her on her stomach.
+UnitStandStateType const SleepStandState = UNIT_STAND_STATE_DEAD;
 Milliseconds const WakeDelay    = 3s; // last Decay's death to the start of the stand-up
 Milliseconds const StandUpTime  = 3s; // stand-up to a normal pull
 
