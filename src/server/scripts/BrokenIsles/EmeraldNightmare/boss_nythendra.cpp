@@ -618,7 +618,12 @@ struct npc_gelatinized_decay : public ScriptedAI
                         _events.Repeat(250ms);
                         break;
                     }
-                    DoCastSelf(SPELL_WAVE_OF_DECAY);
+                    // Still locked out by an interrupt: try again shortly rather than a whole cycle later.
+                    if (DoCastSelf(SPELL_WAVE_OF_DECAY) != SPELL_CAST_OK)
+                    {
+                        _events.Repeat(500ms);
+                        break;
+                    }
                     _events.Repeat(5s);
                     break;
                 case EVENT_UNSTABLE_DECAY:

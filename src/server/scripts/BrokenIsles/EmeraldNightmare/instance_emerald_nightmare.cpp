@@ -290,9 +290,10 @@ class instance_emerald_nightmare : public InstanceMapScript
                 StripEleretheAuras(player);
             }
 
-            static bool IsInNythendraRoom(WorldObject const* object)
+            // By where the Decay spawned: one chased to the entrance and killed there still counts.
+            static bool IsInNythendraRoom(Creature const* decay)
             {
-                return object->GetExactDist2d(NythendraRoom::CenterX, NythendraRoom::CenterY) <= NythendraRoom::Radius;
+                return decay->GetHomePosition().GetExactDist2d(NythendraRoom::CenterX, NythendraRoom::CenterY) <= NythendraRoom::Radius;
             }
 
             void OnUnitDeath(Unit* unit) override
@@ -310,7 +311,7 @@ class instance_emerald_nightmare : public InstanceMapScript
                             break;
                         {
                             std::list<Creature*> decays;
-                            creature->GetCreatureListWithEntryInGrid(decays, NPC_GELATINIZED_DECAY, 2.0f * NythendraRoom::Radius);
+                            creature->GetCreatureListWithEntryInGrid(decays, NPC_GELATINIZED_DECAY);
                             for (Creature* decay : decays)
                                 if (decay != creature && decay->IsAlive() && IsInNythendraRoom(decay))
                                     return;
