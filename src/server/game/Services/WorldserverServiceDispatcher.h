@@ -48,7 +48,10 @@ namespace Battlenet
         template<class Service>
         void AddService()
         {
+            // In game the client addresses services by NameHash (e.g. GameUtilitiesService 0x51923A28 for the
+            // realm list on Change Realm); register OriginalHash too so either hash reaches the service.
             _dispatchers[Service::OriginalHash::value] = &WorldserverServiceDispatcher::Dispatch<Service>;
+            _dispatchers[Service::NameHash::value] = &WorldserverServiceDispatcher::Dispatch<Service>;
         }
 
         template<class Service>
