@@ -271,7 +271,9 @@ struct boss_ursoc : public BossAI
                 break;
             case SPELL_ROARING_CACOPHONY:
                 me->CastSpell(me, SPELL_ECHOING_DISCHORD, true);
-                me->CastSpell(me->GetPosition(), SPELL_SUMMON_NIGHTMARE_IMAGE, true);
+                // Images are Heroic and up: Icy Veins (Sep 2016) has none on Normal.
+                if (me->GetMap()->IsHeroicOrHigher())
+                    me->CastSpell(me->GetPosition(), SPELL_SUMMON_NIGHTMARE_IMAGE, true);
                 break;
             default:
                 break;
