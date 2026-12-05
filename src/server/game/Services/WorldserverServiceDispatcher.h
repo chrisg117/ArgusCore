@@ -49,8 +49,7 @@ namespace Battlenet
         void AddService()
         {
             // In game the client addresses services by NameHash (e.g. GameUtilitiesService 0x51923A28 for the
-            // realm list on Change Realm); register OriginalHash too so either hash reaches the service.
-            _dispatchers[Service::OriginalHash::value] = &WorldserverServiceDispatcher::Dispatch<Service>;
+            // realm list on Change Realm), unlike the bnetserver connection, which uses OriginalHash.
             _dispatchers[Service::NameHash::value] = &WorldserverServiceDispatcher::Dispatch<Service>;
         }
 
