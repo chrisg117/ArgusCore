@@ -16,10 +16,15 @@
  */
 
 #include "AreaBoundary.h"
+#include "Conversation.h"
+#include "Creature.h"
+#include "CreatureAI.h"
 #include "GameTime.h"
 #include "InstanceScript.h"
+#include "Map.h"
 #include "Player.h"
 #include "ScriptMgr.h"
+#include "TaskScheduler.h"
 #include "World.h"
 #include "emerald_nightmare.h"
 #include <array>
@@ -244,7 +249,8 @@ class instance_emerald_nightmare : public InstanceMapScript
 
         struct instance_emerald_nightmare_InstanceMapScript: public InstanceScript
         {
-            instance_emerald_nightmare_InstanceMapScript(InstanceMap* map) : InstanceScript(map)
+            instance_emerald_nightmare_InstanceMapScript(InstanceMap* map) : InstanceScript(map),
+                _nythendraAwake(*this, "NythendraAwake", 0)
             {
                 SetHeaders(DataHeader);
                 SetBossNumber(EncounterCount);
@@ -284,6 +290,57 @@ class instance_emerald_nightmare : public InstanceMapScript
                 StripEleretheAuras(player);
             }
 
+            static bool IsInNythendraRoom(WorldObject const* object)
+            {
+                return object->GetExactDist2d(NythendraRoom::CenterX, NythendraRoom::CenterY) <= NythendraRoom::Radius;
+            }
+
+            void OnUnitDeath(Unit* unit) override
+            {
+                Creature* creature = unit->ToCreature();
+                if (!creature)
+                    return;
+
+                switch (creature->GetEntry())
+                {
+                    case NPC_GELATINIZED_DECAY:
+                        // Nythendra gets up when the last Decay in her room dies. Asked of the map
+                        // each time, so no count can drift from what is really alive.
+                        if (_nythendraAwake || !IsInNythendraRoom(creature))
+                            break;
+                        {
+                            std::list<Creature*> decays;
+                            creature->GetCreatureListWithEntryInGrid(decays, NPC_GELATINIZED_DECAY, 2.0f * NythendraRoom::Radius);
+                            for (Creature* decay : decays)
+                                if (decay != creature && decay->IsAlive() && IsInNythendraRoom(decay))
+                                    return;
+                        }
+                        _nythendraAwake = 1;
+                        if (Creature* nythendra = GetCreature(DATA_NYTHENDRA))
+                            if (nythendra->IsAlive() && nythendra->IsAIEnabled())
+                                nythendra->AI()->DoAction(ACTION_NYTHENDRA_WAKE);
+                        break;
+                    case BOSS_NYTHENDRA:
+                        // About 10 s after her death (retail Normal video) Malfurion speaks to each
+                        // player in a talking head of their own.
+                        _scheduler.Schedule(10s, [this](TaskContext)
+                        {
+                            instance->DoOnPlayers([](Player* player)
+                            {
+                                Conversation::CreateConversation(CONVERSATION_MALFURION_NYTHENDRA, player, *player, player->GetGUID(), nullptr, true);
+                            });
+                        });
+                        break;
+                    default:
+                        break;
+                }
+            }
+
+            void Update(uint32 diff) override
+            {
+                _scheduler.Update(diff);
+            }
+
             void OnPlayerLeave(Player* player) override
             {
                 StripEleretheAuras(player);
@@ -294,7 +351,15 @@ class instance_emerald_nightmare : public InstanceMapScript
             // changing at each weekly raid reset (ResetSchedule.WeekDay / .Hour), as on retail.
             uint32 GetData(uint32 type) const override
             {
-                return type == DATA_DRAGON_ROSTER ? _dragonRoster : 0;
+                switch (type)
+                {
+                    case DATA_DRAGON_ROSTER:
+                        return _dragonRoster;
+                    case DATA_NYTHENDRA_AWAKE:
+                        return _nythendraAwake;
+                    default:
+                        return 0;
+                }
             }
 
             // Roll: this week's pair, the first lander first, fixed for the life of this
@@ -342,6 +407,8 @@ class instance_emerald_nightmare : public InstanceMapScript
 
         private:
             uint32 _dragonRoster = 0;
+            PersistentInstanceScriptValue<uint32> _nythendraAwake;
+            TaskScheduler _scheduler;
         };
 
         InstanceScript* GetInstanceScript(InstanceMap* map) const override

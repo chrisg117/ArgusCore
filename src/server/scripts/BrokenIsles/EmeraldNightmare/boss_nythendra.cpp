@@ -88,6 +88,11 @@ enum NythendraMisc
     BURSTS_PER_VERMIN               = 3
 };
 
+// Her sleep before the Decays are dead (calibrate 1: the lying pose against the video).
+UnitStandStateType const SleepStandState = UNIT_STAND_STATE_SLEEP;
+Milliseconds const WakeDelay    = 3s; // last Decay's death to the start of the stand-up
+Milliseconds const StandUpTime  = 3s; // stand-up to a normal pull
+
 float const VerminSpreadRadius  = 45.0f; // around her spawn, inside the 90 yard boundary
 float const PoolPullSpeed       = 3.3f;  // yards a second towards her in Phase 2 (retail Normal video: 2-3, a little quicker in game)
 
@@ -112,6 +117,35 @@ struct boss_nythendra : public BossAI
     {
         me->SetMaxPower(POWER_ENERGY, 100); // power is set to 0 in Creature::UpdateMaxPower
         me->SetPower(POWER_ENERGY, 100);
+
+        // She lies collapsed until the Gelatinized Decays in her room are dead. Decided by
+        // the saved flag only: the Decays may not have been created yet when she appears.
+        if (!instance->GetData(DATA_NYTHENDRA_AWAKE))
+        {
+            _asleep = true;
+            me->SetStandState(SleepStandState);
+            me->SetReactState(REACT_PASSIVE);
+            me->SetUnitFlag(UNIT_FLAG_NON_ATTACKABLE | UNIT_FLAG_UNINTERACTIBLE);
+        }
+    }
+
+    // The last Decay has died (retail Normal video): she lies on for about 3 s, takes about 3 s
+    // to stand, and is a normal pull from then on.
+    void DoAction(int32 action) override
+    {
+        if (action != ACTION_NYTHENDRA_WAKE || !_asleep)
+            return;
+
+        _asleep = false;
+        _wakeScheduler.Schedule(WakeDelay, [this](TaskContext stand)
+        {
+            me->SetStandState(UNIT_STAND_STATE_STAND);
+            stand.Schedule(StandUpTime, [this](TaskContext)
+            {
+                me->RemoveUnitFlag(UNIT_FLAG_NON_ATTACKABLE | UNIT_FLAG_UNINTERACTIBLE);
+                me->SetReactState(REACT_AGGRESSIVE);
+            });
+        });
     }
 
     void JustEngagedWith(Unit* who) override
@@ -270,6 +304,8 @@ struct boss_nythendra : public BossAI
 
     void UpdateAI(uint32 diff) override
     {
+        _wakeScheduler.Update(diff); // out of combat: before the victim check
+
         if (!UpdateVictim())
             return;
 
@@ -416,6 +452,8 @@ struct boss_nythendra : public BossAI
 private:
     uint32 _volatileRotCount;
     bool _afterSwarm = false;
+    bool _asleep = false;
+    TaskScheduler _wakeScheduler;
     std::unordered_map<ObjectGuid, uint32> _swelling; // vermin -> bursts left
 };
 
@@ -527,8 +565,115 @@ struct at_nythendra_infested_ground : AreaTriggerAI
     }
 };
 
+enum GelatinizedDecaySpells
+{
+    SPELL_WAVE_OF_DECAY             = 221059, // 2.5 s cast, every enemy within 100 yd; interruptible
+    SPELL_UNSTABLE_DECAY            = 221028, // 9 s disease on a player
+    SPELL_UNSTABLE_DECAY_ERUPTION   = 221029  // 10 yd damage and knockback around the carrier
+};
+
+enum GelatinizedDecayEvents
+{
+    EVENT_WAVE_OF_DECAY = 1,
+    EVENT_UNSTABLE_DECAY
+};
+
+uint32 const UnstableDecayTargets = 2; // two names in each chat warning of the retail Normal video
+
+// 111004 - Gelatinized Decay
+// Timers from the retail Normal video (one Decay at a time, pulls of about 30 s): a Wave of
+// Decay starts about every 5 s whether the last one was interrupted or not, and Unstable Decay
+// lands on two players about every 8 s. Neither DBM nor BigWigs times them.
+struct npc_gelatinized_decay : public ScriptedAI
+{
+    npc_gelatinized_decay(Creature* creature) : ScriptedAI(creature) { }
+
+    void Reset() override
+    {
+        _events.Reset();
+    }
+
+    void JustEngagedWith(Unit* /*who*/) override
+    {
+        _events.ScheduleEvent(EVENT_WAVE_OF_DECAY, 3s);
+        _events.ScheduleEvent(EVENT_UNSTABLE_DECAY, 5s);
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        if (!UpdateVictim())
+            return;
+
+        _events.Update(diff);
+
+        // Unstable Decay is instant and lands through a Wave of Decay cast; only the
+        // Wave waits for a cast to end.
+        while (uint32 eventId = _events.ExecuteEvent())
+        {
+            switch (eventId)
+            {
+                case EVENT_WAVE_OF_DECAY:
+                    if (me->HasUnitState(UNIT_STATE_CASTING))
+                    {
+                        _events.Repeat(250ms);
+                        break;
+                    }
+                    DoCastSelf(SPELL_WAVE_OF_DECAY);
+                    _events.Repeat(5s);
+                    break;
+                case EVENT_UNSTABLE_DECAY:
+                {
+                    std::list<Unit*> targets;
+                    SelectTargetList(targets, UnstableDecayTargets, SelectTargetMethod::Random, 0, 0.0f, true, true, -int32(SPELL_UNSTABLE_DECAY));
+                    for (Unit* target : targets)
+                        me->CastSpell(target, SPELL_UNSTABLE_DECAY, true); // UnitAI::DoCast refuses it during a cast
+                    _events.Repeat(8s);
+                    break;
+                }
+                default:
+                    break;
+            }
+        }
+    }
+
+private:
+    EventMap _events;
+};
+
+// 221028 - Unstable Decay
+// The eruption (221029) is only described by the tooltip: it goes off around the carrier when
+// the disease runs out or is dispelled, not when the carrier dies or leaves combat.
+class spell_gelatinized_decay_unstable_decay : public AuraScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_UNSTABLE_DECAY_ERUPTION });
+    }
+
+    void HandleRemove(AuraEffect const* aurEff, AuraEffectHandleModes /*mode*/)
+    {
+        AuraRemoveMode mode = GetTargetApplication()->GetRemoveMode();
+        if (mode != AURA_REMOVE_BY_EXPIRE && mode != AURA_REMOVE_BY_ENEMY_SPELL)
+            return;
+
+        Unit* target = GetTarget();
+        if (!target->IsAlive())
+            return;
+
+        target->CastSpell(target->GetPosition(), SPELL_UNSTABLE_DECAY_ERUPTION, CastSpellExtraArgs(aurEff)
+            .SetOriginalCaster(GetCasterGUID()));
+    }
+
+    void Register() override
+    {
+        AfterEffectRemove += AuraEffectRemoveFn(spell_gelatinized_decay_unstable_decay::HandleRemove, EFFECT_0, SPELL_AURA_PERIODIC_DAMAGE, AURA_EFFECT_HANDLE_REAL);
+    }
+};
+
 void AddSC_boss_nythendra()
 {
+    RegisterEmeraldNightmareCreatureAI(npc_gelatinized_decay);
+    RegisterSpellScript(spell_gelatinized_decay_unstable_decay);
     RegisterEmeraldNightmareCreatureAI(boss_nythendra);
     RegisterSpellScript(spell_nythendra_infested_breath);
     RegisterSpellScriptWithArgs((spell_nythendra_rot_pools<POOLS_ON_ROT_EXPIRE, 2, 5>), "spell_nythendra_rot");

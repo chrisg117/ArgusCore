@@ -49,6 +49,17 @@ enum ENDataTypes
     DATA_CENARIUS_MALFURION,
     DATA_XAVIUS_DREAM_OF_YSERA,
     DATA_XAVIUS_CENARIUS,
+    DATA_NYTHENDRA_AWAKE,           // 1 once the Gelatinized Decays in her room are dead (saved)
+};
+
+enum ENActions
+{
+    ACTION_NYTHENDRA_WAKE           = 1, // the last Decay in her room has died: she gets up
+};
+
+enum ENConversations
+{
+    CONVERSATION_MALFURION_NYTHENDRA = 1520001, // Malfurion's talking head after her death (ConversationLine 8069)
 };
 
 enum ENCreatureIds
@@ -67,6 +78,7 @@ enum ENCreatureIds
 
     // Nythendra
     NPC_CORRUPTED_VERMIN            = 111005,
+    NPC_GELATINIZED_DECAY           = 111004, // the trash in her room; she lies asleep while one lives
 
     // Il'gynoth
     NPC_EYE_OF_ILGYNOTH             = 105906,
@@ -109,6 +121,14 @@ enum ENGameObjectIds
     GO_NYTHENDRA_EXIT_ROOT_WALL     = 254987, // NightmareBoss1DungeonDoor, the way on to Il'gynoth
     GO_EYE_OF_ILGYNOTH_FORCEFIELD   = 251555  // a thin collision wall at the hollow mouth
 };
+
+// Nythendra's room: the circle fitted to its edge (2026-10-17). The Gelatinized Decays inside it
+// keep her asleep. Her encounter boundary is wider (90 yd, out to the entrance root wall).
+namespace NythendraRoom
+{
+    constexpr float CenterX = 1881.5f, CenterY = 1311.0f;
+    constexpr float Radius = 55.0f;
+}
 
 // Elerethe Renferal's room, from the .gps readings of 2026-10-19 (map 1520). Shared by the
 // instance (the boundary) and the boss script (landings, flight paths).
