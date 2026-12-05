@@ -42,7 +42,7 @@ What is playable on the `dev` branch. Counts only; details live in the specs.
 
 | Raid | Bosses playable |
 |------|-----------------|
-| Emerald Nightmare | 7 of 7 |
+| Emerald Nightmare | 7 of 7, with the trash in Nythendra's room |
 | Trial of Valor | 0 of 3 |
 | The Nighthold | 0 of 10 |
 | Tomb of Sargeras | 0 of 9 |
