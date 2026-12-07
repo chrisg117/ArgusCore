@@ -228,6 +228,7 @@ ObjectData const creatureData[] =
 ObjectData const gameObjectData[] =
 {
     { GO_EYE_OF_ILGYNOTH_FORCEFIELD,    DATA_ILGYNOTH_FORCEFIELD    },
+    { GO_NIGHTMARE_IRIS,                DATA_NIGHTMARE_IRIS         },
     { 0,                                0                           }  // END
 };
 
@@ -267,6 +268,72 @@ class instance_emerald_nightmare : public InstanceMapScript
                 // Once Il'gynoth is dead the hollow stays open.
                 if (go->GetEntry() == GO_EYE_OF_ILGYNOTH_FORCEFIELD && GetBossState(DATA_ILGYNOTH) == DONE)
                     HandleGameObject(ObjectGuid::Empty, true, go);
+
+                // The Iris stays sealed (not clickable) until the four wing bosses are dead.
+                if (go->GetEntry() == GO_NIGHTMARE_IRIS)
+                {
+                    if (IsIrisOpen())
+                        go->RemoveFlag(GO_FLAG_NOT_SELECTABLE);
+                    else
+                        go->SetFlag(GO_FLAG_NOT_SELECTABLE);
+                }
+            }
+
+            // The hub Malfurion shares entry 106482 with the one at Cenarius, whom the Cenarius fight
+            // asks for through DATA_CENARIUS_MALFURION: he gets a slot of his own.
+            void OnCreatureCreate(Creature* creature) override
+            {
+                if (creature->HasStringId(HubMalfurionStringId))
+                {
+                    AddObject(creature, DATA_HUB_MALFURION, true);
+                    return;
+                }
+
+                InstanceScript::OnCreatureCreate(creature);
+            }
+
+            void OnCreatureRemove(Creature* creature) override
+            {
+                if (creature->HasStringId(HubMalfurionStringId))
+                {
+                    AddObject(creature, DATA_HUB_MALFURION, false);
+                    return;
+                }
+
+                InstanceScript::OnCreatureRemove(creature);
+            }
+
+            // The way to Cenarius: Il'gynoth, Elerethe, Ursoc and the Dragons all dead (the user's
+            // memory of retail: the centre portal appears once the wing bosses are dead).
+            bool IsIrisOpen() const
+            {
+                for (uint32 boss : { DATA_ILGYNOTH, DATA_ELERETHE_RENFERAL, DATA_URSOC, DATA_DRAGONS_OF_NIGHTMARE })
+                    if (GetBossState(boss) != DONE)
+                        return false;
+                return true;
+            }
+
+            bool SetBossState(uint32 type, EncounterState state) override
+            {
+                if (!InstanceScript::SetBossState(type, state))
+                    return false;
+
+                if (state != DONE || !IsIrisOpen())
+                    return true;
+
+                // Only the kill that opens it finds a sealed Iris on the map. Saved states load
+                // before anything spawns, and OnGameObjectCreate opens the Iris for those.
+                if (GameObject* iris = GetGameObject(DATA_NIGHTMARE_IRIS))
+                {
+                    if (iris->HasFlag(GO_FLAG_NOT_SELECTABLE))
+                    {
+                        iris->RemoveFlag(GO_FLAG_NOT_SELECTABLE);
+                        if (Creature* malfurion = GetCreature(DATA_HUB_MALFURION))
+                            if (malfurion->IsAIEnabled())
+                                malfurion->AI()->DoAction(ACTION_IRIS_OPEN);
+                    }
+                }
+                return true;
             }
 
             // Elerethe auras the data does not end on a login or a map change: a player who logs out or leaves
@@ -358,6 +425,8 @@ class instance_emerald_nightmare : public InstanceMapScript
                         return _dragonRoster;
                     case DATA_NYTHENDRA_AWAKE:
                         return _nythendraAwake;
+                    case DATA_NIGHTMARE_IRIS:
+                        return IsIrisOpen() ? 1 : 0;
                     default:
                         return 0;
                 }

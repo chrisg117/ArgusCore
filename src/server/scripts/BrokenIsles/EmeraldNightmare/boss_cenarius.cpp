@@ -17,6 +17,8 @@
 
 #include "AreaTrigger.h"
 #include "AreaTriggerAI.h"
+#include "GameObject.h"
+#include "GameObjectAI.h"
 #include "CellImpl.h"
 #include "Containers.h"
 #include "GridNotifiersImpl.h"
@@ -137,6 +139,8 @@ enum CenariusTalks
     TALK_MALFURION_OUTRO_1          = 4,
     TALK_MALFURION_OUTRO_2          = 5,
     TALK_MALFURION_OUTRO_3          = 6,
+    TALK_MALFURION_HUB_IRIS_SEALED  = 7, // the hub Malfurion (npc_en_hub_malfurion)
+    TALK_MALFURION_HUB_IRIS_OPENS   = 8,
 };
 
 enum CenariusEvents
@@ -1679,8 +1683,81 @@ private:
     uint32 _tick = 1000;
 };
 
+// 106482 - Malfurion Stormrage, in the hub (the spawn tagged HubMalfurionStringId)
+// Channels Iris Cosmetic at the Iris while it is sealed, tells the first player who comes near
+// what it is, and announces it when the last wing boss dies. Gives Piercing the Veil (data).
+struct npc_en_hub_malfurion : public ScriptedAI
+{
+    npc_en_hub_malfurion(Creature* creature) : ScriptedAI(creature) { }
+
+    static constexpr uint32 SPELL_IRIS_COSMETIC = 225937;
+
+    bool IsIrisOpen() const
+    {
+        InstanceScript* instance = me->GetInstanceScript();
+        return instance && instance->GetData(DATA_NIGHTMARE_IRIS);
+    }
+
+    void JustAppeared() override
+    {
+        me->SetReactState(REACT_PASSIVE);
+
+        // The Iris target may spawn after him; keep the channel up until the Iris opens.
+        _scheduler.Schedule(1s, [this](TaskContext task)
+        {
+            if (!IsIrisOpen() && !me->HasUnitState(UNIT_STATE_CASTING))
+                if (Creature* iris = me->FindNearestCreature(NPC_IRIS, 30.0f))
+                    me->CastSpell(iris, SPELL_IRIS_COSMETIC, false);
+            task.Repeat(5s);
+        });
+    }
+
+    void MoveInLineOfSight(Unit* who) override
+    {
+        if (_greeted || !who->IsPlayer() || who->ToPlayer()->IsGameMaster() || !me->IsWithinDist(who, 25.0f) || IsIrisOpen())
+            return;
+
+        _greeted = true;
+        Talk(TALK_MALFURION_HUB_IRIS_SEALED);
+    }
+
+    void DoAction(int32 action) override
+    {
+        if (action != ACTION_IRIS_OPEN)
+            return;
+
+        me->InterruptNonMeleeSpells(false);
+        Talk(TALK_MALFURION_HUB_IRIS_OPENS);
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        _scheduler.Update(diff);
+    }
+
+private:
+    TaskScheduler _scheduler;
+    bool _greeted = false;
+};
+
+// 251980 - Nightmare Iris, at the hub centre (the spawn's ScriptName)
+// While sealed the client cannot click it (the instance sets GO_FLAG_NOT_SELECTABLE), but the server
+// would still run a use that reaches it: refuse it until the four wing bosses are dead.
+struct go_en_nightmare_iris : public GameObjectAI
+{
+    go_en_nightmare_iris(GameObject* go) : GameObjectAI(go) { }
+
+    bool OnGossipHello(Player* /*player*/) override
+    {
+        InstanceScript* instance = me->GetInstanceScript();
+        return !instance || !instance->GetData(DATA_NIGHTMARE_IRIS);
+    }
+};
+
 void AddSC_boss_cenarius()
 {
+    RegisterEmeraldNightmareCreatureAI(npc_en_hub_malfurion);
+    RegisterGameObjectAIWithFactory(go_en_nightmare_iris, GetEmeraldNightmareAI);
     RegisterEmeraldNightmareCreatureAI(boss_cenarius);
     RegisterEmeraldNightmareCreatureAI(npc_cenarius_malfurion);
     RegisterEmeraldNightmareCreatureAI(npc_cenarius_nightmare_seed);

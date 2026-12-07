@@ -50,11 +50,14 @@ enum ENDataTypes
     DATA_XAVIUS_DREAM_OF_YSERA,
     DATA_XAVIUS_CENARIUS,
     DATA_NYTHENDRA_AWAKE,           // 1 once the Gelatinized Decays in her room are dead (saved)
+    DATA_HUB_MALFURION,             // Malfurion at the Iris in the hub (spawn tagged HubMalfurionStringId)
+    DATA_NIGHTMARE_IRIS,            // the Iris; GetData: 1 once the four wing bosses are dead
 };
 
 enum ENActions
 {
     ACTION_NYTHENDRA_WAKE           = 1, // the last Decay in her room has died: she gets up
+    ACTION_IRIS_OPEN                = 2, // the last wing boss has died: the hub Malfurion announces it
 };
 
 enum ENConversations
@@ -108,7 +111,8 @@ enum ENCreatureIds
     NPC_NIGHTMARE_PORTAL            = 107146,
 
     // Cenarius
-    NPC_CENARIUS_MALFURION          = 106482,
+    NPC_CENARIUS_MALFURION          = 106482, // also the hub Malfurion, told apart by HubMalfurionStringId
+    NPC_IRIS                        = 113575, // invisible target at the Nightmare Iris for his channel
 
     // Xavius
     NPC_XAVIUS_DREAM_OF_YSERA       = 105245,
@@ -119,8 +123,13 @@ enum ENGameObjectIds
 {
     GO_NYTHENDRA_ROOT_WALL          = 254985, // NightmareBoss1DungeonDoor, the widest of the 16
     GO_NYTHENDRA_EXIT_ROOT_WALL     = 254987, // NightmareBoss1DungeonDoor, the way on to Il'gynoth
-    GO_EYE_OF_ILGYNOTH_FORCEFIELD   = 251555  // a thin collision wall at the hollow mouth
+    GO_EYE_OF_ILGYNOTH_FORCEFIELD   = 251555, // a thin collision wall at the hollow mouth
+    GO_NIGHTMARE_IRIS               = 251980  // hub centre; its goober spell 224881 teleports to Moonglade (Cenarius)
 };
+
+// The hub Malfurion is a second spawn of 106482 (the Cenarius one); his creature row carries this
+// StringId so the instance keeps him out of DATA_CENARIUS_MALFURION.
+constexpr char HubMalfurionStringId[] = "en_hub_malfurion";
 
 // Nythendra's room: the circle fitted to its edge (2026-10-17). The Gelatinized Decays inside it
 // keep her asleep. Her encounter boundary is wider (90 yd, out to the entrance root wall).
