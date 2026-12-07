@@ -88,10 +88,12 @@ enum NythendraMisc
     BURSTS_PER_VERMIN               = 3
 };
 
-// Her sleep before the Decays are dead: lying on her side as in the video (user 2026-12-05); SLEEP lay her on her stomach.
-UnitStandStateType const SleepStandState = UNIT_STAND_STATE_DEAD;
-Milliseconds const WakeDelay    = 3s; // last Decay's death to the start of the stand-up
-Milliseconds const StandUpTime  = 3s; // stand-up to a normal pull
+// Her sleep before the Decays are dead. The dead pose (on her side) snapped upright with no rise,
+// so she sleeps (user 2026-12-06), and the client's rise from sleep is played slowed down.
+UnitStandStateType const SleepStandState = UNIT_STAND_STATE_SLEEP;
+float const StandUpTimeRate     = 0.5f; // the client's animation speed during the rise (1 = normal)
+Milliseconds const WakeDelay    = 3s;   // last Decay's death to the start of the stand-up
+Milliseconds const StandUpTime  = 6s;   // stand-up to a normal pull, at the slowed rate
 
 float const VerminSpreadRadius  = 45.0f; // around her spawn, inside the 90 yard boundary
 float const PoolPullSpeed       = 3.3f;  // yards a second towards her in Phase 2 (retail Normal video: 2-3, a little quicker in game)
@@ -129,8 +131,8 @@ struct boss_nythendra : public BossAI
         }
     }
 
-    // The last Decay has died (retail Normal video): she lies on for about 3 s, takes about 3 s
-    // to stand, and is a normal pull from then on.
+    // The last Decay has died (retail Normal video): she lies on for about 3 s, rises slowly,
+    // and is a normal pull from then on.
     void DoAction(int32 action) override
     {
         if (action != ACTION_NYTHENDRA_WAKE || !_asleep)
@@ -139,9 +141,11 @@ struct boss_nythendra : public BossAI
         _asleep = false;
         _wakeScheduler.Schedule(WakeDelay, [this](TaskContext stand)
         {
+            me->SetModTimeRate(StandUpTimeRate);
             me->SetStandState(UNIT_STAND_STATE_STAND);
             stand.Schedule(StandUpTime, [this](TaskContext)
             {
+                me->SetModTimeRate(1.0f);
                 me->RemoveUnitFlag(UNIT_FLAG_NON_ATTACKABLE | UNIT_FLAG_UNINTERACTIBLE);
                 me->SetReactState(REACT_AGGRESSIVE);
             });
