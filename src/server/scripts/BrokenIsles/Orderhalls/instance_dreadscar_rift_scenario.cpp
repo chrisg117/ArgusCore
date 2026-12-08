@@ -95,6 +95,8 @@ enum Data
     SUMMON_PROPERTIES_COUNCIL           = 3738,    // the data's follower summon (195044/195065/195067): ally, follows
 
     SPELL_ENSLAVE_BESHTAL               = 199336,
+    SPELL_RITSSYN_IMMOLATE              = 79937,  // Ritssyn's cast in combat (the data's only one for him)
+    SPELL_RITSSYN_CHAOS_BOLT            = 211571, // an NPC Chaos Bolt (3 s), as he casts in the video
     SPELL_ENSLAVE_DEMON_BUTTON          = 199338, // override-spells aura (OverrideSpellData 643): 199336 on the extra action button
     SPELL_RELEASING                     = 192217, // the captives' click (npc_spellclick_spells)
     SPELL_EXIT_TELEPORT                 = 196340, // to the Circle of Wills (spell_target_position); credits 101150
@@ -194,8 +196,9 @@ enum Data
 // spike pillars to the north, west and south of the dais (the captives' spawns), the fel barrier, the walled rune circle
 // on the upper level (the archive, the Tome on its centre) and the exit gateway (7Lg_Legion_Gatewaysmall01). Positions
 // are the recording's player stops (the NPC within a few yards) on the ground heights measured in the client
+Position const WarlockCell        = { 2961.20f, 1126.80f, 206.60f, 0.60f }; // the warlock's Jailer Cage (242987)
 Position const DaisRim            = { 2964.78f, 1128.12f, 206.68f, 0.00f }; // the map's safe location, past the fel strip
-Position const RitssynOnTheRim    = { 2966.50f, 1126.00f, 206.70f, 0.60f };
+Position const RitssynOnTheRim    = { 2966.95f, 1124.56f, 206.70f, 0.96f }; // out of his own cage, beside the warlock's
 Position const CalydusRampTop     = { 2987.50f, 1155.50f, 211.52f, 3.90f };
 Position const CalydusRunsOff     = { 3018.13f, 1163.20f, 221.35f, 0.00f };
 Position const CalydusBarrier     = { 3075.00f, 1069.00f, 239.71f, 2.70f };
@@ -280,13 +283,20 @@ public:
                     Player* warlock = ObjectAccessor::GetPlayer(instance, p);
                     if (!warlock || _outOfTheCage || warlock->IsBeingTeleported())
                         return;
+                    // back into the cell if the warlock logged in elsewhere on the map (a new copy after a restart);
+                    // whatever pulled them there in the meantime lets go
+                    if (warlock->GetExactDist2d(WarlockCell) > 2.0f)
+                    {
+                        warlock->CombatStop(true);
+                        warlock->NearTeleportTo(WarlockCell);
+                    }
                     warlock->SetControlled(true, UNIT_STATE_ROOT);
                     if (IsOnStep(instance, STEP_THE_DREAD_WARDEN))
                         warlock->CastSpell(warlock, SPELL_ENSLAVE_DEMON_BUTTON, CastSpellExtraArgsInit{ .TriggerFlags = TRIGGERED_FULL_MASK });
                 }, 1s);
             }
 
-            // Far From Home: Ritssyn wakes the warlock from beside them in the cage (3:29-4:03)
+            // Far From Home: Ritssyn wakes the warlock from his own cage beside theirs (3:29-4:03)
             if (IsOnStep(instance, STEP_FAR_FROM_HOME) && !_monologue)
             {
                 _monologue = true;
@@ -671,10 +681,13 @@ struct npc_dreadscar_scenario_hostile : public ScriptedAI
 
 // 98771 - Ritssyn Flamescowl, Jagganoth's prisoner: caged with the warlock, out with them onto the dais's rim once
 // Beshtal is enslaved (beside the player at 3:46), helps against Beshtal from there, then kneels, wounded, and stays
-// (he does not follow; 5:00-5:15)
+// (he does not follow; 5:00-5:15). He fights from the rim with his staff: Chaos Bolt, Immolate between
 struct npc_ritssyn_flamescowl_prisoner : public ScriptedAI
 {
-    using ScriptedAI::ScriptedAI;
+    npc_ritssyn_flamescowl_prisoner(Creature* creature) : ScriptedAI(creature)
+    {
+        SetCombatMovement(false);
+    }
 
     void SetGUID(ObjectGuid const& guid, int32 /*id*/) override
     {
@@ -709,11 +722,21 @@ struct npc_ritssyn_flamescowl_prisoner : public ScriptedAI
     void UpdateAI(uint32 diff) override
     {
         _scheduler.Update(diff);
-        UpdateVictim();
+        if (!UpdateVictim() || me->HasUnitState(UNIT_STATE_CASTING))
+            return;
+        if (_chaosBoltReady)
+        {
+            _chaosBoltReady = false;
+            DoCastVictim(SPELL_RITSSYN_CHAOS_BOLT);
+            _scheduler.Schedule(9s, [this](TaskContext) { _chaosBoltReady = true; });
+        }
+        else
+            DoCastVictim(SPELL_RITSSYN_IMMOLATE);
     }
 
 private:
     TaskScheduler _scheduler;
+    bool _chaosBoltReady = true;
 };
 
 // 98836 - Beshtal, Jagganoth's Jailer, on the dais. 199336 Enslave Beshtal, cast from inside the cage through the extra
