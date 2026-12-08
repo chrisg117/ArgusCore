@@ -169,20 +169,28 @@ enum TheNewBloodData
     QUEST_THE_TOME_OF_BLIGHTED_IMPLEMENTS = 40684,
     QUEST_OBJECTIVE_ARTIFACT_CHOSEN     = 281063,
 
-    // The Circle copies share CreatureDifficultyIDs 101973-101979 with Ritssyn 101456 and the Jailer 101460; Zinnin
-    // (101454) is not seen in the Circle in the video
+    // The Circle copies share CreatureDifficultyIDs 101973-101979 with Ritssyn 101456 and the Jailer 101460
+    NPC_ZINNIN_CIRCLE                   = 101454,
     NPC_SHINFEL_CIRCLE                  = 101455,
     NPC_JUBEKA_CIRCLE                   = 101457,
     NPC_ZELIFRAX_WOBBLEPOX              = 98797,
     NPC_JAGGANOTH_CIRCLE                = 101468,
     NPC_DREADSCAR_JAILER                = 101460,
-    NPC_WORLD_TRIGGER                   = 22515,   // what the council's Fel Ritual channels on, in the gateway
+    NPC_FEL_FIRE_BUNNY                  = 35845,   // invisible bunny carrying the fel fire beside the gateway
 
     GO_RITUAL_PORTAL                    = 243679,  // the data's "Ritual Portal" (display 30007): ready = dark, active = the vortex
+    NPC_SUMMONING_PORTAL                = 101433,  // the ritual's gateway (display 68219); its spellclick performs the ritual
+    NPC_NETHER_PORTAL                   = 74974,   // twistingnether_portal_state: the vortex filling the gateway while it is worked
+    NPC_RITSSYN_CIRCLE_OF_WILLS         = 101456,
+    ACTION_RITUAL_GATEWAY_USED          = 1,
 
     SPELL_START_SCENARIO                = 199359, // teleport to Jagganoth's prison (map 1522); credits Ritual Performed
-    SPELL_FEL_RITUAL                    = 199426, // the council's channel on the gateway (conditions: World Trigger)
     SPELL_GRAB_ZELIFRAX                 = 200016, // Jagganoth seizes the gnome (conditions: Zelifrax)
+    SPELL_SUMMONING_CHANNEL             = 199966, // the portal's spellclick: the warlock's channel
+    SPELL_SUMMONING_PORTAL_ACTIVE       = 199967, // forced by 199966: the warlock's channel on the portal (conditions)
+    SPELL_COUNCIL_SUMMONING             = 199971, // the council's channel on the portal once the warlock joins (conditions)
+    SPELL_COSMETIC_FEL_FIRE             = 186484, // the fel fire either side of the gateway as it forms
+    SPELL_JAGGANOTH_BLAST_STUN          = 204833, // "Stunned by the impact of Jagganoth's blast" (infinite; taken off at the teleport)
     SPELL_TOME_PLAYER_CHOICE            = 199411, // launches player choice 245
     SPELL_DESTRUCTION                   = 199409,
 
@@ -220,21 +228,29 @@ enum TheNewBloodData
     GOSSIP_ACTION_REVIEW_WEAPONS        = 2
 };
 
-// The Circle of Wills, as the video shows it from the player's place in the middle of the grate facing the gateway:
-// Ritssyn (his spawn, -842, 4447) at one edge with Zelifrax just ahead of him; Shinfel a third of the way to the other
-// edge and Jubeka at it; the gateway across the grate. Nobody walks in: they stand there from the accept
+// The Circle of Wills during the ritual. The gateway stands where the quest's Ritual Performed POI is (-869, 4439),
+// on the grate's south-west edge; the council's places are the video's, turned with it around the grate's centre.
+// Ritssyn keeps his spawn (the quest's giver and ender) and turns to the gateway for the ritual
 Position const RitualGrateCentre = { -856.05f, 4453.25f, 696.67f, 0.0f };
-Position const RitualZelifrax  = { -846.00f, 4451.00f, 696.90f, 2.60f };
-Position const RitualShinfel   = { -861.70f, 4451.20f, 696.75f, 1.30f };
-Position const RitualJubeka    = { -868.30f, 4448.90f, 696.75f, 1.10f };
-Position const RitualGateway   = { -862.00f, 4470.00f, 696.75f, 5.00f };
-Position const RitualJagganoth = { -860.80f, 4466.70f, 696.75f, 5.00f };
-Position const RitualZelifraxAhead = { -858.40f, 4459.80f, 696.75f, 1.90f };
+Position const RitualZelifrax  = { -859.13f, 4463.08f, 696.90f, 4.35f };
+Position const RitualZinnin    = { -854.40f, 4455.50f, 696.75f, 4.01f }; // between Zelifrax and Shinfel
+Position const RitualShinfel   = { -851.45f, 4449.38f, 696.75f, 3.71f };
+Position const RitualJubeka    = { -846.16f, 4444.82f, 696.75f, 3.41f };
+Position const RitualGateway   = { -868.51f, 4438.60f, 696.66f, 0.89f };
+Position const RitualJagganoth = { -865.32f, 4442.41f, 696.75f, 0.81f };
+Position const RitualZelifraxAhead = { -860.55f, 4447.94f, 696.75f, 3.99f };
+// fel fire against either side of the gateway's frame while it builds itself, from Zelifrax's channel (the data's outer bunny spots)
+Position const RitualFelFire[] =
+{
+    { -876.71f, 4445.91f, 696.74f, 0.0f },
+    { -861.30f, 4430.96f, 696.74f, 0.0f },
+};
 
 // 101456 - Ritssyn Flamescowl, in the Circle of Wills. The New Blood (offered at The Sixth's turn-in) begins the ritual:
-// the council gathers, Zelifrax leads it, the gateway opens, and Jagganoth comes through and takes the warlock to his
-// prison (199359). Staging from Wowhead's acquisition video, 0:42-3:29; every line is the client's own broadcast text.
-// A warlock who left the scenario without finishing it asks Ritssyn to begin again
+// the council gathers and the gateway forms, then the ritual waits for the warlock to click it (the guide: wait until
+// the gate is fully formed, click it to perform the ritual). Zelifrax leads the rest, Jagganoth comes through and takes
+// the warlock to his prison (199359). Staging from Wowhead's acquisition video, 0:42-3:29; every line is the client's
+// own broadcast text. A warlock who left the scenario without finishing it asks Ritssyn to begin again
 struct npc_ritssyn_flamescowl_circle_of_wills : public ScriptedAI
 {
     using ScriptedAI::ScriptedAI;
@@ -263,6 +279,33 @@ struct npc_ritssyn_flamescowl_circle_of_wills : public ScriptedAI
         return true;
     }
 
+    // The gateway was clicked (npc_new_blood_summoning_portal)
+    void SetGUID(ObjectGuid const& guid, int32 id) override
+    {
+        if (id != ACTION_RITUAL_GATEWAY_USED || !_waitingForGateway || guid != _ritualPlayer)
+            return;
+        _waitingForGateway = false;
+        if (Creature* gateway = ObjectAccessor::GetCreature(*me, _gateway))
+            gateway->RemoveNpcFlag(UNIT_NPC_FLAG_SPELLCLICK);
+        // the gateway comes alive while the ritual is worked: a vortex hanging in its arch
+        if (Creature* vortex = me->SummonCreature(NPC_NETHER_PORTAL, RitualGateway.GetPositionX(), RitualGateway.GetPositionY(),
+            RitualGateway.GetPositionZ() + RITUAL_VORTEX_HEIGHT, RitualGateway.GetOrientation(), TEMPSUMMON_TIMED_DESPAWN, RITUAL_SUMMON_TIME))
+        {
+            vortex->SetDisableGravity(true);
+            vortex->SetObjectScale(RITUAL_VORTEX_SCALE);
+            vortex->SetUninteractible(true);
+            vortex->SetImmuneToAll(true);
+            _vortex = vortex->GetGUID();
+            _summons.push_back(_vortex);
+        }
+        ContinueRitual();
+        // the council joins the warlock's channel on the portal (Zelifrax keeps to his incantation)
+        for (ObjectGuid const& member : CouncilChannelers())
+            if (Creature* warlock = ObjectAccessor::GetCreature(*me, member))
+                warlock->CastSpell(warlock, SPELL_COUNCIL_SUMMONING, CastSpellExtraArgsInit{ .TriggerFlags = TRIGGERED_FULL_MASK });
+
+    }
+
     void UpdateAI(uint32 diff) override
     {
         _scheduler.Update(diff);
@@ -282,56 +325,76 @@ private:
         }
 
         _ritualRunning = true;
-        ObjectGuid const p = player->GetGUID();
+        ++_ritualId;
+        _ritualPlayer = player->GetGUID();
+        ObjectGuid const p = _ritualPlayer;
         _summons.clear();
-        ObjectGuid const zelifrax = Summon(NPC_ZELIFRAX_WOBBLEPOX, RitualZelifrax);
-        ObjectGuid const shinfel = Summon(NPC_SHINFEL_CIRCLE, RitualShinfel);
-        ObjectGuid const jubeka = Summon(NPC_JUBEKA_CIRCLE, RitualJubeka);
+        _zelifrax = Summon(NPC_ZELIFRAX_WOBBLEPOX, RitualZelifrax);
+        _zinnin = Summon(NPC_ZINNIN_CIRCLE, RitualZinnin);
+        _shinfel = Summon(NPC_SHINFEL_CIRCLE, RitualShinfel);
+        _jubeka = Summon(NPC_JUBEKA_CIRCLE, RitualJubeka);
+        me->SetFacingTo(me->GetAbsoluteAngle(RitualGateway));
 
-        // Times are from the accept, as in Wowhead's video (accept 0:47, fade 3:15, loading 3:18)
+        // Times are from the accept, as in Wowhead's video (accept 0:47)
         _scheduler.Schedule(3s, [this, p](TaskContext) { Talk(SAY_RITSSYN_THE_SIXTH_IS_HERE, Get(p)); })
             .Schedule(8s, [this, p](TaskContext) { Talk(SAY_RITSSYN_ZELIFRAX_LEADS, Get(p)); })
-            .Schedule(13s, [this, zelifrax, p](TaskContext) { TalkFrom(zelifrax, SAY_ZELIFRAX_KNOWS_THE_JOB, p); })
-            .Schedule(19s, [this, zelifrax, p](TaskContext) { TalkFrom(zelifrax, SAY_ZELIFRAX_INCANTATION_1, p); })
-            .Schedule(25s, [this, zelifrax, p](TaskContext)
+            .Schedule(13s, [this, p](TaskContext) { TalkFrom(_zelifrax, SAY_ZELIFRAX_KNOWS_THE_JOB, p); })
+            .Schedule(19s, [this, p](TaskContext) { TalkFrom(_zelifrax, SAY_ZELIFRAX_INCANTATION_1, p); })
+            .Schedule(25s, [this, p](TaskContext)
             {
-                TalkFrom(zelifrax, SAY_ZELIFRAX_CHANNEL, p);
-                // the gateway appears dark (ready); it ignites at 48 s
-                if (GameObject* gateway = me->SummonGameObject(GO_RITUAL_PORTAL, RitualGateway, QuaternionData::fromEulerAnglesZYX(RitualGateway.GetOrientation(), 0.0f, 0.0f), 170s))
+                TalkFrom(_zelifrax, SAY_ZELIFRAX_CHANNEL, p);
+                if (TempSummon* gateway = me->SummonCreature(NPC_SUMMONING_PORTAL, RitualGateway, TEMPSUMMON_TIMED_DESPAWN, RITUAL_SUMMON_TIME))
                 {
-                    gateway->SetGoState(GO_STATE_READY);
+                    // not to be clicked until the council calls on the warlock
+                    gateway->ReplaceAllNpcFlags(UNIT_NPC_FLAG_NONE);
                     _gateway = gateway->GetGUID();
                 }
+                LightFelFire(RITUAL_FEL_FIRE_TIME); // gone once the portal has built itself
             })
-            .Schedule(34s, [this, shinfel, p](TaskContext) { TalkFrom(shinfel, SAY_SHINFEL_WORRY_ABOUT_NEWCOMER, p); })
-            .Schedule(42s, [this, shinfel, p](TaskContext) { TalkFrom(shinfel, SAY_SHINFEL_BEGIN, p); })
-            .Schedule(47s, [this, zelifrax, shinfel, jubeka](TaskContext)
+            .Schedule(34s, [this, p](TaskContext) { TalkFrom(_shinfel, SAY_SHINFEL_WORRY_ABOUT_NEWCOMER, p); })
+            .Schedule(42s, [this, p, ritualId = _ritualId](TaskContext)
             {
-                // all channel on the gateway (the player's own glow in the video has no spell in the data)
-                Creature* trigger = me->SummonCreature(NPC_WORLD_TRIGGER, RitualGateway.GetPositionX(), RitualGateway.GetPositionY(),
-                    RitualGateway.GetPositionZ() + 6.0f, 0.0f, TEMPSUMMON_TIMED_DESPAWN, 110s);
-                if (!trigger)
-                    return;
-                _summons.push_back(trigger->GetGUID());
-                for (ObjectGuid const& guid : { me->GetGUID(), zelifrax, shinfel, jubeka })
-                    if (Creature* member = ObjectAccessor::GetCreature(*me, guid))
-                        member->CastSpell(trigger, SPELL_FEL_RITUAL, CastSpellExtraArgsInit{ .TriggerFlags = TRIGGERED_FULL_MASK });
-            })
-            .Schedule(48s, [this](TaskContext)
+                // "Begin!": the gateway can be clicked, and the rest waits for the warlock's click
+                TalkFrom(_shinfel, SAY_SHINFEL_BEGIN, p);
+                if (Creature* gateway = ObjectAccessor::GetCreature(*me, _gateway))
+                    gateway->SetNpcFlag(UNIT_NPC_FLAG_SPELLCLICK);
+                _waitingForGateway = true;
+                _scheduler.Schedule(RITUAL_GATEWAY_WAIT, [this, ritualId](TaskContext)
+                {
+                    if (_waitingForGateway && _ritualId == ritualId)
+                        EndRitual();
+                });
+            });
+    }
+
+    // From the warlock's click on the gateway; times are from the click
+    void ContinueRitual()
+    {
+        ObjectGuid const p = _ritualPlayer;
+        _scheduler.Schedule(1s, [this, p](TaskContext) { TalkFrom(_zelifrax, SAY_ZELIFRAX_RITUAL_BEGINS, p); })
+            .Schedule(7s, [this, p](TaskContext) { TalkFrom(_zelifrax, SAY_ZELIFRAX_INCANTATION_2, p); })
+            .Schedule(9s, [this, p](TaskContext) { TalkFrom(_jubeka, SAY_JUBEKA_DEEPER, p); })
+            .Schedule(20s, [this, p](TaskContext) { TalkFrom(_zelifrax, SAY_ZELIFRAX_INCANTATION_3, p); })
+            .Schedule(28s, [this, p](TaskContext) { Talk(SAY_RITSSYN_GREAT_POWER, Get(p)); })
+            .Schedule(35s, [this, p](TaskContext) { TalkFrom(_zelifrax, SAY_ZELIFRAX_INCANTATION_4, p); })
+            .Schedule(37s, [this, p](TaskContext) { Talk(SAY_RITSSYN_ZELIFRAX, Get(p)); })
+            .Schedule(41s, [this, p](TaskContext) { TalkFrom(_zelifrax, SAY_ZELIFRAX_MIXES_WORDS, p); })
+            .Schedule(50s, [this, p](TaskContext)
             {
-                if (GameObject* gateway = ObjectAccessor::GetGameObject(*me, _gateway))
-                    gateway->SetGoState(GO_STATE_ACTIVE);
+                // Zelifrax is done: the warlock's channel ends and the gateway quiets; free to move until Jagganoth
+                if (Player* player = Get(p))
+                {
+                    player->InterruptSpell(CURRENT_CHANNELED_SPELL);
+                    player->RemoveAurasDueToSpell(SPELL_SUMMONING_CHANNEL);
+                }
+                for (ObjectGuid const& member : CouncilChannelers())
+                    if (Creature* warlock = ObjectAccessor::GetCreature(*me, member))
+                        warlock->InterruptNonMeleeSpells(false);
             })
-            .Schedule(49s, [this, zelifrax, p](TaskContext) { TalkFrom(zelifrax, SAY_ZELIFRAX_RITUAL_BEGINS, p); })
-            .Schedule(55s, [this, zelifrax, p](TaskContext) { TalkFrom(zelifrax, SAY_ZELIFRAX_INCANTATION_2, p); })
-            .Schedule(57s, [this, jubeka, p](TaskContext) { TalkFrom(jubeka, SAY_JUBEKA_DEEPER, p); })
-            .Schedule(68s, [this, zelifrax, p](TaskContext) { TalkFrom(zelifrax, SAY_ZELIFRAX_INCANTATION_3, p); })
-            .Schedule(76s, [this, p](TaskContext) { Talk(SAY_RITSSYN_GREAT_POWER, Get(p)); })
-            .Schedule(83s, [this, zelifrax, p](TaskContext) { TalkFrom(zelifrax, SAY_ZELIFRAX_INCANTATION_4, p); })
-            .Schedule(85s, [this, p](TaskContext) { Talk(SAY_RITSSYN_ZELIFRAX, Get(p)); })
-            .Schedule(89s, [this, zelifrax, p](TaskContext) { TalkFrom(zelifrax, SAY_ZELIFRAX_MIXES_WORDS, p); })
-            .Schedule(100s, [this, jubeka, p](TaskContext) { TalkFrom(jubeka, SAY_JUBEKA_THE_PORTAL, p); })
-            .Schedule(107s, [this, p](TaskContext)
+            .Schedule(52s, [this, p](TaskContext) { TalkFrom(_jubeka, SAY_JUBEKA_THE_PORTAL, p); })
+            // the fel fire flares again as Jagganoth comes through, and burns until the warlock is taken
+            .Schedule(53s, [this](TaskContext) { LightFelFire(RITUAL_SUMMON_TIME); })
+            .Schedule(59s, [this, p](TaskContext)
             {
                 // heard from inside the gateway before he is seen (the chat names him "Unknown")
                 if (Creature* jagganoth = me->SummonCreature(NPC_JAGGANOTH_CIRCLE, RitualGateway, TEMPSUMMON_TIMED_DESPAWN, 60s))
@@ -342,56 +405,71 @@ private:
                     jagganoth->AI()->Talk(SAY_JAGGANOTH_WHO_SUMMONS, Get(p));
                 }
             })
-            .Schedule(108s, [this](TaskContext)
+            .Schedule(60s, [this, p](TaskContext)
             {
-                // steps out to stand in the gateway's mouth, and no further
+                // steps out to stand in the gateway's mouth, and no further; his arrival blasts the warlock well back
+                // from the gateway, as far as the video shows
                 if (Creature* jagganoth = ObjectAccessor::GetCreature(*me, _jagganoth))
                     jagganoth->GetMotionMaster()->MovePoint(0, RitualJagganoth);
+                if (Player* player = Get(p))
+                    player->KnockbackFrom(RitualGateway, 20.0f, 10.0f);
+                // the council and Zelifrax are thrown back with the warlock
+                for (ObjectGuid const& member : { me->GetGUID(), _zelifrax, _zinnin, _shinfel, _jubeka })
+                    if (Creature* warlock = ObjectAccessor::GetCreature(*me, member))
+                        warlock->KnockbackFrom(RitualGateway, 20.0f, 10.0f);
             })
-            .Schedule(114s, [this, zelifrax, p](TaskContext) { TalkFrom(zelifrax, SAY_ZELIFRAX_COMMANDS, p); })
-            .Schedule(117s, [this, zelifrax](TaskContext)
+            .Schedule(61500ms, [this, p](TaskContext)
             {
-                if (Creature* gnome = ObjectAccessor::GetCreature(*me, zelifrax))
+                // landed: stunned through the rest of his speech until the Jailers take over (Zelifrax keeps his
+                // feet to step up to Jagganoth)
+                for (ObjectGuid const& member : { me->GetGUID(), _zinnin, _shinfel, _jubeka, p })
+                    if (Unit* target = ObjectAccessor::GetUnit(*me, member))
+                        target->CastSpell(target, SPELL_JAGGANOTH_BLAST_STUN, CastSpellExtraArgsInit{ .TriggerFlags = TRIGGERED_FULL_MASK });
+            })
+            .Schedule(66s, [this, p](TaskContext) { TalkFrom(_zelifrax, SAY_ZELIFRAX_COMMANDS, p); })
+            .Schedule(69s, [this](TaskContext)
+            {
+                if (Creature* gnome = ObjectAccessor::GetCreature(*me, _zelifrax))
                 {
                     gnome->InterruptNonMeleeSpells(false);
                     gnome->GetMotionMaster()->MovePoint(0, RitualZelifraxAhead);
                 }
             })
-            .Schedule(123s, [this, p](TaskContext)
+            .Schedule(75s, [this, p](TaskContext)
             {
                 if (Creature* jagganoth = ObjectAccessor::GetCreature(*me, _jagganoth))
                     jagganoth->AI()->Talk(SAY_JAGGANOTH_SCORNS, Get(p));
             })
-            .Schedule(124s, [this, zelifrax](TaskContext)
+            .Schedule(76s, [this](TaskContext)
             {
                 Creature* jagganoth = ObjectAccessor::GetCreature(*me, _jagganoth);
-                Creature* gnome = ObjectAccessor::GetCreature(*me, zelifrax);
+                Creature* gnome = ObjectAccessor::GetCreature(*me, _zelifrax);
                 if (!jagganoth || !gnome)
                     return;
                 jagganoth->SetFacingToObject(gnome);
                 jagganoth->HandleEmoteCommand(EMOTE_ONESHOT_ATTACK1H);
                 jagganoth->CastSpell(gnome, SPELL_GRAB_ZELIFRAX, CastSpellExtraArgsInit{ .TriggerFlags = TRIGGERED_FULL_MASK });
             })
-            .Schedule(127s, [this, zelifrax, p](TaskContext)
+            .Schedule(79s, [this, p](TaskContext)
             {
-                TalkFrom(zelifrax, SAY_ZELIFRAX_SCREAM, p);
-                if (Creature* gnome = ObjectAccessor::GetCreature(*me, zelifrax))
+                TalkFrom(_zelifrax, SAY_ZELIFRAX_SCREAM, p);
+                if (Creature* gnome = ObjectAccessor::GetCreature(*me, _zelifrax))
                     gnome->DespawnOrUnsummon(1s);
             })
-            .Schedule(133s, [this, p](TaskContext)
+            .Schedule(85s, [this, p](TaskContext)
             {
                 if (Creature* jagganoth = ObjectAccessor::GetCreature(*me, _jagganoth))
                     jagganoth->AI()->Talk(SAY_JAGGANOTH_FOOLISH_MORTALS, Get(p));
             })
-            .Schedule(142s, [this, p](TaskContext)
+            .Schedule(94s, [this, p](TaskContext)
             {
                 if (Creature* jagganoth = ObjectAccessor::GetCreature(*me, _jagganoth))
                     jagganoth->AI()->Talk(SAY_JAGGANOTH_SERVE_ME, Get(p));
             })
-            .Schedule(143s, [this, shinfel, jubeka, p](TaskContext)
+            .Schedule(95s, [this, p](TaskContext)
             {
-                // four Jailers leap from the gateway onto the council and the warlock
-                for (ObjectGuid const& guid : { me->GetGUID(), shinfel, jubeka, p })
+                // the Jailers leap from the gateway onto the council and the warlock
+                for (ObjectGuid const& guid : { me->GetGUID(), _zinnin, _shinfel, _jubeka, p })
                 {
                     Unit* target = ObjectAccessor::GetUnit(*me, guid);
                     if (!target)
@@ -405,30 +483,64 @@ private:
                     }
                 }
             })
-            .Schedule(148s, [this, p](TaskContext)
+            .Schedule(100s, [this, p](TaskContext)
             {
                 // the teleport's screen effect is the fade to black
                 if (Player* player = Get(p))
+                {
+                    player->RemoveAurasDueToSpell(SPELL_JAGGANOTH_BLAST_STUN);
                     if (player->GetQuestStatus(QUEST_THE_NEW_BLOOD) == QUEST_STATUS_INCOMPLETE)
                         player->CastSpell(player, SPELL_START_SCENARIO, CastSpellExtraArgsInit{ .TriggerFlags = TRIGGERED_FULL_MASK });
+                }
             })
-            .Schedule(155s, [this](TaskContext)
+            .Schedule(107s, [this](TaskContext) { EndRitual(); });
+    }
+
+    void EndRitual()
+    {
+        // the blast stun never runs out by itself; Ritssyn walks back to his place from where the blast left him
+        if (Player* player = Get(_ritualPlayer))
+            player->RemoveAurasDueToSpell(SPELL_JAGGANOTH_BLAST_STUN);
+        me->RemoveAurasDueToSpell(SPELL_JAGGANOTH_BLAST_STUN);
+        for (ObjectGuid const& guid : _summons)
+            if (Creature* summon = ObjectAccessor::GetCreature(*me, guid))
+                summon->DespawnOrUnsummon();
+        _summons.clear();
+        if (Creature* gateway = ObjectAccessor::GetCreature(*me, _gateway))
+            gateway->DespawnOrUnsummon();
+        _gateway.Clear();
+        _jagganoth.Clear();
+        _zelifrax.Clear();
+        _vortex.Clear();
+        _zinnin.Clear();
+        _shinfel.Clear();
+        _jubeka.Clear();
+        _ritualPlayer.Clear();
+        _waitingForGateway = false;
+        _ritualRunning = false;
+        if (me->GetExactDist2d(me->GetHomePosition()) > 1.0f)
+            me->GetMotionMaster()->MoveTargetedHome();
+        else
+            me->SetFacingTo(me->GetHomePosition().GetOrientation());
+    }
+
+    // fel fire against either side of the gateway; EndRitual puts it out if it is still burning
+    void LightFelFire(Milliseconds duration)
+    {
+        for (Position const& pos : RitualFelFire)
+        {
+            if (Creature* fire = me->GetMap()->GetCreature(Summon(NPC_FEL_FIRE_BUNNY, pos)))
             {
-                for (ObjectGuid const& guid : _summons)
-                    if (Creature* summon = ObjectAccessor::GetCreature(*me, guid))
-                        summon->DespawnOrUnsummon();
-                _summons.clear();
-                if (GameObject* gateway = ObjectAccessor::GetGameObject(*me, _gateway))
-                    gateway->DespawnOrUnsummon();
-                _gateway.Clear();
-                _jagganoth.Clear();
-                _ritualRunning = false;
-            });
+                fire->SetObjectScale(5.0f);
+                fire->CastSpell(fire, SPELL_COSMETIC_FEL_FIRE, CastSpellExtraArgsInit{ .TriggerFlags = TRIGGERED_FULL_MASK });
+                fire->DespawnOrUnsummon(duration);
+            }
+        }
     }
 
     ObjectGuid Summon(uint32 entry, Position const& pos)
     {
-        if (Creature* summon = me->SummonCreature(entry, pos, TEMPSUMMON_TIMED_DESPAWN, 170s))
+        if (Creature* summon = me->SummonCreature(entry, pos, TEMPSUMMON_TIMED_DESPAWN, RITUAL_SUMMON_TIME))
         {
             _summons.push_back(summon->GetGUID());
             return summon->GetGUID();
@@ -444,11 +556,44 @@ private:
 
     Player* Get(ObjectGuid guid) const { return ObjectAccessor::GetPlayer(*me, guid); }
 
+    std::array<ObjectGuid, 4> CouncilChannelers() const { return { me->GetGUID(), _zinnin, _shinfel, _jubeka }; }
+
+    // long enough for the wait at the gateway and the rest of the ritual; EndRitual despawns everything sooner
+    static constexpr Milliseconds RITUAL_SUMMON_TIME = 10min;
+    static constexpr Milliseconds RITUAL_FEL_FIRE_TIME = 10s;
+    static constexpr float RITUAL_VORTEX_HEIGHT = 6.0f;  // the vortex's centre above the gateway's floor
+    static constexpr float RITUAL_VORTEX_SCALE = 1.5f;   // of a 12 yd disc
+    static constexpr Milliseconds RITUAL_GATEWAY_WAIT = 5min;
+
     TaskScheduler _scheduler;
     std::vector<ObjectGuid> _summons;
+    ObjectGuid _ritualPlayer;
     ObjectGuid _gateway;
     ObjectGuid _jagganoth;
+    ObjectGuid _zelifrax;
+    ObjectGuid _vortex;
+    ObjectGuid _zinnin;
+    ObjectGuid _shinfel;
+    ObjectGuid _jubeka;
+    uint32 _ritualId = 0;
+    bool _waitingForGateway = false;
     bool _ritualRunning = false;
+};
+
+// 101433 - Summoning Portal: the ritual's gateway, summoned by Ritssyn once the council starts. Its spellclick (199966,
+// The New Blood incomplete) performs the ritual
+struct npc_new_blood_summoning_portal : public ScriptedAI
+{
+    npc_new_blood_summoning_portal(Creature* creature) : ScriptedAI(creature) { }
+
+    void OnSpellClick(Unit* clicker, bool /*spellClickHandled*/) override
+    {
+        Player* player = clicker->ToPlayer();
+        if (!player || player->GetQuestStatus(QUEST_THE_NEW_BLOOD) != QUEST_STATUS_INCOMPLETE)
+            return;
+        if (Creature* ritssyn = me->FindNearestCreature(NPC_RITSSYN_CIRCLE_OF_WILLS, 60.0f))
+            ritssyn->AI()->SetGUID(player->GetGUID(), ACTION_RITUAL_GATEWAY_USED);
+    }
 };
 
 // 101097 - Calydus, back in the Circle of Wills after the escape: The Tome of Blighted Implements. Taking it opens the
@@ -1410,7 +1555,7 @@ enum Data
 Position const HeartOfTheDreadscarEntrance = { 3088.24f, 832.72f, 244.97f, 1.37f };
 
 // Ritual Gateway (fork template 1220015, seen with 40731 in the log): the Circle's fel gateway, the way into 998
-// (video 44:10). The S2 ritual's own gateway (1220004) is a 90 s summon and stays a plain object
+// (video 44:10). The New Blood ritual summons its own (101433, npc_new_blood_summoning_portal)
 struct go_dreadscar_heart_gateway : public GameObjectAI
 {
     go_dreadscar_heart_gateway(GameObject* go) : GameObjectAI(go) { }
@@ -1512,6 +1657,7 @@ void AddSC_orderhall_warlock()
     RegisterCreatureAI(npc_risstyns_portal);
     RegisterCreatureAI(npc_ritssyn_flamescowl_the_sixth);
     RegisterCreatureAI(npc_ritssyn_flamescowl_circle_of_wills);
+    RegisterCreatureAI(npc_new_blood_summoning_portal);
     RegisterCreatureAI(npc_calydus_circle_of_wills);
     new playerchoice_the_tome_of_blighted_implements();
     RegisterSpellScript(spell_warlock_force_specialization);
