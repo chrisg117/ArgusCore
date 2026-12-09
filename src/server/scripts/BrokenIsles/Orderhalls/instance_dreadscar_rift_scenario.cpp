@@ -41,6 +41,7 @@
 #include "GameTime.h"
 #include "Map.h"
 #include "MotionMaster.h"
+#include "MoveSplineInitArgs.h"
 #include "ObjectAccessor.h"
 #include "Player.h"
 #include "ScenarioMgr.h"
@@ -113,6 +114,8 @@ enum Data
     SPELL_RELEASING                     = 192217, // the captives' click (npc_spellclick_spells)
     SPELL_EXIT_TELEPORT                 = 196340, // to the Circle of Wills (spell_target_position); credits 101150
     SPELL_WOUNDED                       = 200536, // Jubeka, left behind on the escape
+    SPELL_VISUAL_JAGGANOTH_LEAP         = 29765,  // 199150 Jagganoth Smash: his leap (JUMP_DEST)
+    SPELL_VISUAL_JAGGANOTH_SMASH        = 51736,  // 199154 Jagganoth Smash: the landing, which throws everyone (199156-199192)
     SPELL_VISUAL_FEL_BOMBARDMENT        = 48723,  // 193507's impact; played, not cast (193507 knocks back 100 yd)
 
     WORLD_SAFE_LOC_SCENARIO_GRAVEYARD   = 5342,
@@ -218,6 +221,7 @@ Position const RitssynOnTheRim    = { 2966.95f, 1124.56f, 206.70f, 0.96f }; // o
 // so each crystal's dot goes when it is destroyed, and Calydus's shows once both are
 uint32 const SPELL_BARRIER_CONTROL_MARKER[2] = { 223211, 223212 };
 uint64 const SPAWN_BARRIER_CONTROL[2] = { 15220005, 15220006 };
+uint64 const SPAWN_ARCHIVE_TOME = 15220002; // the glowing tome at the rune circle's centre; fades once taken
 
 Position const CalydusRampTop     = { 2987.50f, 1155.50f, 211.52f, 3.90f };
 Position const CalydusRunsOff     = { 3018.13f, 1163.20f, 221.35f, 0.00f };
@@ -229,6 +233,11 @@ Position const CalydusArchive     = { 3098.50f,  969.00f, 257.74f, 3.85f };
 // the archive's north wall, raised once the tome is taken (the video doesn't show when; the walls paced 2026-12-10)
 Position const ArchiveFelWallNorth = { 3090.06f,  991.76f, 257.20f, 5.0795f };
 QuaternionData const ArchiveFelWallNorthRot = { 0.0f, 0.0f, 0.566100f, -0.824337f };
+// Jagganoth Smash: he leaps to where the tome floated, and the landing throws the group past the north wall
+Position const JagganothSmash     = { 3095.99f,  965.00f, 257.74f, 1.34f };
+Position const SmashLandingWarlock = { 3091.00f, 1004.00f, 255.00f, 0.00f };
+Position const SmashLandingOthers[3] = { { 3085.50f, 1002.50f, 255.00f, 0.00f }, { 3096.50f, 1006.00f, 255.00f, 0.00f },
+                                         { 3089.00f, 1009.00f, 255.00f, 0.00f } };
 Position const JagganothArchive   = { 3093.20f,  956.00f, 257.74f, 1.34f };
 Position const CalydusGatewayMouth = { 3086.50f,  840.00f, 245.00f, 1.57f };
 
@@ -579,6 +588,11 @@ public:
                         calydus->SummonGameObject(GO_ARCHIVE_FEL_WALL_NORTH, ArchiveFelWallNorth, ArchiveFelWallNorthRot, 0s,
                             GO_SUMMON_TIMED_DESPAWN);
                     }
+                    {
+                        auto tomes = instance->GetGameObjectBySpawnIdStore().equal_range(SPAWN_ARCHIVE_TOME);
+                        for (auto itr = tomes.first; itr != tomes.second; ++itr)
+                            itr->second->DespawnOrUnsummon(0ms, 1h);
+                    }
                     TheEscape();
                     break;
                 default:
@@ -700,6 +714,19 @@ public:
                 .Schedule(19s, [this](TaskContext) { JagganothSays(SAY_JAGGANOTH_COMMAND_MY_KIND); })
                 .Schedule(28s, [this](TaskContext) { Say(NPC_JUBEKA_CAPTIVE, SAY_JUBEKA_SHINFEL); })
                 .Schedule(34s, [this](TaskContext) { JagganothSays(SAY_JAGGANOTH_GNATS); })
+                .Schedule(37s, [this](TaskContext)
+                {
+                    // Jagganoth Smash (199150): he leaps into the rune circle with Shinfel gone from his side
+                    if (Creature* shinfel = instance->GetCreature(_shinfelTaken))
+                        shinfel->DespawnOrUnsummon();
+                    if (Creature* jagganoth = instance->GetCreature(_jagganoth))
+                    {
+                        Movement::SpellEffectExtraData leap;
+                        leap.SpellVisualId = SPELL_VISUAL_JAGGANOTH_LEAP;
+                        jagganoth->GetMotionMaster()->MoveJump(JagganothSmash, 12.0f, 12.0f, EVENT_JUMP, {}, false, nullptr, &leap);
+                    }
+                })
+                .Schedule(39s, [this](TaskContext) { JagganothSmashes(); })
                 .Schedule(40s, [this](TaskContext)
                 {
                     JagganothSays(SAY_JAGGANOTH_FEL_FIRE);
@@ -741,6 +768,32 @@ public:
                     }
                 })
                 .Schedule(73s, [this](TaskContext) { JagganothTalkingHead(CONVERSATION_JAGGANOTH_ASH); });
+        }
+
+        // The Smash's landing (199154) throws the warlock and whoever is with them out over the north fel wall
+        void JagganothSmashes()
+        {
+            Creature* jagganoth = instance->GetCreature(_jagganoth);
+            if (!jagganoth)
+                return;
+            jagganoth->SendPlaySpellVisual(jagganoth->GetPosition(), SPELL_VISUAL_JAGGANOTH_SMASH, 0, 0, 0.0f);
+
+            auto throwOut = [](Unit* unit, Position landing)
+            {
+                unit->UpdateAllowedPositionZ(landing.m_positionX, landing.m_positionY, landing.m_positionZ);
+                unit->GetMotionMaster()->MoveJump(landing, 20.0f, 14.0f);
+            };
+            if (Player* player = GetWarlock())
+                throwOut(player, SmashLandingWarlock);
+            uint8 i = 0;
+            for (Creature* other : { Follower(NPC_JUBEKA_CAPTIVE), Follower(NPC_ZINNIN_CAPTIVE), instance->GetCreature(_calydus) })
+            {
+                if (other && other->IsAlive())
+                    throwOut(other, SmashLandingOthers[i]);
+                ++i;
+            }
+            if (Player* player = GetWarlock())
+                jagganoth->SetFacingToObject(player);
         }
 
         // Fel impacts around the warlock on the way out, until Xel'toth falls (12:06)
