@@ -202,7 +202,8 @@ enum Data
     ACTION_HAND_OVER_THE_TOME           = 5,
 
     POINT_CALYDUS_RUNS_OFF              = 1,
-    POINT_CALYDUS_ARCHIVE               = 2
+    POINT_CALYDUS_ARCHIVE               = 2,
+    POINT_CALYDUS_RUNE_CIRCLE           = 3
 };
 
 // Map 1522: the Jailer Cage on the pit's rim (the landing), the round dais beside it, the ramp out of the pit, the three
@@ -643,7 +644,10 @@ public:
         void NelachDead()
         {
             if (Creature* calydus = instance->GetCreature(_calydus))
-                calydus->NearTeleportTo(CalydusArchive);
+            {
+                calydus->SetWalk(false);
+                calydus->GetMotionMaster()->MovePoint(POINT_CALYDUS_RUNE_CIRCLE, CalydusArchive, true, CalydusArchive.GetOrientation());
+            }
             _scheduler.Schedule(6s, [this](TaskContext) { Say(NPC_JUBEKA_CAPTIVE, SAY_JUBEKA_TOMES); })
                 .Schedule(14s, [this](TaskContext) { Say(NPC_SHINFEL_CAPTIVE, SAY_SHINFEL_POWER); })
                 .Schedule(21s, [this](TaskContext) { Say(NPC_CALYDUS_PRISON, SAY_CALYDUS_TOME); })
