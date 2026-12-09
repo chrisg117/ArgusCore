@@ -921,8 +921,8 @@ struct npc_dreadscar_scenario_captive : public ScriptedAI
         {
             { -1.3f, 0.8f, 2.8f, SPELL_CHAINS_LEFT_HAND  },
             {  1.3f, 0.8f, 2.8f, SPELL_CHAINS_RIGHT_HAND },
-            { -0.8f, 0.8f, -0.3f, SPELL_CHAINS_LEFT_FOOT  },
-            {  0.8f, 0.8f, -0.3f, SPELL_CHAINS_RIGHT_FOOT },
+            { -2.4f, -2.4f, -2.0f, SPELL_CHAINS_LEFT_FOOT  }, // ankles: down and out to the flared pillar base
+            {  2.4f, -2.4f, -2.0f, SPELL_CHAINS_RIGHT_FOOT },
         };
         float const o = me->GetOrientation();
         for (Link const& link : links)
