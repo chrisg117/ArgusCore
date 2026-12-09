@@ -6239,6 +6239,28 @@ void Unit::SetMinion(Minion *minion, bool apply)
 
         minion->SetOwnerGUID(GetGUID());
 
+        // Followers of one owner each take their own place behind it: every minion starts at PET_FOLLOW_ANGLE, so
+        // two or more following together would otherwise walk inside one another. Behind first, then the
+        // diagonals, then the sides; past those they share again
+        if (!minion->IsTotem() && std::abs(minion->GetFollowAngle() - PET_FOLLOW_ANGLE) < 0.01f)
+        {
+            static float const followAngles[] = { float(M_PI), float(M_PI * 3 / 4), float(M_PI * 5 / 4), float(M_PI / 2),
+                float(M_PI * 3 / 2) };
+            for (float angle : followAngles)
+            {
+                bool taken = false;
+                for (Unit* controlled : m_Controlled)
+                    if (controlled != minion && controlled->HasUnitTypeMask(UNIT_MASK_MINION) && !controlled->IsTotem()
+                        && std::abs(controlled->GetFollowAngle() - angle) < 0.01f)
+                        taken = true;
+                if (!taken)
+                {
+                    minion->SetFollowAngle(angle);
+                    break;
+                }
+            }
+        }
+
         m_Controlled.insert(minion);
 
         if (GetTypeId() == TYPEID_PLAYER)
