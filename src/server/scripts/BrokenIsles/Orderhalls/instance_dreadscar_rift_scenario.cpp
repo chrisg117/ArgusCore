@@ -36,6 +36,8 @@
 #include "GameObjectAI.h"
 #include "InstanceScenario.h"
 #include "InstanceScript.h"
+#include "Loot.h"
+#include "LootMgr.h"
 #include "GameTime.h"
 #include "Map.h"
 #include "MotionMaster.h"
@@ -93,7 +95,9 @@ enum Data
     NPC_JAGGANOTH                       = 98831,
 
     GO_FEL_WALL                         = 243492,
-    GO_TOME_OF_BLIGHTED_IMPLEMENTS      = 1522002, // fork chest on the archive's central lectern (loot 132512)
+    ITEM_TOME_OF_BLIGHTED_IMPLEMENTS    = 132512,  // step 1950's criterion 29142 (AcquireItem), looted off Calydus
+    LOOT_CALYDUS_TOME                   = 1522001, // fork creature loot: the tome
+    SPELL_COLLECTING                    = 86855,   // the click on Calydus (2 s "Collecting" cast)
 
     SUMMON_PROPERTIES_COUNCIL           = 3738,    // the data's follower summon (195044/195065/195067): ally, follows
 
@@ -195,6 +199,7 @@ enum Data
     ACTION_RELEASE                      = 2,
     ACTION_WAIT_PAST_THE_BARRIER        = 3,
     ACTION_LEAVE_THE_CAGE               = 4,
+    ACTION_HAND_OVER_THE_TOME           = 5,
 
     POINT_CALYDUS_RUNS_OFF              = 1,
     POINT_CALYDUS_ARCHIVE               = 2
@@ -563,6 +568,8 @@ public:
                     }
                     break;
                 case STEP_TO_FIGHT_ANOTHER_DAY:
+                    if (Creature* calydus = instance->GetCreature(_calydus))
+                        calydus->RemoveNpcFlag(UNIT_NPC_FLAG_SPELLCLICK);
                     TheEscape();
                     break;
                 default:
@@ -630,23 +637,22 @@ public:
                 });
         }
 
-        // Nelach is dead: the archive talks, and the Tome on the central lectern can be taken (10:46-11:08)
+        // Nelach is dead: the freed council and Calydus talk in the archive, and once Calydus has said to take it he
+        // hands over the Tome that floats at the rune circle's centre (10:46-11:08). The tome itself only glows: it is
+        // never used
         void NelachDead()
         {
             if (Creature* calydus = instance->GetCreature(_calydus))
                 calydus->NearTeleportTo(CalydusArchive);
-            if (GameObject* tome = GetTome())
-                tome->RemoveFlag(GO_FLAG_NOT_SELECTABLE);
             _scheduler.Schedule(6s, [this](TaskContext) { Say(NPC_JUBEKA_CAPTIVE, SAY_JUBEKA_TOMES); })
                 .Schedule(14s, [this](TaskContext) { Say(NPC_SHINFEL_CAPTIVE, SAY_SHINFEL_POWER); })
                 .Schedule(21s, [this](TaskContext) { Say(NPC_CALYDUS_PRISON, SAY_CALYDUS_TOME); })
-                .Schedule(26s, [this](TaskContext) { Say(NPC_CALYDUS_PRISON, SAY_CALYDUS_TAKE_IT); });
-        }
-
-        GameObject* GetTome() const
-        {
-            Player* player = GetWarlock();
-            return player ? player->FindNearestGameObject(GO_TOME_OF_BLIGHTED_IMPLEMENTS, 250.0f) : nullptr;
+                .Schedule(26s, [this](TaskContext)
+                {
+                    Say(NPC_CALYDUS_PRISON, SAY_CALYDUS_TAKE_IT);
+                    if (Creature* calydus = instance->GetCreature(_calydus))
+                        calydus->AI()->DoAction(ACTION_HAND_OVER_THE_TOME);
+                });
         }
 
         // To Fight Another Day (11:16-13:10): Jagganoth at the far side of the archive takes Shinfel; the rest run for the
@@ -934,6 +940,41 @@ class spell_warlock_enslave_beshtal : public SpellScript
 
 // 192217 - Releasing: the click on a hanging captive (her spawn's npc_spellclick_spells), 1.5 s; she drops whatever
 // state her guards are in (the live recording, 5:22: "Releasing" on Jubeka mid-fight)
+// 86855 - Collecting, the click on Calydus in the archive (npc_spellclick_spells): its own effects (an unrelated item and
+// two casts) are kept off, and Calydus opens his loot. Elsewhere the spell is left alone
+class spell_dreadscar_collecting : public SpellScript
+{
+    // The spell targets only its caster, so the clicked Calydus is not kept as its target: he is the one in reach
+    Creature* Calydus() const
+    {
+        Unit* caster = GetCaster();
+        if (!caster->GetInstanceScript() || !IsOnStep(caster->GetMap(), STEP_THE_PIT_LORDS_SECRETS))
+            return nullptr;
+        return caster->FindNearestCreature(NPC_CALYDUS_PRISON, 40.0f);
+    }
+
+    bool OnCalydus() const { return Calydus() != nullptr; }
+
+    void PreventOnCalydus(SpellEffIndex effIndex)
+    {
+        if (OnCalydus())
+            PreventHitDefaultEffect(effIndex);
+    }
+
+    void HandleAfterCast()
+    {
+        if (Creature* calydus = Calydus())
+            if (calydus->IsAIEnabled())
+                calydus->AI()->SetGUID(GetCaster()->GetGUID(), 0);
+    }
+
+    void Register() override
+    {
+        OnEffectHitTarget += SpellEffectFn(spell_dreadscar_collecting::PreventOnCalydus, EFFECT_ALL, SPELL_EFFECT_ANY);
+        AfterCast += SpellCastFn(spell_dreadscar_collecting::HandleAfterCast);
+    }
+};
+
 class spell_dreadscar_releasing : public SpellScript
 {
     void HandleDummy(SpellEffIndex /*effIndex*/) const
@@ -950,7 +991,9 @@ class spell_dreadscar_releasing : public SpellScript
 };
 
 // 101050 - Calydus, in Jagganoth's prison. Never seen walking between his stations: the instance places him at each.
-// At the ramp top he begs, offers his help and runs off (5:26-5:52); past the barrier he calls the group over (9:27)
+// At the ramp top he begs, offers his help and runs off (5:26-5:52); past the barrier he calls the group over (9:27);
+// in the archive, after Nelach, a click on him (86855 Collecting) opens his loot, the Tome of Blighted Implements, which
+// ends step 1950
 struct npc_calydus_prison : public ScriptedAI
 {
     using ScriptedAI::ScriptedAI;
@@ -959,6 +1002,24 @@ struct npc_calydus_prison : public ScriptedAI
     {
         if (action == ACTION_WAIT_PAST_THE_BARRIER)
             _waitingPastTheBarrier = true;
+        else if (action == ACTION_HAND_OVER_THE_TOME)
+            me->SetNpcFlag(UNIT_NPC_FLAG_SPELLCLICK);
+    }
+
+    // The Collecting cast is done: each player loots his own tome off Calydus
+    void SetGUID(ObjectGuid const& guid, int32 /*id*/) override
+    {
+        Player* player = ObjectAccessor::GetPlayer(*me, guid);
+        if (!player || !IsOnStep(me->GetMap(), STEP_THE_PIT_LORDS_SECRETS))
+            return;
+        std::unique_ptr<Loot>& loot = me->m_personalLoot[player->GetGUID()];
+        if (!loot || (loot->isLooted() && !player->HasItemCount(ITEM_TOME_OF_BLIGHTED_IMPLEMENTS, 1, true)))
+        {
+            loot.reset(new Loot(me->GetMap(), me->GetGUID(), LOOT_CORPSE, nullptr));
+            loot->FillLoot(LOOT_CALYDUS_TOME, LootTemplates_Creature, player, true);
+        }
+        if (!loot->isLooted())
+            player->SendLoot(*loot);
     }
 
     void MoveInLineOfSight(Unit* who) override
@@ -1359,6 +1420,7 @@ void AddSC_instance_dreadscar_rift_scenario()
     RegisterCreatureAI(npc_beshtal);
     RegisterSpellScript(spell_warlock_enslave_beshtal);
     RegisterSpellScript(spell_dreadscar_releasing);
+    RegisterSpellScript(spell_dreadscar_collecting);
     RegisterCreatureAI(npc_calydus_prison);
     RegisterCreatureAI(npc_dreadscar_scenario_captive);
     RegisterCreatureAI(npc_dreadscar_captive_guard);
