@@ -84,6 +84,7 @@ enum Data
     NPC_JUBEKA_CAPTIVE                  = 99147,
     NPC_ZINNIN_CAPTIVE                  = 99145,
     NPC_SHINFEL_CAPTIVE                 = 99146,
+    NPC_CHAIN_ANCHOR                    = 23837,  // ELM General Purpose Bunny, invisible
     NPC_DREADSCAR_SUNDERER              = 99397,
     NPC_DREADSCAR_TORTURER              = 98878,
     NPC_NELACH                          = 99516,
@@ -95,6 +96,10 @@ enum Data
     SUMMON_PROPERTIES_COUNCIL           = 3738,    // the data's follower summon (195044/195065/195067): ally, follows
 
     SPELL_ENSLAVE_BESHTAL               = 199336,
+    SPELL_CHAINS_LEFT_HAND              = 146013, // Cosmetic - Chains (Above Base -> Left Hand, Thinner, Straight)
+    SPELL_CHAINS_RIGHT_HAND             = 146014, // Cosmetic - Chains (Above Base -> Right Hand, Thinner, Straight)
+    SPELL_CHAINS_LEFT_FOOT              = 157893, // Fel Chain to Left Foot
+    SPELL_CHAINS_RIGHT_FOOT             = 157892, // Fel Chain to Right Foot
     SPELL_RITSSYN_IMMOLATE              = 79937,  // Ritssyn's cast in combat (the data's only one for him)
     SPELL_RITSSYN_CHAOS_BOLT            = 211571, // an NPC Chaos Bolt (3 s), as he casts in the video
     SPELL_ENSLAVE_DEMON_BUTTON          = 199338, // override-spells aura (OverrideSpellData 643): 199336 on the extra action button
@@ -899,8 +904,48 @@ struct npc_dreadscar_scenario_captive : public ScriptedAI
 
     void JustAppeared() override
     {
-        me->SetDisableGravity(true);
+        // held up by the chains, not flying: the ground tier keeps their poses the standing ones
+        me->SetDisableGravity(true, false);
         me->SetImmuneToAll(true);
+        // arms raised to the chains: the overhead channel stands in for each captive's own pose in the recording
+        me->SetEmoteState(EMOTE_STATE_SPELL_CHANNEL_OMNI);
+        ChainToThePillar();
+    }
+
+    // Chained by the wrists and ankles to the pillar at the captive's back: an invisible anchor on the pillar face for
+    // each limb, holding a cosmetic chain beam to it
+    void ChainToThePillar()
+    {
+        struct Link { float side, back, up; uint32 spell; };
+        static Link const links[] =
+        {
+            { -1.3f, 0.8f, 2.8f, SPELL_CHAINS_LEFT_HAND  },
+            {  1.3f, 0.8f, 2.8f, SPELL_CHAINS_RIGHT_HAND },
+            { -0.8f, 0.8f, -0.3f, SPELL_CHAINS_LEFT_FOOT  },
+            {  0.8f, 0.8f, -0.3f, SPELL_CHAINS_RIGHT_FOOT },
+        };
+        float const o = me->GetOrientation();
+        for (Link const& link : links)
+        {
+            // the captive faces away from the pillar: back is behind it, side is to its left (negative) or right
+            float const x = me->GetPositionX() - std::cos(o) * link.back + std::cos(o - float(M_PI) / 2) * link.side;
+            float const y = me->GetPositionY() - std::sin(o) * link.back + std::sin(o - float(M_PI) / 2) * link.side;
+            Position const at = { x, y, me->GetPositionZ() + link.up, o };
+            if (TempSummon* anchor = me->SummonCreature(NPC_CHAIN_ANCHOR, at, TEMPSUMMON_MANUAL_DESPAWN))
+            {
+                anchor->SetDisableGravity(true);
+                anchor->CastSpell(me, link.spell, CastSpellExtraArgsInit{ .TriggerFlags = TRIGGERED_FULL_MASK });
+                _anchors.push_back(anchor->GetGUID());
+            }
+        }
+    }
+
+    void BreakChains()
+    {
+        for (ObjectGuid const& guid : _anchors)
+            if (Creature* anchor = ObjectAccessor::GetCreature(*me, guid))
+                anchor->DespawnOrUnsummon();
+        _anchors.clear();
     }
 
     void MoveInLineOfSight(Unit* who) override
@@ -925,6 +970,8 @@ struct npc_dreadscar_scenario_captive : public ScriptedAI
         else if (me->GetEntry() == NPC_SHINFEL_CAPTIVE)
             eventId = EVENT_SHINFEL_FREED;
         SendEvent(me, eventId);
+        BreakChains();
+        me->SetEmoteState(EMOTE_ONESHOT_NONE);
         me->SetDisableGravity(false);
         me->GetMotionMaster()->MoveFall();
         me->m_Events.AddEventAtOffset([this]
@@ -937,6 +984,7 @@ struct npc_dreadscar_scenario_captive : public ScriptedAI
 private:
     bool _spoke = false;
     bool _freed = false;
+    GuidVector _anchors;
 };
 
 // 99397 Dreadscar Sunderer, 98813 Bloodscent Felhound, 98878 Dreadscar Torturer: hostiles by the captives' pillars,
