@@ -94,6 +94,7 @@ enum Data
     NPC_NELACH                          = 99516,
     NPC_XELTOTH                         = 98834,
     NPC_JAGGANOTH                       = 98831,
+    NPC_NETHER_PORTAL                   = 74974,   // the vortex in the exit gateway's arch, as on the ritual's gateway
 
     GO_FEL_WALL                         = 243492,
     ITEM_TOME_OF_BLIGHTED_IMPLEMENTS    = 132512,  // step 1950's criterion 29142 (AcquireItem), looted off Calydus
@@ -454,6 +455,18 @@ public:
         }
 
         // The fel wall burns until both Barrier Controls are used (Jailbreak)
+        void OnCreatureCreate(Creature* creature) override
+        {
+            InstanceScript::OnCreatureCreate(creature);
+            if (creature->GetEntry() != NPC_NETHER_PORTAL)
+                return;
+            // the exit gateway is live: the ritual's vortex (zone_orderhall_warlock.cpp) hangs in its arch
+            creature->SetDisableGravity(true);
+            creature->SetObjectScale(5.4f); // matched by eye in game: this gateway is far larger than the ritual portal
+            creature->SetUninteractible(true);
+            creature->SetImmuneToAll(true);
+        }
+
         void OnGameObjectCreate(GameObject* go) override
         {
             InstanceScript::OnGameObjectCreate(go);
