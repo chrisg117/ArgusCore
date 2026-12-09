@@ -36,6 +36,7 @@
 #include "GameObjectAI.h"
 #include "InstanceScenario.h"
 #include "InstanceScript.h"
+#include "GameTime.h"
 #include "Map.h"
 #include "MotionMaster.h"
 #include "ObjectAccessor.h"
@@ -91,6 +92,7 @@ enum Data
     NPC_XELTOTH                         = 98834,
     NPC_JAGGANOTH                       = 98831,
 
+    GO_FEL_WALL                         = 243492,
     GO_TOME_OF_BLIGHTED_IMPLEMENTS      = 1522002, // fork chest on the archive's central lectern (loot 132512)
 
     SUMMON_PROPERTIES_COUNCIL           = 3738,    // the data's follower summon (195044/195065/195067): ally, follows
@@ -187,6 +189,7 @@ enum Data
     DATA_MET_CALYDUS                    = 4,
     DATA_NELACH_DEAD                    = 5,
     DATA_XELTOTH_DEAD                   = 6,
+    DATA_BARRIER_CONTROL_USED           = 7, // value: which Barrier Control, 1 or 2
 
     ACTION_KNEEL                        = 1,
     ACTION_RELEASE                      = 2,
@@ -204,13 +207,27 @@ enum Data
 Position const WarlockCell        = { 2961.20f, 1126.80f, 206.60f, 0.60f }; // the warlock's Jailer Cage (242987)
 Position const DaisRim            = { 2964.78f, 1128.12f, 206.68f, 0.00f }; // the map's safe location, past the fel strip
 Position const RitssynOnTheRim    = { 2966.95f, 1124.56f, 206.70f, 0.96f }; // out of his own cage, beside the warlock's
+// Hidden marker auras, one per Barrier Control: the scenario map dots read them (hotfixed PlayerConditions 55566-55568),
+// so each crystal's dot goes when it is destroyed, and Calydus's shows once both are
+uint32 const SPELL_BARRIER_CONTROL_MARKER[2] = { 223211, 223212 };
+uint64 const SPAWN_BARRIER_CONTROL[2] = { 15220005, 15220006 };
+
 Position const CalydusRampTop     = { 2987.50f, 1155.50f, 211.52f, 3.90f };
 Position const CalydusRunsOff     = { 3018.13f, 1163.20f, 221.35f, 0.00f };
 Position const CalydusBarrier     = { 3075.00f, 1069.00f, 239.71f, 2.70f };
+Position const FelWallEndA        = { 3042.95f, 1103.36f, 223.56f, 0.00f }; // the fel wall's two frames
+Position const FelWallEndB        = { 3033.00f, 1075.31f, 222.94f, 0.00f };
 Position const CalydusToTheArchive = { 3090.00f, 1000.00f, 254.89f, 1.57f }; // short of the archive, before Nelach
 Position const CalydusArchive     = { 3098.50f,  969.00f, 257.74f, 3.85f };
 Position const JagganothArchive   = { 3093.20f,  956.00f, 257.74f, 1.34f };
 Position const CalydusGatewayMouth = { 3086.50f,  840.00f, 245.00f, 1.57f };
+
+static bool RunsScenario(Map const* map, uint32 scenarioId)
+{
+    InstanceMap const* instance = map->ToInstanceMap();
+    InstanceScenario const* scenario = instance ? instance->GetInstanceScenario() : nullptr;
+    return scenario && scenario->GetEntry()->ID == scenarioId;
+}
 
 static bool IsOnStep(Map const* map, uint32 stepId)
 {
@@ -266,6 +283,8 @@ public:
                 }, 2s);
                 return;
             }
+
+            MarkBarrierControls(player);
 
             // The Heart of the Dreadscar (S6) runs on this map too
             if (player->GetQuestStatus(QUEST_THE_HEART_OF_THE_DREADSCAR) == QUEST_STATUS_INCOMPLETE)
@@ -328,7 +347,9 @@ public:
                         LeaveTheCage();
                     break;
                 case DATA_MET_CALYDUS:
-                    MetCalydus();
+                    // only once the wall is down: walking through its flames does not count
+                    if (_barrierControlsUsed >= 2)
+                        MetCalydus();
                     break;
                 case DATA_NELACH_DEAD:
                     NelachDead();
@@ -337,9 +358,87 @@ public:
                     _xeltothDead = true;
                     XeltothDead();
                     break;
+                case DATA_BARRIER_CONTROL_USED:
+                    if (data < 1 || data > 2 || (_barrierControlMask & (1 << (data - 1))))
+                        break;
+                    _barrierControlMask |= 1 << (data - 1);
+                    for (MapReference const& ref : instance->GetPlayers())
+                        if (Player* player = ref.GetSource())
+                            MarkBarrierControls(player);
+                    // both Barrier Controls used: the fel wall drops
+                    if (++_barrierControlsUsed == 2)
+                        if (GameObject* wall = instance->GetGameObject(_felWall))
+                            wall->SetGoState(GO_STATE_ACTIVE);
+                    break;
                 default:
                     break;
             }
+        }
+
+        // The fel wall's flames have no collision in the client: while it burns, whoever walks into it is thrown back to
+        // the side they came from
+        void HoldTheWall(uint32 diff)
+        {
+            if (_barrierControlsUsed >= 2 || _felWall.IsEmpty())
+                return;
+            if (_wallCheck > diff)
+            {
+                _wallCheck -= diff;
+                return;
+            }
+            _wallCheck = 250;
+
+            float const ax = FelWallEndA.GetPositionX(), ay = FelWallEndA.GetPositionY();
+            float const dx = FelWallEndB.GetPositionX() - ax, dy = FelWallEndB.GetPositionY() - ay;
+            float const lengthSq = dx * dx + dy * dy;
+            for (MapReference const& ref : instance->GetPlayers())
+            {
+                Player* player = ref.GetSource();
+                if (!player || player->IsGameMaster() || !player->IsAlive() || player->IsBeingTeleported() || player->IsFalling())
+                    continue;
+                // one throw per touch: none while still in the air from the last, nor again within the next 1.5 s
+                auto const thrown = _thrownAt.find(player->GetGUID());
+                if (thrown != _thrownAt.end() && GameTime::GetGameTimeMS() - thrown->second < 1500)
+                    continue;
+                float const px = player->GetPositionX() - ax, py = player->GetPositionY() - ay;
+                float const t = (px * dx + py * dy) / lengthSq;
+                if (t < 0.0f || t > 1.0f)
+                    continue;
+                // signed distance from the wall's line: its sign is the side the player is on
+                float const side = (dx * py - dy * px) / std::sqrt(lengthSq);
+                if (std::fabs(side) > 1.5f || std::fabs(player->GetPositionZ() - FelWallEndA.GetPositionZ()) > 8.0f)
+                    continue;
+                // thrown away from a point on the far side of the wall
+                float const nx = -dy / std::sqrt(lengthSq), ny = dx / std::sqrt(lengthSq);
+                float const away = side >= 0.0f ? -3.0f : 3.0f;
+                Position const origin = { player->GetPositionX() + nx * away, player->GetPositionY() + ny * away, player->GetPositionZ() };
+                player->KnockbackFrom(origin, 12.0f, 6.0f);
+                _thrownAt[player->GetGUID()] = GameTime::GetGameTimeMS();
+            }
+        }
+
+        void MarkBarrierControls(Player* player)
+        {
+            for (uint8 i = 0; i < 2; ++i)
+                if ((_barrierControlMask & (1 << i)) && !player->HasAura(SPELL_BARRIER_CONTROL_MARKER[i]))
+                    player->CastSpell(player, SPELL_BARRIER_CONTROL_MARKER[i], CastSpellExtraArgsInit{ .TriggerFlags = TRIGGERED_FULL_MASK });
+        }
+
+        void OnPlayerLeave(Player* player) override
+        {
+            InstanceScript::OnPlayerLeave(player);
+            for (uint32 spell : SPELL_BARRIER_CONTROL_MARKER)
+                player->RemoveAurasDueToSpell(spell);
+        }
+
+        // The fel wall burns until both Barrier Controls are used (Jailbreak)
+        void OnGameObjectCreate(GameObject* go) override
+        {
+            InstanceScript::OnGameObjectCreate(go);
+            if (go->GetEntry() != GO_FEL_WALL)
+                return;
+            _felWall = go->GetGUID();
+            go->SetGoState(_barrierControlsUsed >= 2 ? GO_STATE_ACTIVE : GO_STATE_READY);
         }
 
         uint32 GetData(uint32 type) const override
@@ -356,6 +455,7 @@ public:
         void Update(uint32 diff) override
         {
             _scheduler.Update(diff);
+            HoldTheWall(diff);
 
             InstanceScenario const* scenario = instance->GetInstanceScenario();
             uint32 const step = scenario && scenario->GetStep() ? scenario->GetStep()->ID : 0;
@@ -657,6 +757,11 @@ public:
         TaskScheduler _scheduler;
         ObjectGuid _player;
         ObjectGuid _calydus;
+        ObjectGuid _felWall;
+        uint8 _barrierControlsUsed = 0;
+        uint8 _barrierControlMask = 0;
+        uint32 _wallCheck = 0;
+        std::unordered_map<ObjectGuid, uint32> _thrownAt;
         ObjectGuid _jagganoth;
         ObjectGuid _shinfelTaken;
         std::unordered_map<uint32, ObjectGuid> _followers;
@@ -1147,6 +1252,19 @@ struct boss_jagganoth_heart_of_the_dreadscar : public ScriptedAI
         me->SetFaction(FACTION_MONSTER);
     }
 
+    // He stands in the archive's rune circle, where 962's tome is: in 962 he is hidden from the warlock (40731), and he
+    // must not fight there either
+    bool CanAIAttack(Unit const* /*who*/) const override
+    {
+        return RunsScenario(me->GetMap(), SCENARIO_THE_HEART_OF_THE_DREADSCAR);
+    }
+
+    void MoveInLineOfSight(Unit* who) override
+    {
+        if (RunsScenario(me->GetMap(), SCENARIO_THE_HEART_OF_THE_DREADSCAR))
+            ScriptedAI::MoveInLineOfSight(who);
+    }
+
     void JustDied(Unit* killer) override
     {
         SendEvent(me, EVENT_JAGGANOTH_DEFEATED);
@@ -1158,6 +1276,12 @@ struct boss_jagganoth_heart_of_the_dreadscar : public ScriptedAI
 
     void UpdateAI(uint32 /*diff*/) override
     {
+        if (!RunsScenario(me->GetMap(), SCENARIO_THE_HEART_OF_THE_DREADSCAR))
+        {
+            if (me->IsEngaged())
+                EnterEvadeMode(EvadeReason::Other);
+            return;
+        }
         UpdateVictim();
     }
 };
@@ -1200,6 +1324,27 @@ struct go_seat_of_the_overlord_altar : public GameObjectAI
 private:
     bool _heartPlaced = false;
 };
+// 246565 Barrier Control: the two crystals at the ends of the fel wall (Jailbreak). Each is used once; the instance drops
+// the wall when both are
+struct go_dreadscar_barrier_control : public GameObjectAI
+{
+    go_dreadscar_barrier_control(GameObject* go) : GameObjectAI(go) { }
+
+    bool OnGossipHello(Player* /*player*/) override
+    {
+        if (_used || !IsOnStep(me->GetMap(), STEP_JAILBREAK))
+            return true;
+        _used = true;
+        me->SetFlag(GO_FLAG_NOT_SELECTABLE);
+        me->SetGoState(GO_STATE_DESTROYED); // its crumble; the open state only sinks it
+        if (InstanceScript* instance = me->GetInstanceScript())
+            instance->SetData(DATA_BARRIER_CONTROL_USED, me->GetSpawnId() == SPAWN_BARRIER_CONTROL[1] ? 2 : 1);
+        return true;
+    }
+
+private:
+    bool _used = false;
+};
 } // namespace DreadscarRiftScenario
 
 void AddSC_instance_dreadscar_rift_scenario()
@@ -1208,6 +1353,7 @@ void AddSC_instance_dreadscar_rift_scenario()
     new instance_dreadscar_rift_scenario();
     RegisterCreatureAI(boss_jagganoth_heart_of_the_dreadscar);
     RegisterGameObjectAI(go_seat_of_the_overlord_altar);
+    RegisterGameObjectAI(go_dreadscar_barrier_control);
     RegisterCreatureAI(npc_dreadscar_scenario_hostile);
     RegisterCreatureAI(npc_ritssyn_flamescowl_prisoner);
     RegisterCreatureAI(npc_beshtal);
