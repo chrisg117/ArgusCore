@@ -207,7 +207,10 @@ enum Data
 
     POINT_CALYDUS_RUNS_OFF              = 1,
     POINT_CALYDUS_ARCHIVE               = 2,
-    POINT_CALYDUS_RUNE_CIRCLE           = 3
+    POINT_CALYDUS_RUNE_CIRCLE           = 3,
+    POINT_CALYDUS_GATEWAY               = 4,
+
+    PATH_CALYDUS_FLEES                  = 15220100 // waypoint_path: from the north wall round to Xel'toth (paced 2026-12-10)
 };
 
 // Map 1522: the Jailer Cage on the pit's rim (the landing), the round dais beside it, the ramp out of the pit, the three
@@ -740,7 +743,9 @@ public:
                     if (Creature* calydus = instance->GetCreature(_calydus))
                     {
                         calydus->AI()->Talk(SAY_CALYDUS_FLEE, GetWarlock());
-                        calydus->DespawnOrUnsummon(4s);
+                        calydus->SetWalk(false);
+                        calydus->GetMotionMaster()->Clear();
+                        calydus->GetMotionMaster()->MovePath(PATH_CALYDUS_FLEES, false);
                     }
                 })
                 .Schedule(48s, [this](TaskContext) { Say(NPC_JUBEKA_CAPTIVE, SAY_JUBEKA_WARNS_ZINNIN); })
@@ -819,7 +824,17 @@ public:
         {
             _scheduler.Schedule(2s, [this](TaskContext)
             {
-                if (Creature* calydus = SummonCalydus(CalydusGatewayMouth))
+                Creature* calydus = instance->GetCreature(_calydus);
+                if (calydus && calydus->IsAlive())
+                {
+                    // he waited out the fight where the group met Xel'toth; now he runs on to the gateway
+                    calydus->GetMotionMaster()->Clear();
+                    calydus->GetMotionMaster()->MovePoint(POINT_CALYDUS_GATEWAY, CalydusGatewayMouth, true,
+                        CalydusGatewayMouth.GetOrientation());
+                }
+                else
+                    calydus = SummonCalydus(CalydusGatewayMouth);
+                if (calydus)
                     calydus->AI()->Talk(SAY_CALYDUS_WAY_OPEN, GetWarlock());
             })
                 .Schedule(7s, [this](TaskContext) { JagganothTalkingHead(CONVERSATION_JAGGANOTH_NOT_OVER); });
