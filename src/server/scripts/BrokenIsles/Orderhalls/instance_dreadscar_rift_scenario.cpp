@@ -97,6 +97,7 @@ enum Data
     GO_FEL_WALL                         = 243492,
     ITEM_TOME_OF_BLIGHTED_IMPLEMENTS    = 132512,  // step 1950's criterion 29142 (AcquireItem), looted off Calydus
     LOOT_CALYDUS_TOME                   = 1522001, // fork creature loot: the tome
+    GO_ARCHIVE_FEL_WALL_NORTH           = 1522006, // fork: the fel wall that closes the archive behind the group
     SPELL_COLLECTING                    = 86855,   // the click on Calydus (2 s "Collecting" cast)
 
     SUMMON_PROPERTIES_COUNCIL           = 3738,    // the data's follower summon (195044/195065/195067): ally, follows
@@ -225,6 +226,9 @@ Position const FelWallEndA        = { 3042.95f, 1103.36f, 223.56f, 0.00f }; // t
 Position const FelWallEndB        = { 3033.00f, 1075.31f, 222.94f, 0.00f };
 Position const CalydusToTheArchive = { 3090.00f, 1000.00f, 254.89f, 1.57f }; // short of the archive, before Nelach
 Position const CalydusArchive     = { 3098.50f,  969.00f, 257.74f, 3.85f };
+// the archive's north wall, raised once the tome is taken (the video doesn't show when; the walls paced 2026-12-10)
+Position const ArchiveFelWallNorth = { 3090.06f,  991.76f, 257.20f, 5.0795f };
+QuaternionData const ArchiveFelWallNorthRot = { 0.0f, 0.0f, 0.566100f, -0.824337f };
 Position const JagganothArchive   = { 3093.20f,  956.00f, 257.74f, 1.34f };
 Position const CalydusGatewayMouth = { 3086.50f,  840.00f, 245.00f, 1.57f };
 
@@ -570,7 +574,11 @@ public:
                     break;
                 case STEP_TO_FIGHT_ANOTHER_DAY:
                     if (Creature* calydus = instance->GetCreature(_calydus))
+                    {
                         calydus->RemoveNpcFlag(UNIT_NPC_FLAG_SPELLCLICK);
+                        calydus->SummonGameObject(GO_ARCHIVE_FEL_WALL_NORTH, ArchiveFelWallNorth, ArchiveFelWallNorthRot, 0s,
+                            GO_SUMMON_TIMED_DESPAWN);
+                    }
                     TheEscape();
                     break;
                 default:
