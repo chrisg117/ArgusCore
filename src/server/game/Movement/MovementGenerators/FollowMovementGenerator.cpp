@@ -25,6 +25,9 @@
 #include "Pet.h"
 #include "Unit.h"
 
+static float constexpr FOLLOW_FLOOR_SEARCH_STEP = 2.0f; // searched from this far above the target's feet
+static float constexpr FOLLOW_FLOOR_MAX_DROP    = 3.0f; // a follow spot further off the target's level is not taken
+
 static void DoMovementInform(Unit* owner, Unit* target)
 {
     if (owner->GetTypeId() != TYPEID_UNIT)
@@ -157,10 +160,19 @@ bool FollowMovementGenerator::Update(Unit* owner, uint32 diff)
                     tAngle = _angle->LowerBound();
             }
 
-            target->GetNearPoint(owner, x, y, z, range, target->ToAbsoluteAngle(tAngle));
-
-            if (owner->IsHovering())
-                owner->UpdateAllowedPositionZ(x, y, z);
+            // the floor at the spot beside the target is searched from a step above it: from the target's own height
+            // a spot on a rise resolves to the surface under it, and one past a ledge to the ground below. A spot that
+            // still lands well off the target's level, or out of its sight, is not where the target is walking: follow
+            // straight to the target
+            bool offLevel = false;
+            target->GetNearPoint2D(owner, x, y, range, target->ToAbsoluteAngle(tAngle));
+            z = target->GetPositionZ() + (owner->CanFly() ? 0.0f : FOLLOW_FLOOR_SEARCH_STEP);
+            owner->UpdateAllowedPositionZ(x, y, z);
+            if (std::abs(z - target->GetPositionZ()) > FOLLOW_FLOOR_MAX_DROP || !target->IsWithinLOS(x, y, z))
+            {
+                offLevel = true;
+                target->GetPosition(x, y, z);
+            }
 
             // pets are allowed to "cheat" on pathfinding when following their master
             bool allowShortcut = false;
@@ -176,6 +188,8 @@ bool FollowMovementGenerator::Update(Unit* owner, uint32 diff)
                 owner->StopMoving();
                 return true;
             }
+            if (offLevel)
+                _path->ShortenPathUntilDist(G3D::Vector3(x, y, z), range);
 
             owner->AddUnitState(UNIT_STATE_FOLLOW_MOVE);
             AddFlag(MOVEMENTGENERATOR_FLAG_INFORM_ENABLED);
