@@ -45,6 +45,7 @@
 #include "MoveSplineInitArgs.h"
 #include "ObjectAccessor.h"
 #include "Player.h"
+#include <functional>
 #include "ScenarioMgr.h"
 #include "ScriptedCreature.h"
 #include "SpellScript.h"
@@ -119,6 +120,7 @@ enum Data
     SPELL_VISUAL_JAGGANOTH_LEAP         = 29765,  // 199150 Jagganoth Smash: his leap (JUMP_DEST)
     SPELL_VISUAL_JAGGANOTH_SMASH        = 51736,  // 199154 Jagganoth Smash: the landing, which throws everyone (199156-199192)
     SPELL_VISUAL_FEL_BOMBARDMENT        = 48723,  // 193507's impact; played, not cast (193507 knocks back 100 yd)
+    SPELL_VISUAL_FEL_BOMBARDMENT_MISSILE = 50142, // 193506's, the missile that lands as 193507
 
     WORLD_SAFE_LOC_SCENARIO_GRAVEYARD   = 5342,
 
@@ -241,6 +243,10 @@ QuaternionData const ArchiveFelWallNorthRot = { 0.0f, 0.0f, 0.566100f, -0.824337
 // Jagganoth Smash: he leaps to where the tome floated, and the landing throws the group past the north wall
 Position const JagganothSmash     = { 3095.99f,  965.00f, 257.74f, 1.34f };
 Position const SmashLandingWarlock = { 3091.00f, 1004.00f, 255.00f, 0.00f };
+// where bombardments strike Zinnin, then Jubeka, as they follow the warlock (user-placed from the video)
+Position const ZinninFalls = { 3140.30f, 1000.91f, 247.23f, 0.0f };
+Position const JubekaFalls = { 3140.32f, 921.83f, 247.14f, 0.0f };
+float constexpr STRIKE_RADIUS = 6.0f;
 Position const SmashLandingOthers[3] = { { 3085.50f, 1002.50f, 255.00f, 0.00f }, { 3096.50f, 1006.00f, 255.00f, 0.00f },
                                          { 3089.00f, 1009.00f, 255.00f, 0.00f } };
 Position const JagganothArchive   = { 3093.20f,  956.00f, 257.74f, 1.34f };
@@ -779,29 +785,96 @@ public:
                 })
                 .Schedule(48s, [this](TaskContext) { Say(NPC_JUBEKA_CAPTIVE, SAY_JUBEKA_WARNS_ZINNIN); })
                 .Schedule(55s, [this](TaskContext) { JagganothTalkingHead(CONVERSATION_JAGGANOTH_TROPHY); })
-                .Schedule(57s, [this](TaskContext)
-                {
-                    if (Creature* zinnin = Follower(NPC_ZINNIN_CAPTIVE))
-                    {
-                        _followers.erase(NPC_ZINNIN_CAPTIVE);
-                        zinnin->KillSelf();
-                    }
-                })
-                .Schedule(59s, [this](TaskContext) { Say(NPC_JUBEKA_CAPTIVE, SAY_JUBEKA_ZINNIN); })
-                .Schedule(63s, [this](TaskContext) { Say(NPC_JUBEKA_CAPTIVE, SAY_JUBEKA_DISMAY); })
-                .Schedule(66s, [this](TaskContext)
-                {
-                    Say(NPC_JUBEKA_CAPTIVE, SAY_JUBEKA_CLOSE_THE_PORTAL);
-                    if (Creature* jubeka = Follower(NPC_JUBEKA_CAPTIVE))
-                    {
-                        _followers.erase(NPC_JUBEKA_CAPTIVE);
-                        jubeka->GetMotionMaster()->Clear();
-                        jubeka->GetMotionMaster()->MoveIdle();
-                        jubeka->CastSpell(jubeka, SPELL_WOUNDED, CastSpellExtraArgsInit{ .TriggerFlags = TRIGGERED_FULL_MASK });
-                        jubeka->SetStandState(UNIT_STAND_STATE_KNEEL);
-                    }
-                })
+                .Schedule(41s, [this](TaskContext) { WatchForStrike(NPC_ZINNIN_CAPTIVE, ZinninFalls, [this] { ZinninStruck(); }); })
                 .Schedule(73s, [this](TaskContext) { JagganothTalkingHead(CONVERSATION_JAGGANOTH_ASH); });
+        }
+
+        // Zinnin, then Jubeka, follow the warlock out until a bombardment strikes each at her spot from the video;
+        // a warlock who never leads her there loses her anyway after a minute, so the scene still plays
+        void WatchForStrike(uint32 entry, Position spot, std::function<void()> struck)
+        {
+            _scheduler.Schedule(500ms, [this, entry, spot, struck, waited = 0ms](TaskContext context) mutable
+            {
+                Creature* follower = Follower(entry);
+                if (!follower || !follower->IsAlive())
+                    return;
+                waited += 500ms;
+                if (follower->GetExactDist2d(spot) > STRIKE_RADIUS && waited < 60s)
+                {
+                    context.Repeat(500ms);
+                    return;
+                }
+                struck();
+            });
+        }
+
+        // the impact falls on the follower, who stops where it lands, on the floor: struck mid-stride she can be on
+        // the straight line between two path points, under a rise in the floor
+        // one bombardment: the missile falls from the sky for a second, then bursts at the target
+        void FelImpact(Position const& target)
+        {
+            Player* player = GetWarlock();
+            if (!player)
+                return;
+            Position const source(target.GetPositionX(), target.GetPositionY(), target.GetPositionZ() + 40.0f);
+            player->SendPlayOrphanSpellVisual(source, target, SPELL_VISUAL_FEL_BOMBARDMENT_MISSILE, 1.0f, true);
+            _scheduler.Schedule(1s, [this, target](TaskContext)
+            {
+                if (Player* warlock = GetWarlock())
+                    warlock->SendPlayOrphanSpellVisual(target, SPELL_VISUAL_FEL_BOMBARDMENT, 0.0f);
+            });
+        }
+
+        Creature* Strike(uint32 entry)
+        {
+            Creature* follower = Follower(entry);
+            if (!follower)
+                return nullptr;
+            _followers.erase(entry);
+            follower->GetMotionMaster()->Clear();
+            follower->StopMoving();
+            float const floor = follower->GetMapHeight(follower->GetPositionX(), follower->GetPositionY(), follower->GetPositionZ() + 3.0f);
+            if (floor > follower->GetPositionZ())
+                follower->NearTeleportTo(follower->GetPositionX(), follower->GetPositionY(), floor, follower->GetOrientation());
+            FelImpact(follower->GetPosition());
+            return follower;
+        }
+
+        void ZinninStruck()
+        {
+            Creature* zinnin = Strike(NPC_ZINNIN_CAPTIVE);
+            if (!zinnin)
+                return;
+            _scheduler.Schedule(1s, [this, guid = zinnin->GetGUID()](TaskContext)
+            {
+                if (Creature* struck = instance->GetCreature(guid))
+                    if (struck->IsAlive())
+                        struck->KillSelf();
+            })
+                .Schedule(3s, [this](TaskContext) { Say(NPC_JUBEKA_CAPTIVE, SAY_JUBEKA_ZINNIN); })
+                .Schedule(7s, [this](TaskContext)
+                {
+                    Say(NPC_JUBEKA_CAPTIVE, SAY_JUBEKA_DISMAY);
+                    WatchForStrike(NPC_JUBEKA_CAPTIVE, JubekaFalls, [this] { JubekaStruck(); });
+                });
+        }
+
+        // Jubeka is struck down wounded; she kneels where she fell and sends the warlock on
+        void JubekaStruck()
+        {
+            Creature* jubeka = Strike(NPC_JUBEKA_CAPTIVE);
+            if (!jubeka)
+                return;
+            _scheduler.Schedule(1s, [this, guid = jubeka->GetGUID()](TaskContext)
+            {
+                Creature* struck = instance->GetCreature(guid);
+                if (!struck || !struck->IsAlive())
+                    return;
+                struck->GetMotionMaster()->MoveIdle();
+                struck->CastSpell(struck, SPELL_WOUNDED, CastSpellExtraArgsInit{ .TriggerFlags = TRIGGERED_FULL_MASK });
+                struck->SetStandState(UNIT_STAND_STATE_KNEEL);
+                struck->AI()->Talk(SAY_JUBEKA_CLOSE_THE_PORTAL, GetWarlock());
+            });
         }
 
         // The Smash's landing (199154) throws the warlock and whoever is with them out over the north fel wall
@@ -841,8 +914,7 @@ public:
                 {
                     Position target = player->GetNearPosition(frand(6.0f, 14.0f), frand(0.0f, float(2 * M_PI)));
                     player->UpdateAllowedPositionZ(target.m_positionX, target.m_positionY, target.m_positionZ);
-                    Position source(target.GetPositionX(), target.GetPositionY(), target.GetPositionZ() + 40.0f);
-                    player->SendPlayOrphanSpellVisual(source, target, SPELL_VISUAL_FEL_BOMBARDMENT, 1.0f, true);
+                    FelImpact(target);
                 }
                 context.Repeat(2500ms);
             });
