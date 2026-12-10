@@ -41,6 +41,7 @@
 #include "GameTime.h"
 #include "Map.h"
 #include "MotionMaster.h"
+#include "PathGenerator.h"
 #include "MoveSplineInitArgs.h"
 #include "ObjectAccessor.h"
 #include "Player.h"
@@ -649,7 +650,22 @@ public:
             uint32 const entry = captive->GetEntry();
             SummonPropertiesEntry const* properties = sSummonPropertiesStore.LookupEntry(SUMMON_PROPERTIES_COUNCIL);
             if (TempSummon* follower = instance->SummonCreature(entry, captive->GetPosition(), properties, 0ms, player))
+            {
                 _followers[entry] = follower->GetGUID();
+                // a captive can drop onto her pillar's top (Shinfel's does): once she has landed, with no way down
+                // to the warlock, she jumps down beside them, then follows
+                _scheduler.Schedule(3s, [this, entry](TaskContext)
+                {
+                    Creature* landed = Follower(entry);
+                    Player* warlock = GetWarlock();
+                    if (!landed || !warlock || !landed->IsAlive())
+                        return;
+                    PathGenerator path(landed);
+                    path.CalculatePath(warlock->GetPositionX(), warlock->GetPositionY(), warlock->GetPositionZ());
+                    if (path.GetPathType() & (PATHFIND_NOPATH | PATHFIND_INCOMPLETE))
+                        landed->GetMotionMaster()->MoveJump(warlock->GetNearPosition(3.0f, float(M_PI)), 12.0f, 8.0f);
+                });
+            }
             captive->DespawnOrUnsummon();
 
             if (entry == NPC_JUBEKA_CAPTIVE)
