@@ -23,6 +23,7 @@
 #include "InstanceScenario.h"
 #include "InstanceScript.h"
 #include "Map.h"
+#include "Conversation.h"
 #include "GameObject.h"
 #include "GameObjectAI.h"
 #include "GameTables.h"
@@ -722,12 +723,16 @@ enum FindingTheScepterData
 
     ITEM_BOOK_OF_MEDIVH                 = 139035,
 
-    SPELL_GUISE_OF_JERGOSH              = 218545,
+    NPC_BRAELYN_FIREHAND                = 109605,
 
     SAY_JERGOSH_THE_BOOK_IS_OURS        = 0, // 115699
+    SAY_JERGOSH_SOMETHING_IS_WRONG      = 1, // 115701
+    SAY_BRAELYN_LET_THEM_ROT            = 0, // 115700
     SAY_CALYDUS_TRICK_GULDAN            = 0, // 115708
+    SAY_CALYDUS_PORTALS_BIGGER          = 1, // 115705
 
-    GOSSIP_ACTION_THE_BOOK              = 3
+    MENU_CALYDUS_CAER_DARROW            = 10000001, // npc_text 115703, option 115704 (fork rows from the client's texts)
+    OPTION_TELL_CALYDUS                 = 0
 };
 
 // Finding the Scepter: "Go to Caer Darrow" (109659) is the island itself, area 2298; nothing in the data credits it
@@ -776,10 +781,19 @@ struct npc_jergosh_the_invoker : public ScriptedAI
 {
     using ScriptedAI::ScriptedAI;
 
+    // Jergosh and Braelyn Firehand talk as the warlock comes near (115699, 115700), then he sees something is wrong
+    // (115701) and both turn on the warlock. Until then they are not hostile, so the talk is heard out.
     void JustAppeared() override
     {
-        me->SetFaction(FACTION_MONSTER);
         _gloated = false;
+        me->SetFaction(FACTION_FRIENDLY);
+        if (Creature* braelyn = me->FindNearestCreature(NPC_BRAELYN_FIREHAND, 20.0f))
+            braelyn->SetFaction(FACTION_FRIENDLY);
+    }
+
+    void JustReachedHome() override
+    {
+        JustAppeared();
     }
 
     void MoveInLineOfSight(Unit* who) override
@@ -788,7 +802,31 @@ struct npc_jergosh_the_invoker : public ScriptedAI
             && who->ToPlayer()->GetQuestStatus(QUEST_FINDING_THE_SCEPTER) == QUEST_STATUS_INCOMPLETE)
         {
             _gloated = true;
+            ObjectGuid const playerGuid = who->GetGUID();
             Talk(SAY_JERGOSH_THE_BOOK_IS_OURS, who);
+            _scheduler.Schedule(6s, [this, playerGuid](TaskContext /*context*/)
+            {
+                if (Creature* braelyn = me->FindNearestCreature(NPC_BRAELYN_FIREHAND, 20.0f))
+                    if (Player* player = ObjectAccessor::GetPlayer(*me, playerGuid))
+                        braelyn->AI()->Talk(SAY_BRAELYN_LET_THEM_ROT, player);
+            });
+            _scheduler.Schedule(12s, [this, playerGuid](TaskContext /*context*/)
+            {
+                Player* player = ObjectAccessor::GetPlayer(*me, playerGuid);
+                if (!player)
+                {
+                    _gloated = false;
+                    return;
+                }
+                Talk(SAY_JERGOSH_SOMETHING_IS_WRONG, player);
+                me->SetFaction(FACTION_MONSTER);
+                AttackStart(player);
+                if (Creature* braelyn = me->FindNearestCreature(NPC_BRAELYN_FIREHAND, 20.0f))
+                {
+                    braelyn->SetFaction(FACTION_MONSTER);
+                    braelyn->AI()->AttackStart(player);
+                }
+            });
         }
         ScriptedAI::MoveInLineOfSight(who);
     }
@@ -801,50 +839,63 @@ struct npc_jergosh_the_invoker : public ScriptedAI
             player->AddItem(ITEM_BOOK_OF_MEDIVH, 1);
     }
 
-    void UpdateAI(uint32 /*diff*/) override
+    void UpdateAI(uint32 diff) override
     {
+        _scheduler.Update(diff);
         UpdateVictim();
     }
 
 private:
     bool _gloated = false;
+    TaskScheduler _scheduler;
 };
 
-// 109698 - Calydus, on Caer Darrow: with the Book in hand, the warlock tells him, and he casts Guise of Jergosh (the
-// Shadow Council will take the warlock for Jergosh; Portal Overload removes it in Ritual Ruination)
+// 109698 - Calydus, on Caer Darrow: with the Book in hand, the warlock tells him of the ritual and the Scepter (the
+// client's gossip, 115703 / 115704); he answers (115705, 115708) and the talk counts
 struct npc_calydus_caer_darrow : public ScriptedAI
 {
     using ScriptedAI::ScriptedAI;
 
     bool OnGossipHello(Player* player) override
     {
+        InitGossipMenuFor(player, MENU_CALYDUS_CAER_DARROW);
         player->PrepareQuestMenu(me->GetGUID());
         if (player->GetQuestStatus(QUEST_FINDING_THE_SCEPTER) == QUEST_STATUS_INCOMPLETE
             && player->GetQuestObjectiveData(QUEST_FINDING_THE_SCEPTER, QUEST_OBJECTIVE_BOOK_OF_MEDIVH) > 0
             && player->GetQuestObjectiveData(QUEST_FINDING_THE_SCEPTER, QUEST_OBJECTIVE_SPOKE_WITH_CALYDUS) == 0)
-            AddGossipItemFor(player, GossipOptionNpc::None, "I have the Book of Medivh.", GOSSIP_SENDER_MAIN, GOSSIP_ACTION_THE_BOOK);
-        SendGossipMenuFor(player, player->GetGossipTextId(me), me->GetGUID());
+            AddGossipItemFor(player, MENU_CALYDUS_CAER_DARROW, OPTION_TELL_CALYDUS, GOSSIP_SENDER_MAIN, GOSSIP_ACTION_INFO_DEF);
+        SendGossipMenuFor(player, player->GetGossipTextId(MENU_CALYDUS_CAER_DARROW, me), me->GetGUID());
         return true;
     }
 
-    bool OnGossipSelect(Player* player, uint32 /*menuId*/, uint32 gossipListId) override
+    bool OnGossipSelect(Player* player, uint32 menuId, uint32 gossipListId) override
     {
+        if (menuId != MENU_CALYDUS_CAER_DARROW)
+            return false;
+
         uint32 const action = player->PlayerTalkClass->GetGossipOptionAction(gossipListId);
         CloseGossipMenuFor(player);
-        if (action == GOSSIP_ACTION_THE_BOOK && player->GetQuestStatus(QUEST_FINDING_THE_SCEPTER) == QUEST_STATUS_INCOMPLETE)
+        if (action == GOSSIP_ACTION_INFO_DEF && player->GetQuestStatus(QUEST_FINDING_THE_SCEPTER) == QUEST_STATUS_INCOMPLETE)
         {
-            // A self-only aura (TARGET_UNIT_CASTER): the warlock wears it, so the warlock casts it
-            player->CastSpell(player, SPELL_GUISE_OF_JERGOSH, CastSpellExtraArgsInit{ .TriggerFlags = TRIGGERED_FULL_MASK });
+            Talk(SAY_CALYDUS_PORTALS_BIGGER, player);
+            ObjectGuid const playerGuid = player->GetGUID();
+            _scheduler.Schedule(7s, [this, playerGuid](TaskContext /*context*/)
+            {
+                if (Player* player = ObjectAccessor::GetPlayer(*me, playerGuid))
+                    Talk(SAY_CALYDUS_TRICK_GULDAN, player);
+            });
             player->KilledMonsterCredit(NPC_CREDIT_SPOKE_WITH_CALYDUS);
         }
         return true;
     }
 
-    void OnQuestReward(Player* player, Quest const* quest, LootItemType /*type*/, uint32 /*opt*/) override
+    void UpdateAI(uint32 diff) override
     {
-        if (quest->GetQuestId() == QUEST_FINDING_THE_SCEPTER)
-            Talk(SAY_CALYDUS_TRICK_GULDAN, player);
+        _scheduler.Update(diff);
     }
+
+private:
+    TaskScheduler _scheduler;
 };
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -893,7 +944,6 @@ enum Data
     SAY_SURVIVOR_OTHERS_IN_DBLOCK       = 0, // 116314
     SAY_ALLARIS_THE_EYE_IS_HERE         = 0, // 116383
     SAY_ALLARIS_NAGAZ_SENT_DISCIPLE     = 1, // 116385
-    SAY_ALLARIS_TYRANIS_TOO_LATE        = 2, // 116456
     SAY_ALLARIS_CAME_UP_EMPTY           = 3, // 116484
     SAY_ALLARIS_VOID_TERROR             = 4, // 116489
     SAY_ALLARIS_DANGEROUS_PRISONERS     = 5, // 116967
@@ -902,17 +952,56 @@ enum Data
     SAY_ALLARIS_THE_BEAST_FALLS         = 8, // 116972
     SAY_ALLARIS_ILL_RETRIEVE_THE_EYE    = 9, // 116973
     SAY_ALLARIS_I_HAVE_THE_EYE          = 10, // 116974
+    SAY_ALLARIS_INSOLENT                = 11, // 116350 (yell)
+    SAY_ALLARIS_REINFORCEMENTS          = 12, // 116381
     SAY_NAGAZ_TYRANIS_WENT_RIGHT        = 0, // 116387
-    SAY_TYRANIS_AT_GULDANS_SIDE         = 0, // 116459
+    SAY_NAGAZ_WELL_IN_HAND              = 1, // 116357 (yell)
+    SAY_NAGAZ_CONVENIENT                = 2, // 116382
+    SAY_NAGAZ_TOO_LATE                  = 3, // 116456
+    SAY_NAGAZ_FOLLOW_ME                 = 4, // 116457
+    SAY_NAGAZ_ACCIDENT                  = 5, // 116458
+    SAY_NAGAZ_GULDANS_SIDE              = 6, // 116459
+    SAY_TYRANIS_AID_ME                  = 0, // 116391
+    SAY_TYRANIS_PULL_ME_OUT             = 1, // 116392
+    SAY_TYRANIS_PULLED_IN               = 2, // 116395
 
-    GOSSIP_ACTION_WHAT_DO_WE_KNOW       = 1,
-    GOSSIP_ACTION_THE_MANIFEST          = 2,
-    GOSSIP_ACTION_TO_BARADIN_HOLD       = 3,
+    // spawns of the same entry that play different parts (video 4XX5y6u7wn8)
+    SPAWN_ALLARIS_DBLOCK                = 16300001, // the meeting, stage 2
+    SPAWN_NAGAZ_DBLOCK                  = 16300002,
+    SPAWN_ALLARIS_FINAL_WING            = 16300005, // waits for stage 7, takes the warlock to the manifest
+
+    POINT_NAGAZ_TRAP                    = 1,
+    POINT_ALLARIS_MANIFEST              = 2,
+    ACTION_ALLARIS_TO_THE_MANIFEST      = 1,
+
     GOSSIP_ACTION_BREAK_THE_CHAIN       = 4,
-    GOSSIP_ACTION_LEAVE_HIM             = 5
+    GOSSIP_ACTION_LEAVE_HIM             = 5,
+
+    // Occul'tharon, after Occu'thar (boss_occuthar.cpp; the raid's own spell scripts need its instance)
+    SPELL_SEARING_SHADOWS               = 96913,
+    SPELL_FOCUSED_FIRE_VISUAL           = 96886,
+    SPELL_FOCUSED_FIRE_DAMAGE           = 97212,
+    SPELL_GAZE_OF_OCCUTHAR              = 96942,
+    NPC_FOCUSED_FIRE_EYESTALK           = 52369,
+    NPC_EYE_OF_OCCUTHAR                 = 52389,
+
+    GO_CALYDUS_PORTAL                   = 16300000,
+    CONVERSATION_CALYDUS_PORTAL         = 1630001  // ConversationLine 6185, 117138
 };
 
 Position const BaradinHoldArrival = { -354.91f, -4528.85f, 170.43f, 0.0f };
+Position const NagazTrapPoint = { -916.0f, 1138.3f, 84.77f };      // video 9:15
+Position const ManifestPoint = { -1004.4f, 1221.3f, 84.77f };      // video 12:15
+Position const CalydusPortalPoint = { -126.99f, -4529.67f, 170.19f, 0.02f }; // the user's ping, 2026-12-11
+
+static Creature* FindSpawn(Map* map, ObjectGuid::LowType spawnId)
+{
+    auto bounds = map->GetCreatureBySpawnIdStore().equal_range(spawnId);
+    for (auto itr = bounds.first; itr != bounds.second; ++itr)
+        if (itr->second->IsAlive())
+            return itr->second;
+    return nullptr;
+}
 
 static bool IsOnStep(Map const* map, uint32 stepId)
 {
@@ -1017,73 +1106,95 @@ private:
     bool _spoke = false;
 };
 
-// 109956 - Allaris Narassin: the plan (step 2715, with Nagaz), the manifest (2724), the way to Baradin Hold (2725)
+// 109956 - Allaris Narassin. Three copies: in D-Block for the meeting (stage 2), in D-Block's east hall for stage 7
+// (hidden until Nagaz falls) who then walks to the manifest (stage 8), and in Baradin Hold
 struct npc_allaris_tol_barad : public ScriptedAI
 {
     using ScriptedAI::ScriptedAI;
 
     void JustAppeared() override
     {
-        me->SetGossipMenuId(me->GetEntry());
+        if (me->GetSpawnId() == SPAWN_ALLARIS_FINAL_WING)
+            me->SetVisible(IsOnStep(me->GetMap(), STEP_BACK_TO_THE_MANIFEST) || IsOnStep(me->GetMap(), STEP_THE_FINAL_WING));
     }
 
-    bool OnGossipHello(Player* player) override
+    // Stage 2: the warlock reaches Allaris and Nagaz (ConversationLine 6071: 116381, 116382, 116383, 116385, 116387)
+    void MoveInLineOfSight(Unit* who) override
     {
-        Map* map = me->GetMap();
-        if (IsOnStep(map, STEP_THE_OTHER_PLAYERS))
-            AddGossipItemFor(player, GossipOptionNpc::None, "What do we know?", GOSSIP_SENDER_MAIN, GOSSIP_ACTION_WHAT_DO_WE_KNOW);
-        else if (IsOnStep(map, STEP_THE_FINAL_WING))
-            AddGossipItemFor(player, GossipOptionNpc::None, "What does the manifest say?", GOSSIP_SENDER_MAIN, GOSSIP_ACTION_THE_MANIFEST);
-        else if (IsOnStep(map, STEP_BARADIN_HOLD))
-            AddGossipItemFor(player, GossipOptionNpc::None, "Take us to Baradin Hold.", GOSSIP_SENDER_MAIN, GOSSIP_ACTION_TO_BARADIN_HOLD);
-        SendGossipMenuFor(player, player->GetGossipTextId(me), me->GetGUID());
-        return true;
+        if (_metWarlock || me->GetSpawnId() != SPAWN_ALLARIS_DBLOCK || !who->IsPlayer() || !me->IsWithinDistInMap(who, 20.0f)
+            || !IsOnStep(me->GetMap(), STEP_THE_OTHER_PLAYERS))
+            return;
+
+        _metWarlock = true;
+        ObjectGuid const playerGuid = who->GetGUID();
+        Talk(SAY_ALLARIS_REINFORCEMENTS, who);
+        _scheduler.Schedule(7s, [this, playerGuid](TaskContext /*context*/) { NagazTalk(SAY_NAGAZ_CONVENIENT, playerGuid); })
+            .Schedule(11s, [this, playerGuid](TaskContext /*context*/) { Talk(SAY_ALLARIS_THE_EYE_IS_HERE, Get(playerGuid)); })
+            .Schedule(20s, [this, playerGuid](TaskContext /*context*/) { Talk(SAY_ALLARIS_NAGAZ_SENT_DISCIPLE, Get(playerGuid)); })
+            .Schedule(29s, [this, playerGuid](TaskContext /*context*/)
+            {
+                NagazTalk(SAY_NAGAZ_TYRANIS_WENT_RIGHT, playerGuid);
+                if (Player* player = Get(playerGuid))
+                    if (IsOnStep(me->GetMap(), STEP_THE_OTHER_PLAYERS))
+                        SendEvent(player, EVENT_THE_OTHER_PLAYERS);
+            });
     }
 
-    bool OnGossipSelect(Player* player, uint32 /*menuId*/, uint32 gossipListId) override
+    // Stage 7 -> 8: "Came up empty?", then she leads the way to the manifest and reads it when the warlock is there
+    void SetGUID(ObjectGuid const& playerGuid, int32 action) override
     {
-        uint32 const action = player->PlayerTalkClass->GetGossipOptionAction(gossipListId);
-        CloseGossipMenuFor(player);
-        ObjectGuid const playerGuid = player->GetGUID();
-        switch (action)
+        if (action != ACTION_ALLARIS_TO_THE_MANIFEST || _toManifest)
+            return;
+
+        _toManifest = true;
+        _playerGuid = playerGuid;
+        me->SetVisible(true);
+        Talk(SAY_ALLARIS_CAME_UP_EMPTY, Get(playerGuid));
+        _scheduler.Schedule(9s, [this](TaskContext /*context*/)
         {
-            case GOSSIP_ACTION_WHAT_DO_WE_KNOW:
-                if (!IsOnStep(me->GetMap(), STEP_THE_OTHER_PLAYERS))
-                    break;
-                Talk(SAY_ALLARIS_THE_EYE_IS_HERE, player);
-                _scheduler.Schedule(6s, [this, playerGuid](TaskContext /*context*/) { Talk(SAY_ALLARIS_NAGAZ_SENT_DISCIPLE, Get(playerGuid)); })
-                    .Schedule(12s, [this, playerGuid](TaskContext /*context*/)
-                    {
-                        if (Creature* nagaz = me->FindNearestCreature(NPC_NAGAZ, 30.0f))
-                            nagaz->AI()->Talk(SAY_NAGAZ_TYRANIS_WENT_RIGHT, Get(playerGuid));
-                        if (Player* player = Get(playerGuid))
-                            if (IsOnStep(me->GetMap(), STEP_THE_OTHER_PLAYERS))
-                                SendEvent(player, EVENT_THE_OTHER_PLAYERS);
-                    });
-                break;
-            case GOSSIP_ACTION_THE_MANIFEST:
-                if (!IsOnStep(me->GetMap(), STEP_THE_FINAL_WING))
-                    break;
-                Talk(SAY_ALLARIS_VOID_TERROR, player);
-                SendEvent(player, EVENT_THE_FINAL_WING);
-                break;
-            case GOSSIP_ACTION_TO_BARADIN_HOLD:
-                if (IsOnStep(me->GetMap(), STEP_BARADIN_HOLD))
-                    player->NearTeleportTo(BaradinHoldArrival);
-                break;
-            default:
-                break;
-        }
-        return true;
+            me->SetWalk(true);
+            me->GetMotionMaster()->MovePoint(POINT_ALLARIS_MANIFEST, ManifestPoint);
+        });
+    }
+
+    void MovementInform(uint32 type, uint32 id) override
+    {
+        if (type != POINT_MOTION_TYPE || id != POINT_ALLARIS_MANIFEST)
+            return;
+
+        me->SetHomePosition(me->GetPosition());
+        _scheduler.Schedule(1s, [this](TaskContext context)
+        {
+            Player* player = Get(_playerGuid);
+            if (!player || !IsOnStep(me->GetMap(), STEP_THE_FINAL_WING))
+                return;
+            if (!me->IsWithinDistInMap(player, 15.0f))
+            {
+                context.Repeat();
+                return;
+            }
+            Talk(SAY_ALLARIS_VOID_TERROR, player);
+            SendEvent(player, EVENT_THE_FINAL_WING);
+        });
     }
 
     void UpdateAI(uint32 diff) override
     {
         _scheduler.Update(diff);
+        UpdateVictim();
     }
 
 private:
     Player* Get(ObjectGuid guid) const { return ObjectAccessor::GetPlayer(*me, guid); }
+    void NagazTalk(uint8 group, ObjectGuid playerGuid) const
+    {
+        if (Creature* nagaz = FindSpawn(me->GetMap(), SPAWN_NAGAZ_DBLOCK))
+            nagaz->AI()->Talk(group, Get(playerGuid));
+    }
+
+    bool _metWarlock = false;
+    bool _toManifest = false;
+    ObjectGuid _playerGuid;
     TaskScheduler _scheduler;
 };
 
@@ -1115,17 +1226,14 @@ struct npc_tyranis_malem : public ScriptedAI
             return true;
 
         _done = true;
-        Talk(SAY_TYRANIS_AT_GULDANS_SIDE, player);
+        Talk(SAY_TYRANIS_PULLED_IN, player);
         ObjectGuid const playerGuid = player->GetGUID();
         me->m_Events.AddEventAtOffset([this, playerGuid]
         {
             me->KillSelf();
             if (Player* player = ObjectAccessor::GetPlayer(*me, playerGuid))
-            {
-                AllarisSay(me, SAY_ALLARIS_TYRANIS_TOO_LATE, player);
                 SendEvent(player, EVENT_AN_UNFORTUNATE_ACCIDENT);
-            }
-        }, 4s);
+        }, 3s);
         return true;
     }
 
@@ -1133,31 +1241,78 @@ private:
     bool _done = false;
 };
 
-// 109955 - Nagaz at the end of the cell block: "help with something" is his trap (step 2719); he turns on the warlock
+// 109955 - Nagaz at the end of the cell block (stage 6): "Found Tyranis too late", "follow me", and at the far end
+// his trap, "a little accident"; he fights and dies with 116459. His death brings Allaris's stage 7 copy out
 struct npc_nagaz_trap : public ScriptedAI
 {
     using ScriptedAI::ScriptedAI;
 
+    // hidden while his D-Block copy is at the meeting, so the two never show together
+    void JustAppeared() override
+    {
+        me->SetVisible(_started);
+    }
+
     void SetGUID(ObjectGuid const& playerGuid, int32 /*id*/) override
     {
-        if (Player* player = ObjectAccessor::GetPlayer(*me, playerGuid))
+        if (_started)
+            return;
+        _started = true;
+        _playerGuid = playerGuid;
+        me->SetVisible(true);
+        if (Creature* nagaz = FindSpawn(me->GetMap(), SPAWN_NAGAZ_DBLOCK))
+            nagaz->DespawnOrUnsummon();
+        Talk(SAY_NAGAZ_TOO_LATE, Get());
+        _scheduler.Schedule(5s, [this](TaskContext /*context*/)
         {
+            Talk(SAY_NAGAZ_FOLLOW_ME, Get());
+            me->SetWalk(true);
+            me->GetMotionMaster()->MovePoint(POINT_NAGAZ_TRAP, NagazTrapPoint);
+        });
+    }
+
+    void MovementInform(uint32 type, uint32 id) override
+    {
+        if (type != POINT_MOTION_TYPE || id != POINT_NAGAZ_TRAP)
+            return;
+
+        me->SetHomePosition(me->GetPosition());
+        _scheduler.Schedule(2s, [this](TaskContext /*context*/)
+        {
+            Player* player = Get();
+            Talk(SAY_NAGAZ_ACCIDENT, player);
             me->SetFaction(FACTION_MONSTER);
-            AttackStart(player);
-        }
+            if (player)
+                AttackStart(player);
+        });
     }
 
     void JustDied(Unit* killer) override
     {
-        if (Player* player = killer ? killer->GetCharmerOrOwnerPlayerOrPlayerItself() : nullptr)
-            if (IsOnStep(me->GetMap(), STEP_A_SECRET_MEETING))
-                SendEvent(player, EVENT_A_SECRET_MEETING);
+        Talk(SAY_NAGAZ_GULDANS_SIDE);
+        Player* player = killer ? killer->GetCharmerOrOwnerPlayerOrPlayerItself() : nullptr;
+        if (!player || !IsOnStep(me->GetMap(), STEP_A_SECRET_MEETING))
+            return;
+
+        SendEvent(player, EVENT_A_SECRET_MEETING);
+        if (Creature* allaris = FindSpawn(me->GetMap(), SPAWN_ALLARIS_DBLOCK))
+            allaris->DespawnOrUnsummon();
+        if (Creature* allaris = FindSpawn(me->GetMap(), SPAWN_ALLARIS_FINAL_WING))
+            allaris->SetVisible(true);
     }
 
-    void UpdateAI(uint32 /*diff*/) override
+    void UpdateAI(uint32 diff) override
     {
+        _scheduler.Update(diff);
         UpdateVictim();
     }
+
+private:
+    Player* Get() const { return ObjectAccessor::GetPlayer(*me, _playerGuid); }
+
+    bool _started = false;
+    ObjectGuid _playerGuid;
+    TaskScheduler _scheduler;
 };
 
 // 109981 - Occul'tharon, the void terror in Baradin Hold that swallowed the Eye of Dalaran (step 2726). His death ends
@@ -1175,10 +1330,53 @@ struct npc_occultharon : public ScriptedAI
     {
         if (Player* player = who->GetCharmerOrOwnerPlayerOrPlayerItself())
             AllarisSay(me, SAY_ALLARIS_NEVER_FACED, player);
+
+        // Searing Shadows on the one in front; Focused Fire, a burning patch under a target (the eyestalk dummy marks
+        // the place, Occul'tharon's beam, two pulses of 97212 from the dummy); an Eye that gazes at a target (96942)
+        _scheduler.Schedule(8s, [this](TaskContext context)
+        {
+            DoCastVictim(SPELL_SEARING_SHADOWS);
+            context.Repeat(20s);
+        });
+        _scheduler.Schedule(14s, [this](TaskContext context)
+        {
+            if (Unit* target = SelectTarget(SelectTargetMethod::Random, 0, 60.0f, true))
+                if (Creature* dummy = me->SummonCreature(NPC_FOCUSED_FIRE_EYESTALK, target->GetPosition(), TEMPSUMMON_TIMED_DESPAWN, 6s))
+                {
+                    dummy->SetFaction(FACTION_MONSTER);
+                    dummy->SetUninteractible(true);
+                    DoCast(dummy, SPELL_FOCUSED_FIRE_VISUAL, true);
+                    ObjectGuid const dummyGuid = dummy->GetGUID();
+                    for (Milliseconds delay : { 2500ms, 3500ms })
+                        _scheduler.Schedule(delay, [this, dummyGuid](TaskContext /*context*/)
+                        {
+                            if (Creature* fire = ObjectAccessor::GetCreature(*me, dummyGuid))
+                                fire->CastSpell(fire, SPELL_FOCUSED_FIRE_DAMAGE, true);
+                        });
+                }
+            context.Repeat(15s);
+        });
+        _scheduler.Schedule(25s, [this](TaskContext context)
+        {
+            if (Unit* target = SelectTarget(SelectTargetMethod::Random, 0, 60.0f, true))
+                if (Creature* eye = me->SummonCreature(NPC_EYE_OF_OCCUTHAR, target->GetPosition(), TEMPSUMMON_TIMED_DESPAWN, 11s))
+                {
+                    eye->SetFaction(FACTION_MONSTER);
+                    eye->CastSpell(target, SPELL_GAZE_OF_OCCUTHAR, false);
+                }
+            context.Repeat(40s);
+        });
+    }
+
+    void EnterEvadeMode(EvadeReason why) override
+    {
+        _scheduler.CancelAll();
+        ScriptedAI::EnterEvadeMode(why);
     }
 
     void JustDied(Unit* killer) override
     {
+        _scheduler.CancelAll();
         Player* player = killer ? killer->GetCharmerOrOwnerPlayerOrPlayerItself() : nullptr;
         if (!player || !IsOnStep(me->GetMap(), STEP_THE_EYE_OF_THE_BEAST))
             return;
@@ -1198,17 +1396,28 @@ struct npc_occultharon : public ScriptedAI
         {
             allaris->AI()->Talk(SAY_ALLARIS_I_HAVE_THE_EYE, ObjectAccessor::GetPlayer(*allaris, playerGuid));
         }, 11s);
+        // Calydus's talking head, and his portal out (video 17:20)
         allaris->m_Events.AddEventAtOffset([allaris, playerGuid]
         {
             if (Player* player = ObjectAccessor::GetPlayer(*allaris, playerGuid))
-                TeleportToSafeLoc(player, WORLD_SAFE_LOC_DALARAN_LANDING);
-        }, 20s);
+                Conversation::CreateConversation(CONVERSATION_CALYDUS_PORTAL, player, *player, player->GetGUID(), nullptr, true);
+        }, 19s);
+        allaris->m_Events.AddEventAtOffset([allaris]
+        {
+            if (!allaris->FindNearestGameObject(GO_CALYDUS_PORTAL, 300.0f))
+                allaris->SummonGameObject(GO_CALYDUS_PORTAL, CalydusPortalPoint, QuaternionData::fromEulerAnglesZYX(CalydusPortalPoint.GetOrientation(), 0.0f, 0.0f), 0s);
+        }, 22s);
     }
 
-    void UpdateAI(uint32 /*diff*/) override
+    void UpdateAI(uint32 diff) override
     {
-        UpdateVictim();
+        if (!UpdateVictim())
+            return;
+        _scheduler.Update(diff);
     }
+
+private:
+    TaskScheduler _scheduler;
 };
 
 // The scenario's places (server-side areatriggers; each sends its step's event when the warlock arrives on that step)
@@ -1230,16 +1439,44 @@ struct at_tol_barad_warlock_step : AreaTriggerAI
     virtual void OnStepDone(Player* /*player*/) { }
 };
 
-// 2700: the council's survivors at the entrance of D-Block
+// 2700: the Shadow Council group, dead by the D-Block wall. Allaris and Nagaz yell from inside (ConversationLine 6069)
 struct at_tol_barad_where_are_they : at_tol_barad_warlock_step<STEP_WHERE_ARE_THEY, EVENT_WHERE_ARE_THEY>
 {
     using at_tol_barad_warlock_step::at_tol_barad_warlock_step;
+
+    void OnStepDone(Player* player) override
+    {
+        Map* map = at->GetMap();
+        if (Creature* allaris = FindSpawn(map, SPAWN_ALLARIS_DBLOCK))
+            allaris->AI()->Talk(SAY_ALLARIS_INSOLENT, player);
+        if (Creature* nagaz = FindSpawn(map, SPAWN_NAGAZ_DBLOCK))
+        {
+            ObjectGuid const playerGuid = player->GetGUID();
+            nagaz->m_Events.AddEventAtOffset([nagaz, playerGuid]
+            {
+                nagaz->AI()->Talk(SAY_NAGAZ_WELL_IN_HAND, ObjectAccessor::GetPlayer(*nagaz, playerGuid));
+            }, 4s);
+        }
+    }
 };
 
-// 2716: Tyranis, deeper in D-Block
+// 2716: Tyranis, deeper in D-Block, held by a chain that pulls him in (ConversationLine 6085: 116391, 116392)
 struct at_tol_barad_the_third_one : at_tol_barad_warlock_step<STEP_THE_THIRD_ONE, EVENT_THE_THIRD_ONE>
 {
     using at_tol_barad_warlock_step::at_tol_barad_warlock_step;
+
+    void OnStepDone(Player* player) override
+    {
+        if (Creature* tyranis = at->FindNearestCreature(NPC_TYRANIS_MALEM, 30.0f))
+        {
+            tyranis->AI()->Talk(SAY_TYRANIS_AID_ME, player);
+            ObjectGuid const playerGuid = player->GetGUID();
+            tyranis->m_Events.AddEventAtOffset([tyranis, playerGuid]
+            {
+                tyranis->AI()->Talk(SAY_TYRANIS_PULL_ME_OUT, ObjectAccessor::GetPlayer(*tyranis, playerGuid));
+            }, 5s);
+        }
+    }
 };
 
 // 2718: the rest of the cell block, where Nagaz waits; his trap (2719) springs at once
@@ -1249,17 +1486,34 @@ struct at_tol_barad_back_to_searching : at_tol_barad_warlock_step<STEP_BACK_TO_S
 
     void OnStepDone(Player* player) override
     {
-        AllarisSay(at, SAY_ALLARIS_CAME_UP_EMPTY, player);
-        ObjectGuid const playerGuid = player->GetGUID();
         if (Creature* nagaz = at->FindNearestCreature(NPC_NAGAZ, 40.0f))
-            nagaz->m_Events.AddEventAtOffset([nagaz, playerGuid] { nagaz->AI()->SetGUID(playerGuid, 0); }, 3s);
+            nagaz->AI()->SetGUID(player->GetGUID(), 0);
     }
 };
 
-// 2720: the final wing, where Allaris looks for the manifest
+// 2720: Allaris, waiting in D-Block's east hall (video 10:28); she then leads the way to the manifest (2724)
 struct at_tol_barad_back_to_the_manifest : at_tol_barad_warlock_step<STEP_BACK_TO_THE_MANIFEST, EVENT_BACK_TO_THE_MANIFEST>
 {
     using at_tol_barad_warlock_step::at_tol_barad_warlock_step;
+
+    void OnStepDone(Player* player) override
+    {
+        if (Creature* allaris = FindSpawn(at->GetMap(), SPAWN_ALLARIS_FINAL_WING))
+            allaris->AI()->SetGUID(player->GetGUID(), ACTION_ALLARIS_TO_THE_MANIFEST);
+    }
+};
+
+// 2725's way in: the fortress's instance portal (AreaTrigger 6664 on map 732; the copy has the model, not the trigger)
+struct at_tol_barad_baradin_hold_portal : AreaTriggerAI
+{
+    using AreaTriggerAI::AreaTriggerAI;
+
+    void OnUnitEnter(Unit* unit) override
+    {
+        Player* player = unit->ToPlayer();
+        if (player && IsOnStep(at->GetMap(), STEP_BARADIN_HOLD))
+            player->NearTeleportTo(BaradinHoldArrival);
+    }
 };
 
 // 2725: inside Baradin Hold
@@ -1294,6 +1548,40 @@ struct at_krasus_landing_calydus_post_scenario : AreaTriggerAI
             player->KilledMonsterCredit(NPC_CREDIT_POST_SCENARIO);
     }
 };
+// 1220012 - Portal to Tol Barad at Caer Darrow: the shadow portal model (display 8834, as the priest's twilight
+// portal 247351) replays its opening for as long as nothing else is asked of it, so it is told to stand open
+// (AnimKit 3890 "Hold") once it is in the world; a player who comes later sees it open
+struct go_portal_to_tol_barad_caer_darrow : public GameObjectAI
+{
+    static constexpr uint16 AnimKitHold = 3890;
+
+    go_portal_to_tol_barad_caer_darrow(GameObject* go) : GameObjectAI(go) { }
+
+    void UpdateAI(uint32 /*diff*/) override
+    {
+        if (_holding)
+            return;
+
+        _holding = true;
+        me->SetAnimKitId(AnimKitHold, false);
+    }
+
+private:
+    bool _holding = false;
+};
+
+// 16300000 - Calydus's portal in Baradin Hold: back to Krasus' Landing
+struct go_tol_barad_calydus_portal : public GameObjectAI
+{
+    using GameObjectAI::GameObjectAI;
+
+    bool OnGossipHello(Player* player) override
+    {
+        TeleportToSafeLoc(player, WORLD_SAFE_LOC_DALARAN_LANDING);
+        return true;
+    }
+};
+
 } // namespace TolBaradWarlockScenario
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1638,6 +1926,7 @@ void AddSC_orderhall_warlock()
         using namespace TolBaradWarlockScenario;
         new instance_tol_barad_warlock_scenario();
         RegisterSpellScript(spell_warlock_teleport_tol_barad);
+        RegisterGameObjectAI(go_portal_to_tol_barad_caer_darrow);
         RegisterCreatureAI(npc_dark_sworn_survivor);
         RegisterCreatureAI(npc_allaris_tol_barad);
         RegisterCreatureAI(npc_tyranis_malem);
@@ -1648,6 +1937,8 @@ void AddSC_orderhall_warlock()
         RegisterAreaTriggerAI(at_tol_barad_back_to_searching);
         RegisterAreaTriggerAI(at_tol_barad_back_to_the_manifest);
         RegisterAreaTriggerAI(at_tol_barad_baradin_hold);
+        RegisterAreaTriggerAI(at_tol_barad_baradin_hold_portal);
+        RegisterGameObjectAI(go_tol_barad_calydus_portal);
         RegisterAreaTriggerAI(at_krasus_landing_calydus_post_scenario);
     }
     new player_warlock_finding_the_scepter();
