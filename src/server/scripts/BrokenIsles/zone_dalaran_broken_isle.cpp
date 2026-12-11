@@ -24,6 +24,7 @@
 #include "Player.h"
 #include "PlayerChoice.h"
 #include "ScriptedCreature.h"
+#include "ScriptedGossip.h"
 #include "SpellAuras.h"
 #include "SpellScript.h"
 
@@ -278,11 +279,49 @@ struct at_dalaran_teleport_pad_to_the_city : AreaTriggerAI
     }
 };
 
+enum RicketDalaranCrater
+{
+    MENU_RICKET_GLIDERS             = 20131,
+    OPTION_RICKET_BUY_GLIDER        = 0,
+    ITEM_GOBLIN_GLIDER_KIT          = 109076,
+    RICKET_GLIDER_PRICE             = 100000  // 10 gold, the option's BoxMoney
+};
+
+// 111114 - Ricket, by the Portal to Dalaran Crater: the greeting warns of the drop, the option sells a glider kit.
+// The menu's confirm box only shows the price; the money and the item are handled here.
+struct npc_ricket_dalaran_crater : public ScriptedAI
+{
+    npc_ricket_dalaran_crater(Creature* creature) : ScriptedAI(creature) { }
+
+    bool OnGossipSelect(Player* player, uint32 menuId, uint32 gossipListId) override
+    {
+        if (menuId != MENU_RICKET_GLIDERS || gossipListId != OPTION_RICKET_BUY_GLIDER)
+            return false;
+
+        CloseGossipMenuFor(player);
+
+        if (!player->HasEnoughMoney(uint64(RICKET_GLIDER_PRICE)))
+        {
+            player->SendBuyError(BUY_ERR_NOT_ENOUGHT_MONEY, me, ITEM_GOBLIN_GLIDER_KIT, 0);
+            return true;
+        }
+
+        // AddItem reports a full bag itself; no money is taken then
+        if (player->AddItem(ITEM_GOBLIN_GLIDER_KIT, 1))
+            player->ModifyMoney(-int64(RICKET_GLIDER_PRICE));
+
+        return true;
+    }
+};
+
 void AddSC_zone_dalaran_broken_isle()
 {
     // Areatrigger
     RegisterAreaTriggerAI(at_dalaran_teleport_pad_to_aegwynns_gallery);
     RegisterAreaTriggerAI(at_dalaran_teleport_pad_to_the_city);
+
+    // Creature
+    RegisterCreatureAI(npc_ricket_dalaran_crater);
 
     // Conversation
     RegisterConversationAI(conversation_on_summon_call_of_the_uncrowned);
