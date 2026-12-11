@@ -969,6 +969,7 @@ enum Data
     SPAWN_ALLARIS_DBLOCK                = 16300001, // the meeting, stage 2
     SPAWN_NAGAZ_DBLOCK                  = 16300002,
     SPAWN_ALLARIS_FINAL_WING            = 16300005, // waits for stage 7, takes the warlock to the manifest
+    SPAWN_ALLARIS_BARADIN_HOLD          = 16300006,
 
     POINT_NAGAZ_TRAP                    = 1,
     POINT_ALLARIS_MANIFEST              = 2,
@@ -1378,34 +1379,37 @@ struct npc_occultharon : public ScriptedAI
     {
         _scheduler.CancelAll();
         Player* player = killer ? killer->GetCharmerOrOwnerPlayerOrPlayerItself() : nullptr;
-        if (!player || !IsOnStep(me->GetMap(), STEP_THE_EYE_OF_THE_BEAST))
+        if (!player || player->GetQuestStatus(QUEST_AN_EYE_FOR_A_SCEPTER) != QUEST_STATUS_INCOMPLETE)
             return;
 
-        SendEvent(player, EVENT_THE_EYE_OF_THE_BEAST);
+        if (IsOnStep(me->GetMap(), STEP_THE_EYE_OF_THE_BEAST))
+            SendEvent(player, EVENT_THE_EYE_OF_THE_BEAST);
         player->KilledMonsterCredit(NPC_CREDIT_WON_SCENARIO);
         ObjectGuid const playerGuid = player->GetGUID();
-        Creature* allaris = me->FindNearestCreature(NPC_ALLARIS, 200.0f);
-        if (!allaris)
-            return;
-        allaris->AI()->Talk(SAY_ALLARIS_THE_BEAST_FALLS, player);
-        allaris->m_Events.AddEventAtOffset([allaris, playerGuid]
+
+        // Allaris stays by the entrance, out of a range search from the north room
+        if (Creature* allaris = FindSpawn(me->GetMap(), SPAWN_ALLARIS_BARADIN_HOLD))
         {
-            allaris->AI()->Talk(SAY_ALLARIS_ILL_RETRIEVE_THE_EYE, ObjectAccessor::GetPlayer(*allaris, playerGuid));
-        }, 5s);
-        allaris->m_Events.AddEventAtOffset([allaris, playerGuid]
-        {
-            allaris->AI()->Talk(SAY_ALLARIS_I_HAVE_THE_EYE, ObjectAccessor::GetPlayer(*allaris, playerGuid));
-        }, 11s);
+            allaris->AI()->Talk(SAY_ALLARIS_THE_BEAST_FALLS, player);
+            allaris->m_Events.AddEventAtOffset([allaris, playerGuid]
+            {
+                allaris->AI()->Talk(SAY_ALLARIS_ILL_RETRIEVE_THE_EYE, ObjectAccessor::GetPlayer(*allaris, playerGuid));
+            }, 5s);
+            allaris->m_Events.AddEventAtOffset([allaris, playerGuid]
+            {
+                allaris->AI()->Talk(SAY_ALLARIS_I_HAVE_THE_EYE, ObjectAccessor::GetPlayer(*allaris, playerGuid));
+            }, 11s);
+        }
+
         // Calydus's talking head, and his portal out (video 17:20)
-        allaris->m_Events.AddEventAtOffset([allaris, playerGuid]
+        player->m_Events.AddEventAtOffset([player]
         {
-            if (Player* player = ObjectAccessor::GetPlayer(*allaris, playerGuid))
-                Conversation::CreateConversation(CONVERSATION_CALYDUS_PORTAL, player, *player, player->GetGUID(), nullptr, true);
+            Conversation::CreateConversation(CONVERSATION_CALYDUS_PORTAL, player, *player, player->GetGUID(), nullptr, true);
         }, 19s);
-        allaris->m_Events.AddEventAtOffset([allaris]
+        player->m_Events.AddEventAtOffset([player]
         {
-            if (!allaris->FindNearestGameObject(GO_CALYDUS_PORTAL, 300.0f))
-                allaris->SummonGameObject(GO_CALYDUS_PORTAL, CalydusPortalPoint, QuaternionData::fromEulerAnglesZYX(CalydusPortalPoint.GetOrientation(), 0.0f, 0.0f), 0s);
+            if (player->GetMapId() == 1630 && !player->FindNearestGameObject(GO_CALYDUS_PORTAL, 300.0f))
+                player->SummonGameObject(GO_CALYDUS_PORTAL, CalydusPortalPoint, QuaternionData::fromEulerAnglesZYX(CalydusPortalPoint.GetOrientation(), 0.0f, 0.0f), 0s);
         }, 22s);
     }
 
