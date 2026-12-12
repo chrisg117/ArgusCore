@@ -986,14 +986,14 @@ enum Data
     NPC_FOCUSED_FIRE_EYESTALK           = 52369,
     NPC_EYE_OF_OCCUTHAR                 = 52389,
 
-    GO_CALYDUS_PORTAL                   = 16300000,
+    NPC_DEMONIC_PORTAL                  = 110800,   // a spellclick casts 220374, Demonic Portal to Krasus Landing
     CONVERSATION_CALYDUS_PORTAL         = 1630001  // ConversationLine 6185, 117138
 };
 
 Position const BaradinHoldArrival = { -354.91f, -4528.85f, 170.43f, 0.0f };
 Position const NagazTrapPoint = { -916.0f, 1138.3f, 84.77f };      // video 9:15
 Position const ManifestPoint = { -1004.4f, 1221.3f, 84.77f };      // video 12:15
-Position const CalydusPortalPoint = { -126.99f, -4529.67f, 170.19f, 0.02f }; // the user's ping, 2026-12-11
+Position const CalydusPortalPoint = { -126.99f, -4529.67f, 170.42f, 3.09f }; // the user's ping, 2026-12-11
 
 static Creature* FindSpawn(Map* map, ObjectGuid::LowType spawnId)
 {
@@ -1408,8 +1408,8 @@ struct npc_occultharon : public ScriptedAI
         }, 19s);
         player->m_Events.AddEventAtOffset([player]
         {
-            if (player->GetMapId() == 1630 && !player->FindNearestGameObject(GO_CALYDUS_PORTAL, 300.0f))
-                player->SummonGameObject(GO_CALYDUS_PORTAL, CalydusPortalPoint, QuaternionData::fromEulerAnglesZYX(CalydusPortalPoint.GetOrientation(), 0.0f, 0.0f), 0s);
+            if (player->GetMapId() == 1630 && !player->FindNearestCreature(NPC_DEMONIC_PORTAL, 300.0f))
+                player->SummonCreature(NPC_DEMONIC_PORTAL, CalydusPortalPoint, TEMPSUMMON_MANUAL_DESPAWN);
         }, 22s);
     }
 
@@ -1572,18 +1572,6 @@ struct go_portal_to_tol_barad_caer_darrow : public GameObjectAI
 
 private:
     bool _holding = false;
-};
-
-// 16300000 - Calydus's portal in Baradin Hold: back to Krasus' Landing
-struct go_tol_barad_calydus_portal : public GameObjectAI
-{
-    using GameObjectAI::GameObjectAI;
-
-    bool OnGossipHello(Player* player) override
-    {
-        TeleportToSafeLoc(player, WORLD_SAFE_LOC_DALARAN_LANDING);
-        return true;
-    }
 };
 
 } // namespace TolBaradWarlockScenario
@@ -1942,7 +1930,6 @@ void AddSC_orderhall_warlock()
         RegisterAreaTriggerAI(at_tol_barad_back_to_the_manifest);
         RegisterAreaTriggerAI(at_tol_barad_baradin_hold);
         RegisterAreaTriggerAI(at_tol_barad_baradin_hold_portal);
-        RegisterGameObjectAI(go_tol_barad_calydus_portal);
         RegisterAreaTriggerAI(at_krasus_landing_calydus_post_scenario);
     }
     new player_warlock_finding_the_scepter();
