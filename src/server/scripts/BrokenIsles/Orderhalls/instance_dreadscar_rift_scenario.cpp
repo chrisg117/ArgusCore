@@ -118,10 +118,13 @@ enum Data
     SPELL_WOUNDED                       = 200536, // Jubeka, left behind on the escape
     SPELL_VISUAL_JAGGANOTH_LEAP         = 29765,  // 199150 Jagganoth Smash: his leap (JUMP_DEST)
     SPELL_VISUAL_JAGGANOTH_SMASH        = 51736,  // 199154 Jagganoth Smash: the landing, which throws everyone (199156-199192)
+    SPELL_FEL_FIRE_WALL                 = 199231,  // aura: areatrigger 5517, the fel fire itself
+    SPELL_FEL_FIRE_WALL_BURN            = 199229,  // its touch: Fire damage and a throw backwards, once in 3 s
     SPELL_VISUAL_FEL_BOMBARDMENT        = 48723,  // 193507's impact; played, not cast (193507 knocks back 100 yd)
     SPELL_VISUAL_FEL_BOMBARDMENT_MISSILE = 50142, // 193506's, the missile that lands as 193507
 
     WORLD_SAFE_LOC_SCENARIO_GRAVEYARD   = 5342,
+    SUMMON_GROUP_FEL_FIRES              = 1,       // creature_summon_groups of the map: the fires along the way out
 
     // Ritssyn 98771
     SAY_RITSSYN_NEW_BLOOD_WAKES         = 0,  // 100640
@@ -754,6 +757,8 @@ public:
                 .Schedule(40s, [this](TaskContext)
                 {
                     JagganothSays(SAY_JAGGANOTH_FEL_FIRE);
+                    // "Burn in fel fire!": the way out burns on both sides (the live recording, 9:40-10:06)
+                    instance->SummonCreatureGroup(SUMMON_GROUP_FEL_FIRES);
                     if (Creature* shinfel = instance->GetCreature(_shinfelTaken))
                         shinfel->DespawnOrUnsummon();
                     Bombard();
@@ -1552,6 +1557,51 @@ struct go_seat_of_the_overlord_altar : public GameObjectAI
 private:
     bool _heartPlaced = false;
 };
+
+// 101052 - Fire Wall Bunny: one of the escape's fel fires
+struct npc_dreadscar_fel_fire : public ScriptedAI
+{
+    using ScriptedAI::ScriptedAI;
+
+    void JustAppeared() override
+    {
+        me->SetReactState(REACT_PASSIVE);
+        DoCastSelf(SPELL_FEL_FIRE_WALL, true);
+    }
+};
+
+// Areatrigger 5517, the fel fire: a warlock who runs into it is burned and thrown back, again after the burn's 3 s for
+// as long as they stay in it
+struct at_dreadscar_fel_fire : AreaTriggerAI
+{
+    using AreaTriggerAI::AreaTriggerAI;
+
+    void OnUnitEnter(Unit* unit) override
+    {
+        Burn(unit->ToPlayer());
+    }
+
+    void OnUpdate(uint32 diff) override
+    {
+        _check += diff;
+        if (_check < 500)
+            return;
+        _check = 0;
+        GuidUnorderedSet const inside = at->GetInsideUnits();
+        for (ObjectGuid const& guid : inside)
+            Burn(ObjectAccessor::GetPlayer(*at, guid));
+    }
+
+private:
+    static void Burn(Player* player)
+    {
+        if (player && !player->IsGameMaster() && player->IsAlive() && !player->HasAura(SPELL_FEL_FIRE_WALL_BURN))
+            player->CastSpell(player, SPELL_FEL_FIRE_WALL_BURN, true);
+    }
+
+    uint32 _check = 0;
+};
+
 // 246565 Barrier Control: the two crystals at the ends of the fel wall (Jailbreak). Each is used once; the instance drops
 // the wall when both are
 struct go_dreadscar_barrier_control : public GameObjectAI
@@ -1593,6 +1643,8 @@ void AddSC_instance_dreadscar_rift_scenario()
     RegisterCreatureAI(npc_dreadscar_captive_guard);
     RegisterCreatureAI(npc_nelach_the_all_seeing);
     RegisterCreatureAI(npc_xeltoth);
+    RegisterCreatureAI(npc_dreadscar_fel_fire);
+    RegisterAreaTriggerAI(at_dreadscar_fel_fire);
     RegisterAreaTriggerAI(at_dreadscar_scenario_jailbreak);
     RegisterAreaTriggerAI(at_dreadscar_scenario_way_out);
 }
