@@ -29,6 +29,7 @@
 #include "GameTables.h"
 #include "Item.h"
 #include "MotionMaster.h"
+#include "MoveSplineInit.h"
 #include "ObjectMgr.h"
 #include "ObjectAccessor.h"
 #include "Player.h"
@@ -40,6 +41,7 @@
 #include "SpellScript.h"
 #include "TaskScheduler.h"
 #include "TemporarySummon.h"
+#include "Vehicle.h"
 
 enum TheSixthData
 {
@@ -1616,6 +1618,7 @@ namespace RitualRuination
 enum Data
 {
     QUEST_RITUAL_RUINATION              = 43254,
+    QUEST_OBJECTIVE_ALLARIS_KILLED      = 285267,
     QUEST_OBJECTIVE_ARTIFACT_LOOTED     = 285268,
     QUEST_OBJECTIVE_RITUAL_RUINED       = 285269,
 
@@ -1625,12 +1628,12 @@ enum Data
     NPC_GULDAN                          = 110533,
     NPC_ALLARIS_RITUAL                  = 110556,
     NPC_CALYDUS_ESCAPE                  = 109838,
-    GO_RITUAL_PORTAL                    = 251763,
 
     ITEM_SCEPTER_OF_SARGERAS            = 128941,
 
+    SPELL_FLY_TO_FINALE                 = 219917, // linked summon of 219877: the ridden Fel Bat
+    SPELL_TAKE_THE_SCEPTER              = 219839,
     SPELL_PORTAL_OVERLOAD               = 219920, // periodic: 219923 credits Ruin the ritual and removes the guise
-    SPELL_DEMONIC_PORTAL_TO_DALARAN     = 219705, // credits the escape; its periodic 221318 teleports (spell_target_position)
 
     SAY_GULDAN_REINFORCEMENTS           = 0, // 116381
     SAY_GULDAN_CONVENIENT               = 1, // 116382
@@ -1640,29 +1643,132 @@ enum Data
     SAY_GULDAN_THE_VICTOR               = 5, // 117590
     SAY_GULDAN_THE_TIME_HAS_COME        = 6, // 117591
     SAY_ALLARIS_WHICH_OF_US             = 0, // 117568
-    SAY_CALYDUS_TIME_TO_GO              = 0  // 117620
+    SAY_CALYDUS_TIME_TO_GO              = 0  // 118551
 };
 
-Position const RitualArrival = { -690.0f, 2640.0f, 78.39f, 5.30f };
+// The ride: the Fel Bat at Krasus' Landing (110479) is clicked, its spell "Fly to Finale" (219917) summons the one that is
+// ridden (110480, vehicle 4964), and that one flies the client's own TaxiPath 5747 down to the ritual
+constexpr uint32 TAXI_PATH_FLY_TO_FINALE = 5747;
+constexpr uint32 POINT_FEL_BAT_LANDED = 1;
+constexpr float FEL_BAT_FLIGHT_SPEED = 32.0f; // a flight master's
+constexpr float FEL_BAT_LANDING_Z = 78.0f;    // the path ends 8 yd above the ground
+Position const KrasusLanding = { -822.0f, 4256.0f, 745.85f, 3.14f };
 
-// 110480 - Fel Bat at Krasus' Landing: the ride to the ritual (a teleport for now; the flight is a fidelity item)
+// 110480 - Fel Bat, the ride to the ritual
 struct npc_fel_bat_ritual_ruination : public ScriptedAI
 {
     using ScriptedAI::ScriptedAI;
 
-    void JustAppeared() override
+    void InitializeAI() override
     {
-        me->SetGossipMenuId(me->GetEntry());
+        me->SetReactState(REACT_PASSIVE);
+        me->SetDisableGravity(true);
     }
 
-    bool OnGossipHello(Player* player) override
+    void IsSummonedBy(WorldObject* summoner) override
     {
-        if (player->GetQuestStatus(QUEST_RITUAL_RUINATION) == QUEST_STATUS_INCOMPLETE)
+        Player* player = summoner->ToPlayer();
+        if (!player)
+            return;
+
+        _rider = player->GetGUID();
+        _scheduler.Schedule(200ms, [this](TaskContext)
         {
-            player->KilledMonsterCredit(NPC_CREDIT_FEL_BAT_RIDE, me->GetGUID()); // 43254 has NO_CREDIT_FOR_PROXY: a credit needs a source guid
-            player->TeleportTo(me->GetMapId(), RitualArrival.GetPositionX(), RitualArrival.GetPositionY(), RitualArrival.GetPositionZ(), RitualArrival.GetOrientation());
+            Player* rider = ObjectAccessor::GetPlayer(*me, _rider);
+            if (rider && rider->IsAlive() && me->GetVehicleKit())
+                rider->CastSpell(me, VEHICLE_SPELL_RIDE_HARDCODED, true);
+            else
+                Leave();
+        });
+    }
+
+    void PassengerBoarded(Unit* passenger, int8 /*seatId*/, bool apply) override
+    {
+        if (passenger->GetGUID() != _rider)
+            return;
+
+        if (apply)
+        {
+            _scheduler.Schedule(1s, [this](TaskContext) { TakeOff(); });
+            return;
         }
-        return true;
+
+        if (_landed)
+            return;
+
+        // the ride broke off in the air: back to Krasus' Landing instead of a fall
+        _scheduler.CancelAll();
+        if (Player* rider = passenger->ToPlayer())
+            if (rider->IsAlive())
+                rider->NearTeleportTo(KrasusLanding);
+        me->DespawnOrUnsummon(1s);
+    }
+
+    void MovementInform(uint32 type, uint32 id) override
+    {
+        if (type != EFFECT_MOTION_TYPE || id != POINT_FEL_BAT_LANDED || _landed)
+            return;
+
+        _landed = true;
+        if (Player* rider = ObjectAccessor::GetPlayer(*me, _rider))
+            rider->KilledMonsterCredit(NPC_CREDIT_FEL_BAT_RIDE, me->GetGUID()); // 43254 has NO_CREDIT_FOR_PROXY: a credit needs a source guid
+        if (Vehicle* vehicle = me->GetVehicleKit())
+            vehicle->RemoveAllPassengers();
+        _scheduler.Schedule(3s, [this](TaskContext) { Leave(); });
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        _scheduler.Update(diff);
+    }
+
+private:
+    void TakeOff()
+    {
+        me->GetMotionMaster()->LaunchMoveSpline([this](Movement::MoveSplineInit& init)
+        {
+            Movement::PointsArray path;
+            path.emplace_back(me->GetPositionX(), me->GetPositionY(), me->GetPositionZ());
+            for (TaxiPathNodeEntry const* node : sTaxiPathNodesByPath[TAXI_PATH_FLY_TO_FINALE])
+                path.emplace_back(node->Loc.X, node->Loc.Y, node->Loc.Z);
+            path.emplace_back(path.back().x, path.back().y, FEL_BAT_LANDING_Z);
+            init.MovebyPath(path);
+            init.SetFly();
+            init.SetSmooth();
+            init.SetUncompressed();
+            init.SetVelocity(FEL_BAT_FLIGHT_SPEED);
+        }, POINT_FEL_BAT_LANDED);
+    }
+
+    // the rider's "Fly to Finale" ends with the bat
+    void Leave()
+    {
+        if (Player* rider = ObjectAccessor::GetPlayer(*me, _rider))
+            rider->RemoveAurasDueToSpell(SPELL_FLY_TO_FINALE);
+        me->DespawnOrUnsummon();
+    }
+
+    TaskScheduler _scheduler;
+    ObjectGuid _rider;
+    bool _landed = false;
+};
+
+// A logout ends the ride where it is: the player is saved there, with "Fly to Finale" still on, which would keep the next
+// click from summoning a bat. The aura goes at the login, and whoever is high in the air starts again from Krasus' Landing
+class player_warlock_fel_bat_ride : public PlayerScript
+{
+public:
+    player_warlock_fel_bat_ride() : PlayerScript("player_warlock_fel_bat_ride") { }
+
+    void OnLogin(Player* player, bool /*firstLogin*/) override
+    {
+        if (!player->HasAura(SPELL_FLY_TO_FINALE))
+            return;
+
+        player->RemoveAurasDueToSpell(SPELL_FLY_TO_FINALE);
+        float const floor = player->GetMap()->GetHeight(player->GetPhaseShift(), player->GetPositionX(), player->GetPositionY(), player->GetPositionZ());
+        if (player->IsAlive() && player->GetPositionZ() - floor > 30.0f)
+            player->m_Events.AddEventAtOffset([player] { player->NearTeleportTo(KrasusLanding); }, 500ms);
     }
 };
 
@@ -1676,7 +1782,8 @@ struct npc_guldan_ritual_ruination : public ScriptedAI
     {
         Player* player = who->ToPlayer();
         if (_started || !player || !me->IsWithinDistInMap(player, 35.0f)
-            || player->GetQuestStatus(QUEST_RITUAL_RUINATION) != QUEST_STATUS_INCOMPLETE)
+            || player->GetQuestStatus(QUEST_RITUAL_RUINATION) != QUEST_STATUS_INCOMPLETE
+            || player->GetQuestObjectiveData(QUEST_RITUAL_RUINATION, QUEST_OBJECTIVE_ALLARIS_KILLED) > 0)
             return;
 
         _started = true;
@@ -1746,7 +1853,7 @@ struct npc_allaris_ritual_ruination : public ScriptedAI
 };
 
 // 219839 - Scepter of Sargeras (the click on the Scepter on the altar): FORCE_EQUIP_ITEM is not handled by this core,
-// so the Scepter is given and equipped here. The credit (effect 3) is data; the scene 1365 waits for a preview
+// so the Scepter is given and equipped here. The scene 1365, its root and the credit are data
 class spell_warlock_take_the_scepter : public SpellScript
 {
     void HandleEquip(SpellEffIndex /*effIndex*/) const
@@ -1762,23 +1869,17 @@ class spell_warlock_take_the_scepter : public SpellScript
             player->AddItem(ITEM_SCEPTER_OF_SARGERAS, 1);
     }
 
-    // Effects 0 and 1 are the scene 1365 and its root: held back until the scene is previewed (advisor ruling 2026-11-08)
-    void HoldBackScene(SpellEffIndex effIndex)
+    // The Scepter is gone from the altar
+    void HandleAfterHit()
     {
-        PreventHitDefaultEffect(effIndex);
-    }
-
-    void DropSceneAura()
-    {
-        PreventHitAura();
+        if (Player* player = GetHitPlayer())
+            player->UpdateObjectVisibility();
     }
 
     void Register() override
     {
-        OnEffectHitTarget += SpellEffectFn(spell_warlock_take_the_scepter::HoldBackScene, EFFECT_0, SPELL_EFFECT_APPLY_AURA);
-        OnEffectHitTarget += SpellEffectFn(spell_warlock_take_the_scepter::HoldBackScene, EFFECT_1, SPELL_EFFECT_APPLY_AURA);
         OnEffectHitTarget += SpellEffectFn(spell_warlock_take_the_scepter::HandleEquip, EFFECT_2, SPELL_EFFECT_FORCE_EQUIP_ITEM);
-        AfterHit += SpellHitFn(spell_warlock_take_the_scepter::DropSceneAura);
+        AfterHit += SpellHitFn(spell_warlock_take_the_scepter::HandleAfterHit);
     }
 };
 
@@ -1790,11 +1891,10 @@ static bool CanRuinTheRitual(Player* player)
         && !player->HasAura(SPELL_PORTAL_OVERLOAD);
 }
 
-// 251763 - Legion Portal, the ritual's portal: with the Scepter in hand, a click overloads it (the fallback to the
-// Dimensional Rift below)
-struct go_ritual_ruination_portal : public GameObjectAI
+// 252046 - Legion Altar: with the Scepter in hand, a click turns the ritual's portals on its masters (the recording, 43:04)
+struct go_ritual_ruination_altar : public GameObjectAI
 {
-    go_ritual_ruination_portal(GameObject* go) : GameObjectAI(go) { }
+    go_ritual_ruination_altar(GameObject* go) : GameObjectAI(go) { }
 
     bool OnGossipHello(Player* player) override
     {
@@ -1804,40 +1904,37 @@ struct go_ritual_ruination_portal : public GameObjectAI
     }
 };
 
-// 196586 - Dimensional Rift (the Scepter's ability): cast near the ritual's portal, it overloads it
-class spell_warlock_dimensional_rift_ritual : public SpellScript
+// 1220019 - Scepter of Sargeras (upright over the altar): free to take once Allaris is slain
+struct go_ritual_ruination_scepter : public GameObjectAI
 {
-    void HandleAfterCast() const
-    {
-        Player* player = GetCaster()->ToPlayer();
-        if (player && CanRuinTheRitual(player) && player->FindNearestGameObject(GO_RITUAL_PORTAL, 40.0f))
-            player->CastSpell(player, SPELL_PORTAL_OVERLOAD, CastSpellExtraArgsInit{ .TriggerFlags = TRIGGERED_FULL_MASK });
-    }
+    go_ritual_ruination_scepter(GameObject* go) : GameObjectAI(go) { }
 
-    void Register() override
+    bool OnGossipHello(Player* player) override
     {
-        AfterCast += SpellCastFn(spell_warlock_dimensional_rift_ritual::HandleAfterCast);
+        if (player->GetQuestStatus(QUEST_RITUAL_RUINATION) == QUEST_STATUS_INCOMPLETE
+            && player->GetQuestObjectiveData(QUEST_RITUAL_RUINATION, QUEST_OBJECTIVE_ALLARIS_KILLED) > 0
+            && player->GetQuestObjectiveData(QUEST_RITUAL_RUINATION, QUEST_OBJECTIVE_ARTIFACT_LOOTED) == 0)
+            player->CastSpell(player, SPELL_TAKE_THE_SCEPTER, CastSpellExtraArgsInit{ .TriggerFlags = TRIGGERED_FULL_MASK });
+        return true;
     }
 };
 
-// 219923 - Portal Overload (the tick): the ritual is ruined; Calydus opens the way out ("Time to go, friend! Here!")
+// 219923 - Portal Overload (the tick): the ritual is ruined, and Calydus's way out is open (110476, seen from here on;
+// its click casts 219705). He calls from beside it ("Quick, quick, through my portal! Flee!")
+Position const CalydusAtTheEscapePortal = { -690.5f, 2649.5f, 78.83f, 5.36f };
+
 class spell_warlock_portal_overload : public SpellScript
 {
     void HandleAfterHit() const
     {
+        // Its script effect hits everyone in 20 yd: once, for the caster
         Player* player = GetCaster()->ToPlayer();
-        if (!player || player->GetQuestStatus(QUEST_RITUAL_RUINATION) != QUEST_STATUS_INCOMPLETE)
+        if (!player || GetHitUnit() != player || player->GetQuestStatus(QUEST_RITUAL_RUINATION) != QUEST_STATUS_INCOMPLETE)
             return;
 
-        Position pos = player->GetPosition();
-        player->MovePosition(pos, 3.0f, 0.0f);
-        if (Creature* calydus = player->SummonCreature(NPC_CALYDUS_ESCAPE, pos, TEMPSUMMON_TIMED_DESPAWN, 30s))
+        player->UpdateObjectVisibility();
+        if (Creature* calydus = player->SummonCreature(NPC_CALYDUS_ESCAPE, CalydusAtTheEscapePortal, TEMPSUMMON_TIMED_DESPAWN, 1min))
             calydus->AI()->Talk(SAY_CALYDUS_TIME_TO_GO, player);
-        player->m_Events.AddEventAtOffset([player]
-        {
-            if (player->GetQuestStatus(QUEST_RITUAL_RUINATION) == QUEST_STATUS_INCOMPLETE)
-                player->CastSpell(player, SPELL_DEMONIC_PORTAL_TO_DALARAN, CastSpellExtraArgsInit{ .TriggerFlags = TRIGGERED_FULL_MASK });
-        }, 4s);
     }
 
     void Register() override
@@ -1938,12 +2035,13 @@ void AddSC_orderhall_warlock()
     }
     {
         using namespace RitualRuination;
+        new player_warlock_fel_bat_ride();
         RegisterCreatureAI(npc_fel_bat_ritual_ruination);
         RegisterCreatureAI(npc_guldan_ritual_ruination);
         RegisterCreatureAI(npc_allaris_ritual_ruination);
         RegisterSpellScript(spell_warlock_take_the_scepter);
-        RegisterGameObjectAI(go_ritual_ruination_portal);
-        RegisterSpellScript(spell_warlock_dimensional_rift_ritual);
+        RegisterGameObjectAI(go_ritual_ruination_altar);
+        RegisterGameObjectAI(go_ritual_ruination_scepter);
         RegisterSpellScript(spell_warlock_portal_overload);
     }
     {
