@@ -716,6 +716,8 @@ enum FindingTheScepterData
     QUEST_OBJECTIVE_SPOKE_WITH_CALYDUS  = 285061,
 
     AREA_CAER_DARROW                    = 2298,
+    ZONE_WESTERN_PLAGUELANDS            = 28,
+    OBJECTIVE_GO_TO_CAER_DARROW         = 285046,
 
     NPC_CREDIT_GO_TO_CAER_DARROW        = 109659,
     NPC_CREDIT_SHADOW_COUNCIL_INFO      = 109693,
@@ -735,16 +737,46 @@ enum FindingTheScepterData
     OPTION_TELL_CALYDUS                 = 0
 };
 
-// Finding the Scepter: "Go to Caer Darrow" (109659) is the island itself, area 2298; nothing in the data credits it
+// Finding the Scepter: "Go to Caer Darrow" (109659) is the island itself, area 2298; nothing in the data credits it. The
+// island lies inside the Western Plaguelands (zone 28) and OnUpdateZone runs only when the zone changes, so whoever comes
+// over the lake is watched from the zone's border on until they set foot on it
+class CaerDarrowArrivalEvent : public BasicEvent
+{
+public:
+    explicit CaerDarrowArrivalEvent(Player* player) : _player(player) { }
+
+    static bool IsAwaited(Player const* player)
+    {
+        return player->GetQuestStatus(QUEST_FINDING_THE_SCEPTER) == QUEST_STATUS_INCOMPLETE
+            && !player->IsQuestObjectiveComplete(QUEST_FINDING_THE_SCEPTER, OBJECTIVE_GO_TO_CAER_DARROW);
+    }
+
+    bool Execute(uint64 /*time*/, uint32 /*diff*/) override
+    {
+        if (!_player->IsInWorld() || _player->GetZoneId() != ZONE_WESTERN_PLAGUELANDS || !IsAwaited(_player))
+            return true;
+        if (_player->GetAreaId() == AREA_CAER_DARROW)
+        {
+            _player->KilledMonsterCredit(NPC_CREDIT_GO_TO_CAER_DARROW);
+            return true;
+        }
+        _player->m_Events.AddEvent(this, _player->m_Events.CalculateTime(1s));
+        return false;
+    }
+
+private:
+    Player* _player;
+};
+
 class player_warlock_finding_the_scepter : public PlayerScript
 {
 public:
     player_warlock_finding_the_scepter() : PlayerScript("player_warlock_finding_the_scepter") { }
 
-    void OnUpdateZone(Player* player, uint32 /*newZone*/, uint32 newArea) override
+    void OnUpdateZone(Player* player, uint32 newZone, uint32 /*newArea*/) override
     {
-        if (newArea == AREA_CAER_DARROW && player->GetQuestStatus(QUEST_FINDING_THE_SCEPTER) == QUEST_STATUS_INCOMPLETE)
-            player->KilledMonsterCredit(NPC_CREDIT_GO_TO_CAER_DARROW);
+        if (newZone == ZONE_WESTERN_PLAGUELANDS && CaerDarrowArrivalEvent::IsAwaited(player))
+            player->m_Events.AddEventAtOffset(new CaerDarrowArrivalEvent(player), 1s);
     }
 };
 
