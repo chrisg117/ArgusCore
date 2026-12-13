@@ -347,6 +347,10 @@ void TerrainInfo::GetFullTerrainStatusForPosition(PhaseShift const& phaseShift, 
     if (gmap)
     {
         gridAreaId = gmap->getArea(x, y);
+        // a terrain swap's own tile may carry no areas: the zone is still the one of the map it belongs to
+        if (!gridAreaId && terrainMapId != GetId())
+            if (GridMap* baseMap = GetGrid(GetId(), x, y))
+                gridAreaId = baseMap->getArea(x, y);
         gridMapHeight = gmap->getHeight(x, y);
     }
 
@@ -628,9 +632,14 @@ uint32 TerrainInfo::GetAreaId(PhaseShift const& phaseShift, uint32 mapId, float 
 
     uint32 gridAreaId = 0;
     float gridMapHeight = INVALID_HEIGHT;
-    if (GridMap* gmap = GetGrid(PhasingHandler::GetTerrainMapId(phaseShift, mapId, this, x, y), x, y))
+    uint32 terrainMapId = PhasingHandler::GetTerrainMapId(phaseShift, mapId, this, x, y);
+    if (GridMap* gmap = GetGrid(terrainMapId, x, y))
     {
         gridAreaId = gmap->getArea(x, y);
+        // a terrain swap's own tile may carry no areas: the zone is still the one of the map it belongs to
+        if (!gridAreaId && terrainMapId != GetId())
+            if (GridMap* baseMap = GetGrid(GetId(), x, y))
+                gridAreaId = baseMap->getArea(x, y);
         gridMapHeight = gmap->getHeight(x, y);
     }
 
