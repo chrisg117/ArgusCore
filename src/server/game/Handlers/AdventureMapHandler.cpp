@@ -18,12 +18,14 @@
 #include "WorldSession.h"
 #include "AdventureMapPackets.h"
 #include "DB2Stores.h"
+#include "Log.h"
 #include "ObjectMgr.h"
 #include "Player.h"
 
 void WorldSession::HandleAdventureMapStartQuest(WorldPackets::AdventureMap::AdventureMapStartQuest& startQuest)
 {
     Quest const* quest = sObjectMgr->GetQuestTemplate(startQuest.QuestID);
+    TC_LOG_DEBUG("network", "AdventureMapStartQuest: {} picks quest {} (template {})", _player->GetName(), startQuest.QuestID, quest ? "found" : "missing");
     if (!quest)
         return;
 
@@ -33,8 +35,21 @@ void WorldSession::HandleAdventureMapStartQuest(WorldPackets::AdventureMap::Adve
     });
 
     if (itr == sAdventureMapPOIStore.end())
+    {
+        TC_LOG_DEBUG("network", "AdventureMapStartQuest: no map point of quest {} whose condition {} meets", startQuest.QuestID, _player->GetName());
         return;
+    }
 
-    if (_player->CanTakeQuest(quest, true))
-        _player->AddQuestAndCheckCompletion(quest, _player);
+    if (!_player->CanTakeQuest(quest, true))
+    {
+        TC_LOG_DEBUG("network", "AdventureMapStartQuest: {} cannot take quest {}", _player->GetName(), startQuest.QuestID);
+        return;
+    }
+
+    _player->AddQuestAndCheckCompletion(quest, _player);
+
+    // Choosing a place on the map is itself the objective of the quest that sent the player to the map ("Zone Chosen",
+    // "Initial strike point chosen" and the like all count this credit)
+    static constexpr uint32 NPC_KILL_CREDIT_ADVENTURE_MAP_CHOICE = 97067;
+    _player->KilledMonsterCredit(NPC_KILL_CREDIT_ADVENTURE_MAP_CHOICE);
 }
