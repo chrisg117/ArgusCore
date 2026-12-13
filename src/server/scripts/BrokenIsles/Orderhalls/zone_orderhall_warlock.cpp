@@ -2232,6 +2232,7 @@ enum Data
     QUEST_REBUILDING_THE_COUNCIL        = 40823,
 
     NPC_CREDIT_RITSSYN_RESURRECTED      = 101969,
+    NPC_RITSSYN_HALL                    = 101921,
 
     MAP_DREADSCAR_RIFT_SCENARIO         = 1522
 };
@@ -2373,6 +2374,134 @@ struct go_ritssyn_soul_flame : public GameObjectAI
         return true;
     }
 };
+// Ritssyn lies dead in the pit while Rebuilding the Council is in the log; a Soulstone click (201060) brings him back
+// for the objective, and he gets up, speaks, and takes the quest in there. He lies down again once nobody is about.
+// Lying, he offers only the click (a quest marker would take the click's place); standing, only the quest.
+struct npc_ritssyn_in_the_pit : public ScriptedAI
+{
+    npc_ritssyn_in_the_pit(Creature* creature) : ScriptedAI(creature) { }
+
+    static constexpr uint32 SPELL_SOULSTONE_RITSSYN = 201060;
+    static constexpr uint8 SAY_RITSSYN_I_LIVE = 10;
+    static constexpr uint8 SAY_RITSSYN_PIT_LORD = 11;
+    static constexpr uint8 SAY_RITSSYN_REST_OF_THE_COUNCIL = 12;
+    static constexpr uint32 GROUP_LIE_DOWN = 1;
+    static constexpr uint32 POINT_RITSSYN_UP_THE_PIT = 1;
+    // Where he walks once raised, and takes the quest in (walked in the client)
+    static constexpr Position RitssynUpThePit = { 2984.95f, 1158.08f, 211.81f, 5.5f };
+
+    void Reset() override
+    {
+        _scheduler.CancelAll();
+        LieDown();
+    }
+
+    void LieDown()
+    {
+        if (me->GetExactDist2d(me->GetHomePosition()) > 0.5f)
+            me->NearTeleportTo(me->GetHomePosition());
+        me->SetStandState(UNIT_STAND_STATE_DEAD);
+        me->ReplaceAllNpcFlags(UNIT_NPC_FLAG_SPELLCLICK);
+    }
+
+    void GetUp()
+    {
+        me->SetStandState(UNIT_STAND_STATE_STAND);
+        me->ReplaceAllNpcFlags(UNIT_NPC_FLAG_NONE);
+        _scheduler.CancelGroup(GROUP_LIE_DOWN);
+        _scheduler.Schedule(2min, GROUP_LIE_DOWN, [this](TaskContext context)
+        {
+            if (me->SelectNearestPlayer(30.0f))
+            {
+                context.Repeat(30s);
+                return;
+            }
+            LieDown();
+        });
+    }
+
+    // A warlock who raised him earlier (before a restart) finds him up again to hand the quest in
+    void MoveInLineOfSight(Unit* who) override
+    {
+        if (me->GetStandState() != UNIT_STAND_STATE_DEAD || !who->IsPlayer() || !me->IsWithinDist(who, 20.0f))
+            return;
+
+        if (who->ToPlayer()->GetQuestStatus(QUEST_REBUILDING_THE_COUNCIL) == QUEST_STATUS_COMPLETE)
+        {
+            GetUp();
+            me->NearTeleportTo(RitssynUpThePit);
+            me->ReplaceAllNpcFlags(UNIT_NPC_FLAG_QUESTGIVER);
+        }
+    }
+
+    void MovementInform(uint32 type, uint32 id) override
+    {
+        if (type != POINT_MOTION_TYPE || id != POINT_RITSSYN_UP_THE_PIT)
+            return;
+
+        me->SetFacingTo(RitssynUpThePit.GetOrientation());
+        me->ReplaceAllNpcFlags(UNIT_NPC_FLAG_QUESTGIVER);
+    }
+
+    void SpellHit(WorldObject* caster, SpellInfo const* spellInfo) override
+    {
+        if (spellInfo->Id != SPELL_SOULSTONE_RITSSYN)
+            return;
+
+        Player* player = caster->ToPlayer();
+        if (!player || player->GetQuestStatus(QUEST_REBUILDING_THE_COUNCIL) != QUEST_STATUS_INCOMPLETE)
+            return;
+
+        player->KilledMonsterCredit(NPC_CREDIT_RITSSYN_RESURRECTED, me->GetGUID());
+
+        ObjectGuid playerGuid = player->GetGUID();
+        _scheduler.CancelAll();
+        GetUp();
+        me->SetFacingToObject(player);
+        // He gets up, sinks to a knee to catch his breath, then stands to speak to the warlock
+        _scheduler
+            .Schedule(1500ms, [this, playerGuid](TaskContext /*context*/)
+            {
+                me->SetStandState(UNIT_STAND_STATE_KNEEL);
+                if (Player* player = ObjectAccessor::GetPlayer(*me, playerGuid))
+                    Talk(SAY_RITSSYN_I_LIVE, player);
+            })
+            .Schedule(4500ms, [this, playerGuid](TaskContext /*context*/)
+            {
+                me->SetStandState(UNIT_STAND_STATE_STAND);
+                if (Player* player = ObjectAccessor::GetPlayer(*me, playerGuid))
+                    Talk(SAY_RITSSYN_PIT_LORD, player);
+                // He talks on the way up to his spot
+                me->GetMotionMaster()->MovePoint(POINT_RITSSYN_UP_THE_PIT, RitssynUpThePit, true, {}, {}, MovementWalkRunSpeedSelectionMode::ForceWalk);
+            })
+            .Schedule(11s, [this, playerGuid](TaskContext /*context*/)
+            {
+                if (Player* player = ObjectAccessor::GetPlayer(*me, playerGuid))
+                    Talk(SAY_RITSSYN_REST_OF_THE_COUNCIL, player);
+            });
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        _scheduler.Update(diff);
+    }
+
+private:
+    TaskScheduler _scheduler;
+};
+// The click on Ritssyn's body is instant: he simply gets up
+class spell_warlock_soulstone_ritssyn : public SpellScript
+{
+    int32 CalcCastTime(int32 castTime) override
+    {
+        if (Unit* target = GetExplTargetUnit())
+            if (target->GetEntry() == NPC_RITSSYN_HALL)
+                return 0;
+        return castTime;
+    }
+
+    void Register() override { }
+};
 } // namespace DreadscarRiftOpening
 
 void AddSC_orderhall_warlock()
@@ -2382,6 +2511,8 @@ void AddSC_orderhall_warlock()
         RegisterCreatureAI(npc_heart_of_the_dreadscar_gateway);
         RegisterGameObjectAI(go_felblood_altar);
         RegisterGameObjectAI(go_ritssyn_soul_flame);
+        RegisterCreatureAI(npc_ritssyn_in_the_pit);
+        RegisterSpellScript(spell_warlock_soulstone_ritssyn);
     }
     {
         using namespace RitualRuination;
