@@ -2298,8 +2298,44 @@ struct go_felblood_altar : public GameObjectAI
 {
     go_felblood_altar(GameObject* go) : GameObjectAI(go) { }
 
+    // The altar rests as the pool; while a warlock has the forge open its centre block rises with the artifact over it,
+    // and it sinks again once nobody who opened it is still standing at it
+    static constexpr float FORGE_USER_RANGE = 8.0f;
+
+    GuidSet _forgeUsers;
+    uint32 _checkTimer = 0;
+
+    void UpdateAI(uint32 diff) override
+    {
+        if (_forgeUsers.empty())
+            return;
+
+        if (_checkTimer > diff)
+        {
+            _checkTimer -= diff;
+            return;
+        }
+        _checkTimer = 1000;
+
+        for (auto itr = _forgeUsers.begin(); itr != _forgeUsers.end();)
+        {
+            Player* user = ObjectAccessor::GetPlayer(*me, *itr);
+            if (!user || !user->IsWithinDist(me, FORGE_USER_RANGE))
+                itr = _forgeUsers.erase(itr);
+            else
+                ++itr;
+        }
+
+        if (_forgeUsers.empty())
+            me->SetGoState(GO_STATE_READY);
+    }
+
     bool OnGossipHello(Player* player) override
     {
+        _forgeUsers.insert(player->GetGUID());
+        _checkTimer = 1000;
+        me->SetGoState(GO_STATE_ACTIVE);
+
         if (player->GetQuestStatus(QUEST_POWER_OVERWHELMING) != QUEST_STATUS_INCOMPLETE)
             return false;
 
