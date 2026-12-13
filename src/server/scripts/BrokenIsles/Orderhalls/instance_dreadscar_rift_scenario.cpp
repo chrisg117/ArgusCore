@@ -26,6 +26,7 @@
 // readout, calibrated against this map (2026-11-15).
 
 #include "ScriptMgr.h"
+#include "ConditionMgr.h"
 #include "AreaTrigger.h"
 #include "AreaTriggerAI.h"
 #include "Conversation.h"
@@ -125,6 +126,7 @@ enum Data
 
     WORLD_SAFE_LOC_SCENARIO_GRAVEYARD   = 5342,
     SUMMON_GROUP_FEL_FIRES              = 1,       // creature_summon_groups of the map: the fires along the way out
+    SUMMON_GROUP_HEART_FEL_FIRES        = 2,       // 998: the fires left burning either side of the way from the gateway
 
     // Ritssyn 98771
     SAY_RITSSYN_NEW_BLOOD_WAKES         = 0,  // 100640
@@ -324,6 +326,7 @@ public:
                 InstanceScenario* scenario = instance->GetInstanceScenario();
                 if (!scenario || scenario->GetEntry()->ID != SCENARIO_THE_HEART_OF_THE_DREADSCAR)
                     instance->SetInstanceScenario(sScenarioMgr->CreateInstanceScenario(instance, SCENARIO_THE_HEART_OF_THE_DREADSCAR));
+                StageTheHeart(player);
                 return;
             }
 
@@ -467,8 +470,22 @@ public:
         void OnCreatureCreate(Creature* creature) override
         {
             InstanceScript::OnCreatureCreate(creature);
+
+            // 998: what loads after the staging goes as it comes in, like the rest (StageTheHeart)
+            if (_heartStaged && creature->GetSpawnId())
+            {
+                Player* warlock = ObjectAccessor::GetPlayer(instance, _heartWarlock);
+                if (creature->GetEntry() == NPC_NETHER_PORTAL
+                    || (warlock && !sConditionMgr->IsObjectMeetingVisibilityByObjectIdConditions(creature, warlock)))
+                {
+                    creature->m_Events.AddEventAtOffset([creature] { creature->DespawnOrUnsummon(0s, Seconds(WEEK)); }, 1ms);
+                    return;
+                }
+            }
+
             if (creature->GetEntry() != NPC_NETHER_PORTAL)
                 return;
+            _exitVortex = creature->GetGUID();
             // the exit gateway is live: the ritual's vortex (zone_orderhall_warlock.cpp) hangs in its arch
             creature->SetDisableGravity(true);
             creature->SetObjectScale(5.4f); // matched by eye in game: this gateway is far larger than the ritual portal
@@ -483,6 +500,34 @@ public:
                 return;
             _felWall = go->GetGUID();
             go->SetGoState(_barrierControlsUsed >= 2 ? GO_STATE_ACTIVE : GO_STATE_READY);
+        }
+
+        // The Heart of the Dreadscar comes back to a rift after the escape: the exit gateway (where Xel'toth stood) is
+        // dead and the warlock arrives through it; fel fires still
+        // burn either side of the way up to the archive
+        void StageTheHeart(Player* warlock)
+        {
+            if (_heartStaged)
+                return;
+            _heartStaged = true;
+            _heartWarlock = warlock->GetGUID();
+            // 962's spawns are only hidden from a warlock on 40731 (conditions), and a hidden one still fights: in 998
+            // they go
+            std::vector<Creature*> unseen;
+            for (auto const& [spawnId, creature] : instance->GetCreatureBySpawnIdStore())
+                if (!sConditionMgr->IsObjectMeetingVisibilityByObjectIdConditions(creature, warlock))
+                    unseen.push_back(creature);
+            for (Creature* creature : unseen)
+                creature->DespawnOrUnsummon(0s, Seconds(WEEK));
+            if (Creature* vortex = instance->GetCreature(_exitVortex))
+                vortex->DespawnOrUnsummon(0s, Seconds(WEEK));
+            instance->SummonCreatureGroup(SUMMON_GROUP_HEART_FEL_FIRES);
+            // the archive: the wall Jagganoth faces is down (its spawn is not seen on 40731), the north one behind him
+            // still burns as it did after the escape
+            if (GameObject* wall = GameObject::CreateGameObject(GO_ARCHIVE_FEL_WALL_NORTH, instance, ArchiveFelWallNorth,
+                ArchiveFelWallNorthRot, 255, GO_STATE_READY))
+                if (!instance->AddToMap(wall))
+                    delete wall;
         }
 
         uint32 GetData(uint32 type) const override
@@ -948,6 +993,9 @@ public:
         bool _outOfTheCage = false;
         bool _metCalydus = false;
         bool _xeltothDead = false;
+        ObjectGuid _exitVortex;
+        ObjectGuid _heartWarlock;
+        bool _heartStaged = false;
     };
 
     InstanceScript* GetInstanceScript(InstanceMap* map) const override

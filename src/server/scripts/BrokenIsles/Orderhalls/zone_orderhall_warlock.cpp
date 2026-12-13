@@ -2239,19 +2239,57 @@ enum Data
 // The Finale's front entrance (WorldSafeLocs 5333), where 998 starts
 Position const HeartOfTheDreadscarEntrance = { 3088.24f, 832.72f, 244.97f, 1.37f };
 
-// Ritual Gateway (fork template 1220015, seen with 40731 in the log): the Circle's fel gateway, the way into 998
-// (video 44:10). The New Blood ritual summons its own (101433, npc_new_blood_summoning_portal)
-struct go_dreadscar_heart_gateway : public GameObjectAI
+// 101433 - Summoning Portal, the New Blood ritual's gateway, standing open in the Circle while The Heart of the Dreadscar
+// is incomplete (phase 6765): the vortex hangs in its arch as it did during the ritual, and walking into it enters 998.
+// It cannot be clicked; the client has no areatrigger here, so the portal watches for the warlock itself
+struct npc_heart_of_the_dreadscar_gateway : public ScriptedAI
 {
-    go_dreadscar_heart_gateway(GameObject* go) : GameObjectAI(go) { }
+    using ScriptedAI::ScriptedAI;
 
-    bool OnGossipHello(Player* player) override
+    static constexpr uint32 NPC_NETHER_PORTAL = 74974;
+    static constexpr float VortexHeight = 6.0f;   // as on the ritual's gateway
+    static constexpr float VortexScale = 1.5f;
+    static constexpr float EnterRange = 3.5f;
+    static constexpr float EnterHeight = 4.0f;
+
+    void JustAppeared() override
     {
-        if (player->GetClass() == CLASS_WARLOCK && player->GetQuestStatus(QUEST_THE_HEART_OF_THE_DREADSCAR) == QUEST_STATUS_INCOMPLETE)
-            player->TeleportTo(MAP_DREADSCAR_RIFT_SCENARIO, HeartOfTheDreadscarEntrance.GetPositionX(), HeartOfTheDreadscarEntrance.GetPositionY(),
-                HeartOfTheDreadscarEntrance.GetPositionZ(), HeartOfTheDreadscarEntrance.GetOrientation());
-        return true;
+        me->ReplaceAllNpcFlags(UNIT_NPC_FLAG_NONE);
+        me->SetUninteractible(true);
+        me->SetImmuneToAll(true);
+
+        if (ObjectAccessor::GetCreature(*me, _vortex))
+            return;
+        if (Creature* vortex = me->SummonCreature(NPC_NETHER_PORTAL, me->GetPositionX(), me->GetPositionY(),
+            me->GetPositionZ() + VortexHeight, me->GetOrientation(), TEMPSUMMON_MANUAL_DESPAWN))
+        {
+            vortex->SetDisableGravity(true);
+            vortex->SetObjectScale(VortexScale);
+            vortex->SetUninteractible(true);
+            vortex->SetImmuneToAll(true);
+            _vortex = vortex->GetGUID();
+        }
     }
+
+    void UpdateAI(uint32 diff) override
+    {
+        _checkTimer += diff;
+        if (_checkTimer < 500)
+            return;
+        _checkTimer = 0;
+
+        std::list<Player*> players;
+        me->GetPlayerListInGrid(players, EnterRange);
+        for (Player* player : players)
+            if (player->IsAlive() && !player->IsBeingTeleported() && std::abs(player->GetPositionZ() - me->GetPositionZ()) < EnterHeight
+                && player->GetClass() == CLASS_WARLOCK && player->GetQuestStatus(QUEST_THE_HEART_OF_THE_DREADSCAR) == QUEST_STATUS_INCOMPLETE)
+                player->TeleportTo(MAP_DREADSCAR_RIFT_SCENARIO, HeartOfTheDreadscarEntrance.GetPositionX(), HeartOfTheDreadscarEntrance.GetPositionY(),
+                    HeartOfTheDreadscarEntrance.GetPositionZ(), HeartOfTheDreadscarEntrance.GetOrientation());
+    }
+
+private:
+    ObjectGuid _vortex;
+    uint32 _checkTimer = 0;
 };
 
 // Felblood Altar (fork template 1107001, an artifact forge): Power Overwhelming asks for the first trait, so while the
@@ -2305,7 +2343,7 @@ void AddSC_orderhall_warlock()
 {
     {
         using namespace DreadscarRiftOpening;
-        RegisterGameObjectAI(go_dreadscar_heart_gateway);
+        RegisterCreatureAI(npc_heart_of_the_dreadscar_gateway);
         RegisterGameObjectAI(go_felblood_altar);
         RegisterGameObjectAI(go_ritssyn_soul_flame);
     }
