@@ -1626,7 +1626,9 @@ enum Data
     NPC_CREDIT_LISTENED_TO_GULDAN       = 110581,
     NPC_CREDIT_KILLED_ALLARIS           = 114337,
     NPC_GULDAN                          = 110533,
+    NPC_IMAGE_OF_GULDAN                 = 110548,
     NPC_ALLARIS_RITUAL                  = 110556,
+    NPC_ASPIRING_WARLOCK                = 110543,
     NPC_CALYDUS_ESCAPE                  = 109838,
 
     ITEM_SCEPTER_OF_SARGERAS            = 128941,
@@ -1634,15 +1636,26 @@ enum Data
     SPELL_FLY_TO_FINALE                 = 219917, // linked summon of 219877: the ridden Fel Bat
     SPELL_TAKE_THE_SCEPTER              = 219839,
     SPELL_PORTAL_OVERLOAD               = 219920, // periodic: 219923 credits Ruin the ritual and removes the guise
+    SPELL_FEL_CHANNELING                = 215282,
+    SPELL_LEGION_HOLOGRAM               = 194150,
 
-    SAY_GULDAN_REINFORCEMENTS           = 0, // 116381
-    SAY_GULDAN_CONVENIENT               = 1, // 116382
+    POINT_ALTAR_END                     = 1,
+    POINT_GULDAN_PAUSE                  = 1,
+    POINT_GULDAN_PORTAL                 = 2,
+    POINT_ALLARIS_FIGHT                 = 1,
+
+    SAY_GULDAN_THE_BOOK_IS_HERE         = 0, // 117564
+    SAY_GULDAN_BOTH_DONE_WELL           = 1, // 117565
     SAY_GULDAN_AMPLIFY                  = 2, // 117566
     SAY_GULDAN_ANCHOR                   = 3, // 117567
     SAY_GULDAN_ONLY_ONE                 = 4, // 117576
-    SAY_GULDAN_THE_VICTOR               = 5, // 117590
-    SAY_GULDAN_THE_TIME_HAS_COME        = 6, // 117591
+    SAY_IMAGE_THE_VICTOR                = 0, // 117590
+    SAY_IMAGE_LET_US_BEGIN              = 1, // 120133
+    SAY_IMAGE_THE_TIME_HAS_COME         = 2, // 117591
     SAY_ALLARIS_WHICH_OF_US             = 0, // 117568
+    SAY_ALLARIS_FOES_AFTER_ALL          = 1, // 117582
+    SAY_ALLARIS_TRUE_POWER              = 2, // 117586
+    SAY_ALLARIS_SLAIN                   = 3, // 117588
     SAY_CALYDUS_TIME_TO_GO              = 0  // 118551
 };
 
@@ -1714,6 +1727,15 @@ struct npc_fel_bat_ritual_ruination : public ScriptedAI
             rider->KilledMonsterCredit(NPC_CREDIT_FEL_BAT_RIDE, me->GetGUID()); // 43254 has NO_CREDIT_FOR_PROXY: a credit needs a source guid
         if (Vehicle* vehicle = me->GetVehicleKit())
             vehicle->RemoveAllPassengers();
+        // Gul'dan calls from the ritual as the bat sets down (the recording, 39:02)
+        _scheduler.Schedule(2s, [this](TaskContext)
+        {
+            Player* rider = ObjectAccessor::GetPlayer(*me, _rider);
+            if (!rider || rider->GetQuestObjectiveData(QUEST_RITUAL_RUINATION, QUEST_OBJECTIVE_ALLARIS_KILLED) > 0)
+                return;
+            if (Creature* guldan = me->FindNearestCreature(NPC_GULDAN, 200.0f))
+                guldan->AI()->Talk(SAY_GULDAN_THE_BOOK_IS_HERE, rider);
+        });
         _scheduler.Schedule(3s, [this](TaskContext) { Leave(); });
     }
 
@@ -1772,52 +1794,76 @@ public:
     }
 };
 
-// 110533 - Gul'dan at the ritual: he takes the warlock for Jergosh's stand-in, sets the two aspirants against each other,
-// and once Allaris falls starts the ritual and goes through the portal
+// The meeting, timed and placed from the recording (39:39-40:53): Gul'dan walks off towards the portal during his third line,
+// stops at the foot of the rise when Allaris calls after him, and goes on once he has answered
+Position const GuldanPausePosition = { -627.12f, 2558.51f, 83.69f };
+Position const GuldanPortalPosition = { -592.36f, 2508.73f, 89.14f }; // halfway up the steps, in the middle; he fades from there
+Position const AllarisFightPosition = { -633.27f, 2566.83f, 82.39f };
+Position const ImageOfGuldanPosition = { -622.67f, 2578.36f, 85.9f, 2.2361f }; // in the Communicator (252045)
+
+static Creature* FindFriendlyAllaris(Creature const* near)
+{
+    Creature* allaris = near->FindNearestCreature(NPC_ALLARIS_RITUAL, 80.0f);
+    return allaris && allaris->GetFaction() != FACTION_MONSTER ? allaris : nullptr;
+}
+
+// 110533 - Gul'dan at the ritual: he greets the two aspirants, sets them against each other and leaves through the portal
 struct npc_guldan_ritual_ruination : public ScriptedAI
 {
     using ScriptedAI::ScriptedAI;
+
+    void JustAppeared() override
+    {
+        _scheduler.CancelAll();
+        _started = false;
+        // Left over from a fight nobody finished
+        if (Creature* allaris = me->FindNearestCreature(NPC_ALLARIS_RITUAL, 80.0f))
+            if (allaris->GetFaction() == FACTION_MONSTER && !allaris->IsEngaged())
+                allaris->DespawnOrUnsummon(0s, 1s);
+    }
 
     void MoveInLineOfSight(Unit* who) override
     {
         Player* player = who->ToPlayer();
         if (_started || !player || !me->IsWithinDistInMap(player, 35.0f)
             || player->GetQuestStatus(QUEST_RITUAL_RUINATION) != QUEST_STATUS_INCOMPLETE
-            || player->GetQuestObjectiveData(QUEST_RITUAL_RUINATION, QUEST_OBJECTIVE_ALLARIS_KILLED) > 0)
+            || player->GetQuestObjectiveData(QUEST_RITUAL_RUINATION, QUEST_OBJECTIVE_ALLARIS_KILLED) > 0
+            || !FindFriendlyAllaris(me))
             return;
 
         _started = true;
         ObjectGuid const playerGuid = player->GetGUID();
-        Talk(SAY_GULDAN_REINFORCEMENTS, player);
-        _scheduler.Schedule(7s, [this, playerGuid](TaskContext /*context*/) { Talk(SAY_GULDAN_CONVENIENT, Get(playerGuid)); })
-            .Schedule(14s, [this, playerGuid](TaskContext /*context*/) { Talk(SAY_GULDAN_AMPLIFY, Get(playerGuid)); })
-            .Schedule(21s, [this, playerGuid](TaskContext /*context*/) { Talk(SAY_GULDAN_ANCHOR, Get(playerGuid)); })
-            .Schedule(27s, [this, playerGuid](TaskContext /*context*/)
+        Talk(SAY_GULDAN_BOTH_DONE_WELL, player);
+        _scheduler.Schedule(12s, [this, playerGuid](TaskContext /*context*/) { Talk(SAY_GULDAN_AMPLIFY, Get(playerGuid)); })
+            .Schedule(33s, [this, playerGuid](TaskContext /*context*/) { Talk(SAY_GULDAN_ANCHOR, Get(playerGuid)); })
+            .Schedule(34500ms, [this](TaskContext /*context*/)
             {
-                if (Creature* allaris = me->FindNearestCreature(NPC_ALLARIS_RITUAL, 60.0f))
-                    allaris->AI()->Talk(SAY_ALLARIS_WHICH_OF_US, Get(playerGuid));
+                me->SetWalk(true);
+                me->GetMotionMaster()->MovePoint(POINT_GULDAN_PAUSE, GuldanPausePosition);
             })
-            .Schedule(32s, [this, playerGuid](TaskContext /*context*/)
+            .Schedule(47s, [this, playerGuid](TaskContext /*context*/)
             {
-                Player* player = Get(playerGuid);
-                Talk(SAY_GULDAN_ONLY_ONE, player);
-                if (!player)
-                    return;
-                player->KilledMonsterCredit(NPC_CREDIT_LISTENED_TO_GULDAN, me->GetGUID());
-                if (Creature* allaris = me->FindNearestCreature(NPC_ALLARIS_RITUAL, 60.0f))
+                if (Creature* allaris = FindFriendlyAllaris(me))
                 {
-                    allaris->SetFaction(FACTION_MONSTER);
-                    allaris->AI()->AttackStart(player);
+                    allaris->SetStandState(UNIT_STAND_STATE_STAND);
+                    allaris->AI()->Talk(SAY_ALLARIS_WHICH_OF_US, Get(playerGuid));
                 }
+            })
+            .Schedule(56s, [this, playerGuid](TaskContext /*context*/) { Talk(SAY_GULDAN_ONLY_ONE, Get(playerGuid)); })
+            .Schedule(60s, [this, playerGuid](TaskContext /*context*/)
+            {
+                if (Player* player = Get(playerGuid))
+                    player->KilledMonsterCredit(NPC_CREDIT_LISTENED_TO_GULDAN, me->GetGUID());
+                if (Creature* allaris = FindFriendlyAllaris(me))
+                    allaris->AI()->SetGUID(playerGuid, 0);
+                me->GetMotionMaster()->MovePoint(POINT_GULDAN_PORTAL, GuldanPortalPosition);
             });
     }
 
-    // Allaris is dead (npc_allaris_ritual_ruination)
-    void SetGUID(ObjectGuid const& playerGuid, int32 /*id*/) override
+    void MovementInform(uint32 type, uint32 id) override
     {
-        _scheduler.Schedule(4s, [this, playerGuid](TaskContext /*context*/) { Talk(SAY_GULDAN_THE_VICTOR, Get(playerGuid)); })
-            .Schedule(12s, [this, playerGuid](TaskContext /*context*/) { Talk(SAY_GULDAN_THE_TIME_HAS_COME, Get(playerGuid)); })
-            .Schedule(18s, [this](TaskContext /*context*/) { me->DespawnOrUnsummon(0s, 5min); });
+        if (type == POINT_MOTION_TYPE && id == POINT_GULDAN_PORTAL)
+            me->DespawnOrUnsummon(0s, 5min);
     }
 
     void UpdateAI(uint32 diff) override
@@ -1831,25 +1877,141 @@ private:
     bool _started = false;
 };
 
-// 110556 - Allaris Narassin, the other aspirant: fought once Gul'dan says only one is needed
+// 110556 - Allaris Narassin, the other aspirant: once Gul'dan says only one is needed, Allaris runs in front of the warlock
+// and attacks
 struct npc_allaris_ritual_ruination : public ScriptedAI
 {
     using ScriptedAI::ScriptedAI;
 
+    void JustAppeared() override
+    {
+        _scheduler.CancelAll();
+        _wounded = false;
+        me->RestoreFaction();
+        Position home;
+        me->GetRespawnPosition(home.m_positionX, home.m_positionY, home.m_positionZ);
+        home.SetOrientation(me->GetOrientation());
+        me->SetHomePosition(home);
+        me->SetStandState(UNIT_STAND_STATE_KNEEL);
+    }
+
+    // Gul'dan has given the answer
+    void SetGUID(ObjectGuid const& playerGuid, int32 /*id*/) override
+    {
+        _playerGuid = playerGuid;
+        _scheduler.Schedule(5s, [this](TaskContext /*context*/)
+        {
+            me->SetWalk(false);
+            me->GetMotionMaster()->MovePoint(POINT_ALLARIS_FIGHT, AllarisFightPosition);
+        });
+    }
+
+    void MovementInform(uint32 type, uint32 id) override
+    {
+        if (type != POINT_MOTION_TYPE || id != POINT_ALLARIS_FIGHT)
+            return;
+
+        me->SetHomePosition(me->GetPosition());
+        if (Player* player = ObjectAccessor::GetPlayer(*me, _playerGuid))
+            me->SetFacingToObject(player);
+        _scheduler.Schedule(3s, [this](TaskContext /*context*/)
+        {
+            Talk(SAY_ALLARIS_FOES_AFTER_ALL, ObjectAccessor::GetPlayer(*me, _playerGuid));
+        }).Schedule(4500ms, [this](TaskContext /*context*/)
+        {
+            Player* player = ObjectAccessor::GetPlayer(*me, _playerGuid);
+            me->SetFaction(FACTION_MONSTER);
+            if (player && player->IsAlive() && me->IsWithinDistInMap(player, 80.0f))
+                AttackStart(player);
+        });
+    }
+
+    void DamageTaken(Unit* /*attacker*/, uint32& damage, DamageEffectType /*damageType*/, SpellInfo const* /*spellInfo*/) override
+    {
+        if (_wounded || !me->HealthBelowPctDamaged(50, damage) || damage >= me->GetHealth())
+            return;
+        _wounded = true;
+        Talk(SAY_ALLARIS_TRUE_POWER, me->GetVictim());
+    }
+
+    // The warlock lost or ran. While Gul'dan is away Allaris waits for another try; with him back, the meeting starts over
+    void JustReachedHome() override
+    {
+        _wounded = false;
+        if (me->GetFaction() == FACTION_MONSTER && me->FindNearestCreature(NPC_GULDAN, 60.0f))
+            me->DespawnOrUnsummon(0s, 1s);
+    }
+
     void JustDied(Unit* killer) override
     {
         Player* player = killer ? killer->GetCharmerOrOwnerPlayerOrPlayerItself() : nullptr;
+        Talk(SAY_ALLARIS_SLAIN, player);
         if (!player)
             return;
         player->KilledMonsterCredit(NPC_CREDIT_KILLED_ALLARIS, me->GetGUID());
-        if (Creature* guldan = me->FindNearestCreature(NPC_GULDAN, 80.0f))
-            guldan->AI()->SetGUID(player->GetGUID(), 0);
+        if (player->GetQuestStatus(QUEST_RITUAL_RUINATION) == QUEST_STATUS_INCOMPLETE)
+            player->SummonCreature(NPC_IMAGE_OF_GULDAN, ImageOfGuldanPosition, TEMPSUMMON_TIMED_DESPAWN, 15min, 0, 0, player->GetGUID());
     }
 
-    void UpdateAI(uint32 /*diff*/) override
+    void UpdateAI(uint32 diff) override
     {
+        _scheduler.Update(diff);
         UpdateVictim();
     }
+
+private:
+    TaskScheduler _scheduler;
+    ObjectGuid _playerGuid;
+    bool _wounded = false;
+};
+
+// 110548 - Image of Gul'dan: from the far side of the portal he speaks through the Communicator (the recording, 41:54-42:50),
+// to the one who won
+struct npc_image_of_guldan_ritual_ruination : public ScriptedAI
+{
+    using ScriptedAI::ScriptedAI;
+
+    void IsSummonedBy(WorldObject* summoner) override
+    {
+        _playerGuid = summoner->GetGUID();
+        me->SetDisableGravity(true);
+        DoCastSelf(SPELL_LEGION_HOLOGRAM, true);
+        _scheduler.Schedule(6s, GROUP_BEFORE_THE_SCEPTER, [this](TaskContext /*context*/) { Talk(SAY_IMAGE_THE_VICTOR, Get()); })
+            .Schedule(26s, GROUP_BEFORE_THE_SCEPTER, [this](TaskContext /*context*/) { Talk(SAY_IMAGE_LET_US_BEGIN, Get()); })
+            .Schedule(1s, [this](TaskContext context)
+            {
+                Player* player = Get();
+                if (!player || player->GetQuestStatus(QUEST_RITUAL_RUINATION) != QUEST_STATUS_INCOMPLETE
+                    || player->GetQuestObjectiveData(QUEST_RITUAL_RUINATION, QUEST_OBJECTIVE_RITUAL_RUINED) > 0)
+                {
+                    me->DespawnOrUnsummon();
+                    return;
+                }
+                if (!_scepterTaken && player->GetQuestObjectiveData(QUEST_RITUAL_RUINATION, QUEST_OBJECTIVE_ARTIFACT_LOOTED) > 0)
+                {
+                    context.CancelGroup(GROUP_BEFORE_THE_SCEPTER);
+                    if (!player->HasAura(SPELL_TAKE_THE_SCEPTER)) // the scene
+                    {
+                        _scepterTaken = true;
+                        Talk(SAY_IMAGE_THE_TIME_HAS_COME, player);
+                    }
+                }
+                context.Repeat(1s);
+            });
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        _scheduler.Update(diff);
+    }
+
+private:
+    static constexpr uint32 GROUP_BEFORE_THE_SCEPTER = 1;
+
+    Player* Get() const { return ObjectAccessor::GetPlayer(*me, _playerGuid); }
+    TaskScheduler _scheduler;
+    ObjectGuid _playerGuid;
+    bool _scepterTaken = false;
 };
 
 // 219839 - Scepter of Sargeras (the click on the Scepter on the altar): FORCE_EQUIP_ITEM is not handled by this core,
@@ -1891,7 +2053,63 @@ static bool CanRuinTheRitual(Player* player)
         && !player->HasAura(SPELL_PORTAL_OVERLOAD);
 }
 
-// 252046 - Legion Altar: with the Scepter in hand, a click turns the ritual's portals on its masters (the recording, 43:04)
+// 110543 - Aspiring Shadow Council Warlock: the altar (252046) calls one from each side up to its ends, where they channel
+// until it lets them go
+struct npc_ritual_ruination_warlock : public ScriptedAI
+{
+    using ScriptedAI::ScriptedAI;
+
+    void Reset() override
+    {
+        _altar.Clear();
+    }
+
+    void SetGUID(ObjectGuid const& guid, int32 /*id*/) override
+    {
+        _altar = guid;
+        if (guid.IsEmpty())
+        {
+            me->RemoveAurasDueToSpell(SPELL_FEL_CHANNELING);
+            me->GetMotionMaster()->Clear();
+            me->GetMotionMaster()->MoveTargetedHome();
+        }
+        else if (GameObject* altar = ObjectAccessor::GetGameObject(*me, guid))
+        {
+            // beside the end of the altar on this side: its length runs along its local y
+            Position const end = altar->GetPositionWithOffset({ 0.0f, IsLeftOf(altar) ? 4.5f : -4.5f, 0.0f });
+            me->SetWalk(false);
+            me->GetMotionMaster()->MovePoint(POINT_ALTAR_END, end);
+        }
+    }
+
+    void MovementInform(uint32 type, uint32 id) override
+    {
+        if (type != POINT_MOTION_TYPE || id != POINT_ALTAR_END)
+            return;
+
+        if (GameObject* altar = ObjectAccessor::GetGameObject(*me, _altar))
+        {
+            me->SetFacingToObject(altar);
+            // turning ends the spell, so once the turn is done
+            me->m_Events.AddEventAtOffset([this]
+            {
+                if (!_altar.IsEmpty())
+                    DoCastSelf(SPELL_FEL_CHANNELING, true);
+            }, 500ms);
+        }
+    }
+
+    bool IsLeftOf(GameObject const* altar) const
+    {
+        return altar->GetRelativeAngle(me) < float(M_PI);
+    }
+
+private:
+    ObjectGuid _altar;
+};
+
+// 252046 - Legion Altar: with the Scepter in hand, a click turns the ritual's portals on its masters (the recording, 43:04).
+// While it waits for that click, a warlock channels at each end of it (42:55)
 struct go_ritual_ruination_altar : public GameObjectAI
 {
     go_ritual_ruination_altar(GameObject* go) : GameObjectAI(go) { }
@@ -1902,6 +2120,64 @@ struct go_ritual_ruination_altar : public GameObjectAI
             player->CastSpell(player, SPELL_PORTAL_OVERLOAD, CastSpellExtraArgsInit{ .TriggerFlags = TRIGGERED_FULL_MASK });
         return true;
     }
+
+    void UpdateAI(uint32 diff) override
+    {
+        _checkTimer += diff;
+        if (_checkTimer < 1000)
+            return;
+        _checkTimer = 0;
+
+        std::vector<Player*> players;
+        me->GetPlayerListInGrid(players, 80.0f);
+        bool const wanted = std::any_of(players.begin(), players.end(), [](Player const* player)
+        {
+            return player->GetQuestStatus(QUEST_RITUAL_RUINATION) == QUEST_STATUS_INCOMPLETE
+                && player->GetQuestObjectiveData(QUEST_RITUAL_RUINATION, QUEST_OBJECTIVE_ARTIFACT_LOOTED) > 0
+                && player->GetQuestObjectiveData(QUEST_RITUAL_RUINATION, QUEST_OBJECTIVE_RITUAL_RUINED) == 0
+                && !player->HasAura(SPELL_TAKE_THE_SCEPTER); // the scene
+        });
+
+        if (!wanted)
+        {
+            _waited = 0;
+            for (ObjectGuid const& guid : _warlocks)
+                if (Creature* warlock = ObjectAccessor::GetCreature(*me, guid))
+                    warlock->AI()->SetGUID(ObjectGuid::Empty, 0);
+            _warlocks.clear();
+        }
+        else if (_warlocks.empty() && ++_waited > 6)
+            CallWarlocks();
+    }
+
+private:
+    // the nearest one on each side
+    void CallWarlocks()
+    {
+        std::vector<Creature*> warlocks;
+        me->GetCreatureListWithEntryInGrid(warlocks, NPC_ASPIRING_WARLOCK, 60.0f);
+        std::array<Creature*, 2> nearest = { };
+        for (Creature* warlock : warlocks)
+        {
+            if (!warlock->IsAlive())
+                continue;
+            Creature*& side = nearest[me->GetRelativeAngle(warlock) < float(M_PI) ? 0 : 1];
+            if (!side || me->GetDistance(warlock) < me->GetDistance(side))
+                side = warlock;
+        }
+
+        for (Creature* warlock : nearest)
+        {
+            if (!warlock)
+                continue;
+            _warlocks.push_back(warlock->GetGUID());
+            warlock->AI()->SetGUID(me->GetGUID(), 0);
+        }
+    }
+
+    GuidVector _warlocks;
+    uint32 _checkTimer = 0;
+    uint32 _waited = 0;
 };
 
 // 1220019 - Scepter of Sargeras (upright over the altar): free to take once Allaris is slain
@@ -1921,7 +2197,7 @@ struct go_ritual_ruination_scepter : public GameObjectAI
 
 // 219923 - Portal Overload (the tick): the ritual is ruined, and Calydus's way out is open (110476, seen from here on;
 // its click casts 219705). He calls from beside it ("Quick, quick, through my portal! Flee!")
-Position const CalydusAtTheEscapePortal = { -690.5f, 2649.5f, 78.83f, 5.36f };
+Position const CalydusAtTheEscapePortal = { -690.5f, 2649.5f, 77.6f, 5.36f };
 
 class spell_warlock_portal_overload : public SpellScript
 {
@@ -2039,6 +2315,8 @@ void AddSC_orderhall_warlock()
         RegisterCreatureAI(npc_fel_bat_ritual_ruination);
         RegisterCreatureAI(npc_guldan_ritual_ruination);
         RegisterCreatureAI(npc_allaris_ritual_ruination);
+        RegisterCreatureAI(npc_image_of_guldan_ritual_ruination);
+        RegisterCreatureAI(npc_ritual_ruination_warlock);
         RegisterSpellScript(spell_warlock_take_the_scepter);
         RegisterGameObjectAI(go_ritual_ruination_altar);
         RegisterGameObjectAI(go_ritual_ruination_scepter);
