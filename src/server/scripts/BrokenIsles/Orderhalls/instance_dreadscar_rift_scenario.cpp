@@ -36,14 +36,17 @@
 #include "GameObject.h"
 #include "GameObjectAI.h"
 #include "InstanceScenario.h"
+#include "Item.h"
 #include "InstanceScript.h"
 #include "Loot.h"
 #include "LootMgr.h"
 #include "GameTime.h"
 #include "Map.h"
 #include "MotionMaster.h"
+#include "MoveSplineInit.h"
 #include "MoveSplineInitArgs.h"
 #include "ObjectAccessor.h"
+#include "PhasingHandler.h"
 #include "Player.h"
 #include <functional>
 #include "ScenarioMgr.h"
@@ -153,6 +156,9 @@ enum Data
     SAY_CALYDUS_TAKE_IT                 = 7,  // 103458
     SAY_CALYDUS_FLEE                    = 8,  // 103429
     SAY_CALYDUS_WAY_OPEN                = 9,  // 103433
+    SAY_CALYDUS_TAKE_HIS_HEART          = 10, // 103857 (998)
+    SAY_CALYDUS_TO_THE_ALTAR            = 11, // 103882 (998)
+    SAY_CALYDUS_COME_TO_SERVE           = 12, // 103868 (998): the Dreadscar have come to serve
     // guards
     SAY_SUNDERER_ESCAPED                = 0,  // 100804
     SAY_TORTURER_SILENT_WORGEN          = 0,  // 100868 (Zinnin's)
@@ -206,6 +212,7 @@ enum Data
     DATA_NELACH_DEAD                    = 5,
     DATA_XELTOTH_DEAD                   = 6,
     DATA_BARRIER_CONTROL_USED           = 7, // value: which Barrier Control, 1 or 2
+    DATA_HEART_JAGGANOTH_DEAD           = 8, // 998: Jagganoth died in the rune circle; Calydus comes
 
     ACTION_KNEEL                        = 1,
     ACTION_RELEASE                      = 2,
@@ -217,6 +224,7 @@ enum Data
     POINT_CALYDUS_ARCHIVE               = 2,
     POINT_CALYDUS_RUNE_CIRCLE           = 3,
     POINT_CALYDUS_GATEWAY               = 4,
+    POINT_CALYDUS_SEAT                  = 5,
 
     PATH_CALYDUS_FLEES                  = 15220100 // waypoint_path: from the north wall round to Xel'toth (paced 2026-12-10)
 };
@@ -255,6 +263,51 @@ Position const SmashLandingOthers[3] = { { 3085.50f, 1002.50f, 255.00f, 0.00f },
                                          { 3089.00f, 1009.00f, 255.00f, 0.00f } };
 Position const JagganothArchive   = { 3093.20f,  956.00f, 257.74f, 1.34f };
 Position const CalydusGatewayMouth = { 3086.50f,  840.00f, 245.00f, 1.57f };
+
+enum HeartOfTheDreadscar
+{
+    STEP_BECOMING_THE_OVERLORD          = 2059,
+
+    EVENT_JAGGANOTH_DEFEATED            = 48186,
+    EVENT_HEART_PLACED                  = 48182,
+    EVENT_ARMIES_COMMANDED              = 48187,
+
+    ITEM_HEART_OF_THE_OVERLORD          = 132880,
+    GO_HEART_OF_THE_RULER_PLACED        = 246325,
+    SPELL_VISUAL_HEART_OUTLINE_FADE     = 15719,  // the model faded to 10% (kit 14518: a lone alpha procedural effect)
+    SPELL_VISUAL_HEART_OUTLINE_GLOW     = 70933,  // a yellow shimmer (kit 89285, ShadowyEffect 781); the pair picked live in the client
+    GO_LEGION_CHAIN                     = 246150,
+    NPC_MEPHISTROTH_IMAGE               = 101477,
+    DISPLAY_MEPHISTROTH_IMAGE           = 63653,
+    NPC_DREADSCAR_RAIDER                = 101491,
+    NPC_BULZAN                          = 99702,
+    SAY_MEPHISTROTH_SLAIN               = 0,    // 103858 So, mortal, you have slain one of my generals...
+    SAY_MEPHISTROTH_SAVOR               = 1,    // 103859 Savor your victory while you can, warlock...
+    SAY_MEPHISTROTH_MEET_AGAIN          = 2,    // 103860 We will meet again...
+    SPELL_ORDER_HALL_TRANSITION         = 201205  // TELEPORT_UNITS (spell_target_position: the hall by Calydus) + credit 101524
+};
+
+
+// The Heart of the Dreadscar (998): the rune circle's centre, where Jagganoth crawls to die; Calydus comes up from the
+// archive's east side and stands by the body, and leads the way out west past the open wall to the Seat of the Overlord
+Position const HeartArenaCentre      = { 3095.99f,  965.00f, 257.74f, 0.0f };
+Position const HeartCalydusArrival   = { 3122.00f,  962.00f, 257.50f, 3.14f };
+Position const HeartCalydusByTheBody = { 3106.00f,  963.00f, 257.74f, 3.14f };
+// out through the archive's open west side, round and up the ramp to the Seat of the Overlord (the route as walked in
+// the client, 2026-12-13); he stops at the top of the hill, short of the Seat
+std::array<Position, 30> const HeartCalydusToTheSeat =
+{ {
+    { 3106.00f, 963.00f, 257.74f }, { 3096.69f, 953.22f, 257.74f }, { 3087.32f, 953.22f, 257.38f },
+    { 3079.13f, 957.98f, 257.38f }, { 3072.09f, 963.15f, 257.38f }, { 3066.48f, 965.93f, 257.38f },
+    { 3058.60f, 966.42f, 257.94f }, { 3045.63f, 967.52f, 257.08f }, { 3039.01f, 972.31f, 256.94f },
+    { 3036.74f, 980.39f, 259.00f }, { 3036.68f, 988.14f, 260.62f }, { 3038.15f, 996.80f, 261.54f },
+    { 3041.46f, 1002.88f, 262.26f }, { 3045.78f, 1010.09f, 263.29f }, { 3051.28f, 1019.02f, 265.46f },
+    { 3055.22f, 1024.82f, 266.87f }, { 3059.13f, 1030.62f, 268.20f }, { 3064.98f, 1039.33f, 270.14f },
+    { 3069.47f, 1046.44f, 271.55f }, { 3073.22f, 1052.35f, 272.84f }, { 3078.85f, 1061.21f, 275.02f },
+    { 3083.46f, 1067.89f, 276.76f }, { 3088.25f, 1074.18f, 278.43f }, { 3092.43f, 1079.17f, 279.78f },
+    { 3098.50f, 1085.94f, 282.02f }, { 3106.13f, 1092.03f, 284.67f }, { 3111.86f, 1094.96f, 285.55f },
+    { 3119.59f, 1098.92f, 286.17f }, { 3124.49f, 1103.07f, 286.35f }, { 3125.29f, 1105.08f, 286.45f, 1.12f },
+} };
 
 static bool RunsScenario(Map const* map, uint32 scenarioId)
 {
@@ -376,6 +429,9 @@ public:
         {
             switch (type)
             {
+                case DATA_HEART_JAGGANOTH_DEAD:
+                    HeartCalydusComes();
+                    break;
                 case DATA_SEND_EVENT:
                     SendScenarioEvent(data);
                     if (data == EVENT_BESHTAL_ENSLAVED)
@@ -530,6 +586,60 @@ public:
                     delete wall;
         }
 
+        // Jagganoth is dead in the rune circle: Calydus comes up beside him (the video, 1:45-1:52), and once the heart is
+        // out he leads the way to the Seat of the Overlord, out past the archive's open west side
+        void HeartCalydusComes()
+        {
+            if (!_heartCalydus.IsEmpty())
+                return;
+            Creature* calydus = instance->SummonCreature(NPC_CALYDUS_PRISON, HeartCalydusArrival);
+            if (!calydus)
+                return;
+            _heartCalydus = calydus->GetGUID();
+            calydus->SetWalk(true);
+            calydus->GetMotionMaster()->MovePoint(0, HeartCalydusByTheBody);
+            ObjectGuid const c = _heartCalydus;
+            calydus->m_Events.AddEventAtOffset([this, c]
+            {
+                if (Creature* calydus = instance->GetCreature(c))
+                    calydus->AI()->Talk(SAY_CALYDUS_TAKE_HIS_HEART, ObjectAccessor::GetPlayer(instance, _heartWarlock));
+            }, 3s);
+        }
+
+        void HeartCalydusLeads(uint32 diff)
+        {
+            if (_heartCalydus.IsEmpty() || _heartCalydusLeads)
+                return;
+            if (_heartCheck > diff)
+            {
+                _heartCheck -= diff;
+                return;
+            }
+            _heartCheck = 500;
+            Creature* calydus = instance->GetCreature(_heartCalydus);
+            if (!calydus)
+                return;
+            for (MapReference const& ref : instance->GetPlayers())
+            {
+                Player* player = ref.GetSource();
+                if (!player->HasItemCount(ITEM_HEART_OF_THE_OVERLORD, 1, true))
+                    continue;
+                _heartCalydusLeads = true;
+                calydus->AI()->Talk(SAY_CALYDUS_TO_THE_ALTAR, player);
+                calydus->GetMotionMaster()->LaunchMoveSpline([](Movement::MoveSplineInit& init)
+                {
+                    Movement::PointsArray path;
+                    for (Position const& point : HeartCalydusToTheSeat)
+                        path.emplace_back(point.GetPositionX(), point.GetPositionY(), point.GetPositionZ());
+                    init.MovebyPath(path);
+                    init.SetWalk(true);
+                    init.SetVelocity(3.5f); // a little quicker than his walk
+                    init.SetFacing(HeartCalydusToTheSeat.back().GetOrientation());
+                }, POINT_CALYDUS_SEAT, MOTION_PRIORITY_NORMAL, POINT_MOTION_TYPE);
+                return;
+            }
+        }
+
         uint32 GetData(uint32 type) const override
         {
             return type == DATA_XELTOTH_DEAD ? uint32(_xeltothDead) : 0;
@@ -545,6 +655,7 @@ public:
         {
             _scheduler.Update(diff);
             HoldTheWall(diff);
+            HeartCalydusLeads(diff);
 
             InstanceScenario const* scenario = instance->GetInstanceScenario();
             uint32 const step = scenario && scenario->GetStep() ? scenario->GetStep()->ID : 0;
@@ -995,6 +1106,9 @@ public:
         bool _xeltothDead = false;
         ObjectGuid _exitVortex;
         ObjectGuid _heartWarlock;
+        ObjectGuid _heartCalydus;
+        bool _heartCalydusLeads = false;
+        uint32 _heartCheck = 0;
         bool _heartStaged = false;
     };
 
@@ -1507,19 +1621,6 @@ struct at_dreadscar_scenario_way_out : AreaTriggerAI
 // Jagganoth's death sends 48186 and gives the heart (2058 is the data's AcquireItem); the altar in the Seat of the
 // Overlord takes the heart (48182), the armies answer after a wait (48187), and the Order Hall Transition (201205) takes the
 // warlock to the hall and credits Dreadscar Rift claimed
-enum HeartOfTheDreadscar
-{
-    STEP_BECOMING_THE_OVERLORD          = 2059,
-
-    EVENT_JAGGANOTH_DEFEATED            = 48186,
-    EVENT_HEART_PLACED                  = 48182,
-    EVENT_ARMIES_COMMANDED              = 48187,
-
-    ITEM_HEART_OF_THE_OVERLORD          = 132880,
-    SPELL_ORDER_HALL_TRANSITION         = 201205  // TELEPORT_UNITS (spell_target_position: the hall by Calydus) + credit 101524
-};
-
-constexpr Milliseconds ARMIES_ANSWER_DELAY = 10s; // the wait before Jagganoth's armies are commanded
 
 // 101892 - Jagganoth, Overlord of the Dreadscar, 998's boss (98831 is 962's, hidden from a warlock on 40731). The
 // template's spell list is empty and his one named spell (199150 Smash) is a jump to a marker, so he fights in melee
@@ -1528,9 +1629,76 @@ struct boss_jagganoth_heart_of_the_dreadscar : public ScriptedAI
 {
     using ScriptedAI::ScriptedAI;
 
+    // His yells reach the whole map: from the gateway up to the archive the warlock is taunted as they come
+    enum
+    {
+        SAY_LITTLE_WARLOCK_RETURNS      = 0, // 103851, the warlock steps off the gateway
+        SAY_FRIENDS_AMUSE_MEPHISTROTH   = 1, // 103852, between the fires
+        SAY_A_GIFT_FOR_HIM              = 2, // 103853, past the fires
+        SAY_YOU_WILL_BE_BROKEN          = 3, // 103854, at the archive
+        SAY_NOT_POSSIBLE                = 4, // 103855, at half health
+        SAY_CANNOT_BE                   = 5, // 103856, at a fifth
+        SAY_MEPHISTROTH_WILL_TAKE_YOU   = 6  // 103861, his death
+    };
+
+    struct Taunt
+    {
+        uint8 group;
+        bool (*reached)(Player const* player, Creature const* me);
+    };
+
+    static constexpr Position Arrival = { 3088.24f, 832.72f, 244.97f, 0.0f };
+
+    static bool OffTheGateway(Player const* player, Creature const*) { return player->GetExactDist2d(Arrival) > 8.0f; }
+    static bool AmongTheFires(Player const* player, Creature const*) { return player->GetPositionY() > 880.0f; }
+    static bool PastTheFires(Player const* player, Creature const*) { return player->GetPositionY() > 912.0f; }
+    static bool AtTheArchive(Player const* player, Creature const* me) { return player->GetExactDist2d(me) < 30.0f; }
+
+    static constexpr Taunt Taunts[] =
+    {
+        { SAY_LITTLE_WARLOCK_RETURNS,    &OffTheGateway },
+        { SAY_FRIENDS_AMUSE_MEPHISTROTH, &AmongTheFires },
+        { SAY_A_GIFT_FOR_HIM,            &PastTheFires },
+        { SAY_YOU_WILL_BE_BROKEN,        &AtTheArchive }
+    };
+
+    static constexpr uint32 POINT_CRAWL_CENTRE = 1;
+
     void JustAppeared() override
     {
         me->SetFaction(FACTION_MONSTER);
+        // not to be fought before "Come, warlock! You will be broken!" (the video, 0:47)
+        me->SetImmuneToPC(true);
+    }
+
+    void EnterEvadeMode(EvadeReason why) override
+    {
+        if (_crawling)
+            return;
+        ScriptedAI::EnterEvadeMode(why);
+    }
+
+    // The killing blow does not kill him: he crawls back to the rune circle's centre and dies there (the video, 1:38-1:45)
+    void Crawl()
+    {
+        _crawling = true;
+        me->SetReactState(REACT_PASSIVE);
+        me->AttackStop();
+        me->SetImmuneToPC(true);
+        me->GetMotionMaster()->Clear();
+        if (me->GetExactDist2d(HeartArenaCentre) < 2.0f)
+        {
+            me->KillSelf();
+            return;
+        }
+        me->SetWalk(true);
+        me->GetMotionMaster()->MovePoint(POINT_CRAWL_CENTRE, HeartArenaCentre);
+    }
+
+    void MovementInform(uint32 type, uint32 id) override
+    {
+        if (type == POINT_MOTION_TYPE && id == POINT_CRAWL_CENTRE)
+            me->KillSelf();
     }
 
     // He stands in the archive's rune circle, where 962's tome is: in 962 he is hidden from the warlock (40731), and he
@@ -1546,16 +1714,51 @@ struct boss_jagganoth_heart_of_the_dreadscar : public ScriptedAI
             ScriptedAI::MoveInLineOfSight(who);
     }
 
-    void JustDied(Unit* killer) override
+    void DamageTaken(Unit* attacker, uint32& damage, DamageEffectType /*damageType*/, SpellInfo const* /*spellInfo*/) override
     {
-        SendEvent(me, EVENT_JAGGANOTH_DEFEATED);
-        // The bot cannot loot, and the heart is the scenario's item: it is given on the kill (the S3 Jergosh pattern)
-        if (Player* player = killer ? killer->GetCharmerOrOwnerPlayerOrPlayerItself() : nullptr)
-            if (!player->HasItemCount(ITEM_HEART_OF_THE_OVERLORD, 1, true))
-                player->AddItem(ITEM_HEART_OF_THE_OVERLORD, 1);
+        if (_crawling)
+        {
+            if (attacker != me)
+                damage = 0;
+            return;
+        }
+        if (damage >= me->GetHealth())
+        {
+            damage = me->GetHealth() - 1;
+            Crawl();
+        }
+        if (!_half && me->HealthBelowPctDamaged(50, damage))
+        {
+            _half = true;
+            Talk(SAY_NOT_POSSIBLE);
+        }
+        if (!_fifth && me->HealthBelowPctDamaged(20, damage))
+        {
+            _fifth = true;
+            Talk(SAY_CANNOT_BE);
+        }
     }
 
-    void UpdateAI(uint32 /*diff*/) override
+    void JustDied(Unit* /*killer*/) override
+    {
+        Talk(SAY_MEPHISTROTH_WILL_TAKE_YOU);
+        SendEvent(me, EVENT_JAGGANOTH_DEFEATED);
+        // the heart is cut out of the body: a quest click on the corpse (spellclick 200095 Extracting Heart,
+        // spell_dreadscar_extracting_heart; the template's INTERACT_WHILE_DEAD type flag lets the client offer it).
+        // Death clears the npcflags, so the click comes back once he is a corpse. He is still of a hostile faction, and
+        // the client offers no click on a hostile unit without INTERACT_WHILE_HOSTILE; the crawl's immunity comes off too
+        Creature* self = me;
+        me->m_Events.AddEventAtOffset([self]
+        {
+            self->SetImmuneToPC(false);
+            self->SetUnitFlag2(UNIT_FLAG2_INTERACT_WHILE_HOSTILE);
+            self->SetNpcFlag(UNIT_NPC_FLAG_SPELLCLICK);
+        }, 500ms);
+        if (InstanceScript* instance = me->GetInstanceScript())
+            instance->SetData(DATA_HEART_JAGGANOTH_DEAD, 1);
+    }
+
+    void UpdateAI(uint32 diff) override
     {
         if (!RunsScenario(me->GetMap(), SCENARIO_THE_HEART_OF_THE_DREADSCAR))
         {
@@ -1563,15 +1766,93 @@ struct boss_jagganoth_heart_of_the_dreadscar : public ScriptedAI
                 EnterEvadeMode(EvadeReason::Other);
             return;
         }
+        Taunt(diff);
+        if (_crawling)
+            return;
         UpdateVictim();
     }
+
+private:
+    // One taunt at a time, each once, a few seconds apart so a quick warlock does not hear them over each other
+    void Taunt(uint32 diff)
+    {
+        if (_nextTaunt >= std::size(Taunts))
+            return;
+        if (_tauntWait > diff)
+        {
+            _tauntWait -= diff;
+            return;
+        }
+        _tauntWait = 500;
+
+        for (MapReference const& ref : me->GetMap()->GetPlayers())
+        {
+            Player const* player = ref.GetSource();
+            if (!player->IsAlive() || player->IsGameMaster() || !Taunts[_nextTaunt].reached(player, me))
+                continue;
+            Talk(Taunts[_nextTaunt].group);
+            if (Taunts[_nextTaunt].group == SAY_YOU_WILL_BE_BROKEN)
+            {
+                me->SetImmuneToPC(false);
+                AttackStart(const_cast<Player*>(player));
+            }
+            ++_nextTaunt;
+            _tauntWait = 6000;
+            return;
+        }
+    }
+
+    size_t _nextTaunt = 0;
+    uint32 _tauntWait = 0;
+    bool _half = false;
+    bool _fifth = false;
+    bool _crawling = false;
 };
 
-// The altar in the Seat of the Overlord (fork template): a use with the heart places it; the armies then answer on their
+// 246148 The Heart of the Ruler, the outline on the Seat of the Overlord: a use with the heart (the Placing cast) places it; the armies then answer on their
 // own (the walkthrough of the time: the last criterion completes by waiting), and the transition follows
+// Mephistroth's image, behind the heart
+Position const HeartMephistroth = { 3168.53f, 1163.59f, 289.585f, 3.97236f };
+
+// the Dreadscar come up the hill: where each one appears on the slope below the Seat and where it stands
+struct DreadscarArmyMember
+{
+    uint32 Entry;
+    Position Start;
+    Position Stand;
+};
+
+std::array<DreadscarArmyMember, 10> const HeartDreadscarArmy =
+{ {
+    { NPC_BULZAN,           { 3086.72f, 1074.75f, 278.60f }, { 3130.0f, 1120.0f, 287.5f, 0.85f } },
+    { NPC_DREADSCAR_RAIDER, { 3071.07f, 1061.13f, 274.83f }, { 3118.0f, 1112.0f, 286.0f, 0.85f } },
+    { NPC_DREADSCAR_RAIDER, { 3078.33f, 1048.94f, 273.06f }, { 3125.0f, 1102.0f, 286.4f, 0.85f } },
+    { NPC_DREADSCAR_RAIDER, { 3074.32f, 1066.96f, 276.09f }, { 3121.0f, 1118.0f, 286.6f, 0.85f } },
+    { NPC_DREADSCAR_RAIDER, { 3076.68f, 1058.00f, 274.31f }, { 3122.0f, 1109.0f, 286.2f, 0.85f } },
+    { NPC_DREADSCAR_RAIDER, { 3080.09f, 1063.70f, 275.69f }, { 3127.0f, 1113.0f, 286.8f, 0.85f } },
+    { NPC_DREADSCAR_RAIDER, { 3082.26f, 1054.68f, 274.42f }, { 3130.0f, 1106.0f, 286.6f, 0.85f } },
+    { NPC_DREADSCAR_RAIDER, { 3073.47f, 1051.81f, 272.88f }, { 3119.0f, 1104.0f, 286.0f, 0.85f } },
+    { NPC_DREADSCAR_RAIDER, { 3086.09f, 1060.36f, 275.89f }, { 3133.0f, 1111.0f, 287.2f, 0.85f } },
+    { NPC_DREADSCAR_RAIDER, { 3067.66f, 1055.55f, 273.55f }, { 3115.0f, 1108.0f, 285.8f, 0.85f } },
+} };
+
+// the Legion chains that form on the placed heart
+std::array<Position, 4> const HeartChains =
+{ {
+    { 3158.31f, 1141.19f, 299.588f, 1.12326f }, { 3141.82f, 1156.67f, 293.389f, 3.69949f },
+    { 3158.88f, 1140.16f, 293.232f, 1.05329f }, { 3142.78f, 1156.07f, 299.581f, 3.61868f },
+} };
+
 struct go_seat_of_the_overlord_altar : public GameObjectAI
 {
     go_seat_of_the_overlord_altar(GameObject* go) : GameObjectAI(go) { }
+
+    void InitializeAI() override
+    {
+        // the outline look: the object's two visual fields carry one effect each, the fade and the yellow
+        me->SetUInt32Value(GAMEOBJECT_SPELL_VISUAL_ID, SPELL_VISUAL_HEART_OUTLINE_FADE);
+        me->SetUInt32Value(GAMEOBJECT_STATE_SPELL_VISUAL_ID, SPELL_VISUAL_HEART_OUTLINE_GLOW);
+    }
 
     bool OnGossipHello(Player* player) override
     {
@@ -1586,24 +1867,121 @@ struct go_seat_of_the_overlord_altar : public GameObjectAI
             player->DestroyItemCount(ITEM_HEART_OF_THE_OVERLORD, 1, true);
             _heartPlaced = true;
             SendEvent(me, EVENT_HEART_PLACED);
+            PlaceTheHeart();
         }
 
-        player->m_Events.AddEventAtOffset([player]
-        {
-            if (player->GetMapId() != MAP_DREADSCAR_RIFT_SCENARIO || player->IsBeingTeleported())
-                return;
-            SendEvent(player, EVENT_ARMIES_COMMANDED);
-            player->m_Events.AddEventAtOffset([player]
-            {
-                if (player->GetMapId() == MAP_DREADSCAR_RIFT_SCENARIO && !player->IsBeingTeleported())
-                    player->CastSpell(player, SPELL_ORDER_HALL_TRANSITION, CastSpellExtraArgsInit{ .TriggerFlags = TRIGGERED_FULL_MASK });
-            }, 3s);
-        }, ARMIES_ANSWER_DELAY);
+        TheDreadscarAnswer(player);
         return true;
     }
 
 private:
+    // Mephistroth's image behind the heart and his three lines, then the Dreadscar come up the hill to their new lord,
+    // Calydus speaks for them, the armies are commanded and the transition takes the warlock to the hall
+    void TheDreadscarAnswer(Player* player)
+    {
+        Map* map = me->GetMap();
+        auto inScene = [player] { return player->GetMapId() == MAP_DREADSCAR_RIFT_SCENARIO && !player->IsBeingTeleported(); };
+        // he speaks from the image itself (the video shows no talking head)
+        ObjectGuid imageGuid;
+        if (Creature* image = map->SummonCreature(NPC_MEPHISTROTH_IMAGE, HeartMephistroth, nullptr, 21s))
+        {
+            image->SetDisplayId(DISPLAY_MEPHISTROTH_IMAGE); // the scene's own model (his conversation actor's), not the template's
+            imageGuid = image->GetGUID();
+        }
+        auto speak = [player, map, imageGuid, inScene](uint8 group)
+        {
+            if (inScene())
+                if (Creature* image = map->GetCreature(imageGuid))
+                    image->AI()->Talk(group, player);
+        };
+        speak(SAY_MEPHISTROTH_SLAIN);
+        player->m_Events.AddEventAtOffset([speak] { speak(SAY_MEPHISTROTH_SAVOR); }, 8s);
+        player->m_Events.AddEventAtOffset([player, map, speak]
+        {
+            speak(SAY_MEPHISTROTH_MEET_AGAIN);
+            if (player->GetMapId() != MAP_DREADSCAR_RIFT_SCENARIO)
+                return;
+            for (DreadscarArmyMember const& member : HeartDreadscarArmy)
+                if (Creature* demon = map->SummonCreature(member.Entry, member.Start, nullptr, 40s))
+                {
+                    demon->SetWalk(true);
+                    demon->GetMotionMaster()->MovePoint(0, member.Stand);
+                }
+        }, 16s);
+        player->m_Events.AddEventAtOffset([player, inScene]
+        {
+            if (!inScene())
+                return;
+            if (Creature* calydus = player->FindNearestCreature(NPC_CALYDUS_PRISON, 60.0f))
+            {
+                calydus->SetFacingToObject(player);
+                calydus->AI()->Talk(SAY_CALYDUS_COME_TO_SERVE, player);
+            }
+        }, 32s);
+        player->m_Events.AddEventAtOffset([player, inScene]
+        {
+            if (!inScene())
+                return;
+            SendEvent(player, EVENT_ARMIES_COMMANDED);
+            player->m_Events.AddEventAtOffset([player, inScene]
+            {
+                if (inScene())
+                    player->CastSpell(player, SPELL_ORDER_HALL_TRANSITION, CastSpellExtraArgsInit{ .TriggerFlags = TRIGGERED_FULL_MASK });
+            }, 3s);
+        }, 37s);
+    }
+
+    // the outline gives way to the heart itself, and the Legion chains form on it
+    void PlaceTheHeart()
+    {
+        Map* map = me->GetMap();
+        auto place = [map](uint32 entry, Position const& pos)
+        {
+            QuaternionData const rot = QuaternionData::fromEulerAnglesZYX(pos.GetOrientation(), 0.0f, 0.0f);
+            if (GameObject* go = GameObject::CreateGameObject(entry, map, pos, rot, 255, GO_STATE_READY))
+            {
+                PhasingHandler::InitDbPhaseShift(go->GetPhaseShift(), PHASE_USE_FLAGS_ALWAYS_VISIBLE, 0, 0);
+                map->AddToMap(go);
+            }
+        };
+        place(GO_HEART_OF_THE_RULER_PLACED, *me);
+        for (Position const& chain : HeartChains)
+            place(GO_LEGION_CHAIN, chain);
+        me->SetFlag(GO_FLAG_NOT_SELECTABLE);
+        me->DespawnOrUnsummon(1s, Seconds(WEEK));
+    }
+
     bool _heartPlaced = false;
+};
+
+// 200095 - Extracting Heart, the click on Jagganoth's corpse: the heart (the AcquireItem criterion completes on it), and
+// its loot toast a moment later
+class spell_dreadscar_extracting_heart : public SpellScript
+{
+    void GiveTheHeart()
+    {
+        Player* player = GetCaster()->ToPlayer();
+        if (!player || player->HasItemCount(ITEM_HEART_OF_THE_OVERLORD, 1, true))
+            return;
+        ItemPosCountVec dest;
+        if (player->CanStoreNewItem(NULL_BAG, NULL_SLOT, dest, ITEM_HEART_OF_THE_OVERLORD, 1) != EQUIP_ERR_OK)
+            return;
+        Item* heart = player->StoreNewItem(dest, ITEM_HEART_OF_THE_OVERLORD, true);
+        if (!heart)
+            return;
+        player->SendNewItem(heart, 1, false, false);
+        ObjectGuid const heartGuid = heart->GetGUID();
+        player->m_Events.AddEventAtOffset([player, heartGuid]
+        {
+            if (Item* item = player->GetItemByGuid(heartGuid))
+                player->SendDisplayToast(ITEM_HEART_OF_THE_OVERLORD, DisplayToastType::NewItem, false, 1, DisplayToastMethod::Loot, 0, item);
+        }, 1500ms);
+    }
+
+    void Register() override
+    {
+        AfterCast += SpellCastFn(spell_dreadscar_extracting_heart::GiveTheHeart);
+    }
 };
 
 // 101052 - Fire Wall Bunny: one of the escape's fel fires
@@ -1679,6 +2057,7 @@ void AddSC_instance_dreadscar_rift_scenario()
     new instance_dreadscar_rift_scenario();
     RegisterCreatureAI(boss_jagganoth_heart_of_the_dreadscar);
     RegisterGameObjectAI(go_seat_of_the_overlord_altar);
+    RegisterSpellScript(spell_dreadscar_extracting_heart);
     RegisterGameObjectAI(go_dreadscar_barrier_control);
     RegisterCreatureAI(npc_dreadscar_scenario_hostile);
     RegisterCreatureAI(npc_ritssyn_flamescowl_prisoner);
