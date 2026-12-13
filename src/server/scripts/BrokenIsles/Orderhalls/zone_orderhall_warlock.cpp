@@ -2233,6 +2233,8 @@ enum Data
 
     NPC_CREDIT_RITSSYN_RESURRECTED      = 101969,
     NPC_RITSSYN_HALL                    = 101921,
+    QUEST_THE_PATH_OF_THE_DREADSCAR     = 40824,
+    NPC_RITSSYN_LEADING                 = 106622,
 
     MAP_DREADSCAR_RIFT_SCENARIO         = 1522
 };
@@ -2502,6 +2504,89 @@ class spell_warlock_soulstone_ritssyn : public SpellScript
 
     void Register() override { }
 };
+// The Path of the Dreadscar (40824): once the warlock takes it from Ritssyn by his soul flame, Ritssyn sets off up to the
+// Command Map, where his spawn by the map takes the quest in. The walking Ritssyn is the warlock's own summon (another
+// Ritssyn entry, phased like them); he does not wait: once the warlock is out of sight of him or at the map first, or he
+// is there, he goes, and the one by the map is what the warlock sees.
+struct npc_ritssyn_leads_to_the_command_map : public ScriptedAI
+{
+    npc_ritssyn_leads_to_the_command_map(Creature* creature) : ScriptedAI(creature) { }
+
+    static constexpr uint32 POINT_COMMAND_MAP = 1;
+    static constexpr float LEAVE_BEHIND_DISTANCE = 50.0f;
+    static constexpr float AT_THE_MAP_DISTANCE = 12.0f;
+    static constexpr Position RitssynByTheCommandMap = { 3039.5f, 897.0f, 247.45f };
+
+    void IsSummonedBy(WorldObject* summoner) override
+    {
+        _playerGuid = summoner->GetGUID();
+        WalkOn();
+        _scheduler.Schedule(1s, [this](TaskContext context)
+        {
+            Player* player = ObjectAccessor::GetPlayer(*me, _playerGuid);
+            if (!player || player->GetQuestStatus(QUEST_THE_PATH_OF_THE_DREADSCAR) == QUEST_STATUS_NONE
+                || !me->IsWithinDist(player, LEAVE_BEHIND_DISTANCE)
+                || player->GetExactDist2d(RitssynByTheCommandMap) < AT_THE_MAP_DISTANCE)
+            {
+                me->DespawnOrUnsummon();
+                return;
+            }
+            context.Repeat();
+        });
+    }
+
+    void WalkOn()
+    {
+        me->GetMotionMaster()->MovePoint(POINT_COMMAND_MAP, RitssynByTheCommandMap, true, {}, {}, MovementWalkRunSpeedSelectionMode::ForceWalk);
+    }
+
+    void MovementInform(uint32 type, uint32 id) override
+    {
+        if (type != POINT_MOTION_TYPE || id != POINT_COMMAND_MAP)
+            return;
+
+        // A long way may come in pieces: walk on until he is there
+        if (me->GetExactDist2d(RitssynByTheCommandMap) > 3.0f)
+        {
+            _scheduler.Schedule(1ms, [this](TaskContext /*context*/) { WalkOn(); });
+            return;
+        }
+        me->DespawnOrUnsummon(500ms);
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        _scheduler.Update(diff);
+    }
+
+private:
+    ObjectGuid _playerGuid;
+    TaskScheduler _scheduler;
+};
+
+struct npc_ritssyn_by_his_soul_flame : public ScriptedAI
+{
+    npc_ritssyn_by_his_soul_flame(Creature* creature) : ScriptedAI(creature) { }
+
+    void OnQuestAccept(Player* player, Quest const* quest) override
+    {
+        if (quest->GetQuestId() == QUEST_THE_PATH_OF_THE_DREADSCAR)
+            player->SummonCreature(NPC_RITSSYN_LEADING, me->GetPosition(), TEMPSUMMON_TIMED_DESPAWN, 10min);
+    }
+};
+// The hall's Command Map is only a click target on the Battle Plans board (its model is a placeholder the client keeps
+// small); grown, its click covers the whole board
+struct npc_dreadscar_command_map : public ScriptedAI
+{
+    npc_dreadscar_command_map(Creature* creature) : ScriptedAI(creature) { }
+
+    static constexpr float BOARD_SCALE = 9.0f;
+
+    void Reset() override
+    {
+        me->SetObjectScale(BOARD_SCALE);
+    }
+};
 } // namespace DreadscarRiftOpening
 
 void AddSC_orderhall_warlock()
@@ -2512,6 +2597,9 @@ void AddSC_orderhall_warlock()
         RegisterGameObjectAI(go_felblood_altar);
         RegisterGameObjectAI(go_ritssyn_soul_flame);
         RegisterCreatureAI(npc_ritssyn_in_the_pit);
+        RegisterCreatureAI(npc_ritssyn_by_his_soul_flame);
+        RegisterCreatureAI(npc_dreadscar_command_map);
+        RegisterCreatureAI(npc_ritssyn_leads_to_the_command_map);
         RegisterSpellScript(spell_warlock_soulstone_ritssyn);
     }
     {
