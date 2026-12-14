@@ -873,6 +873,7 @@ enum WarriorDalaranMessenger
 
 static constexpr float MessengerFollowDistance = 3.0f;
 static constexpr float MessengerFollowAngle = 0.0f;
+static constexpr float MessengerFacingArc = 0.5f;
 
 // Summoned in Dalaran from the 7.0 Order Campaign aura (224240), for the summoning warrior alone. They walk up to the
 // warrior, offer the quest (our own data) and remind them until it is taken
@@ -899,6 +900,13 @@ struct npc_warrior_dalaran_messenger : public ScriptedAI
             SayToWarrior(SAY_MESSENGER_REMINDER);
             context.Repeat(45s);
         });
+        KeepFacingWarrior();
+    }
+
+    void MovementInform(uint32 type, uint32 /*id*/) override
+    {
+        if (type == FOLLOW_MOTION_TYPE)
+            FaceWarrior();
     }
 
     void OnQuestAccept(Player* player, Quest const* quest) override
@@ -909,6 +917,7 @@ struct npc_warrior_dalaran_messenger : public ScriptedAI
         _scheduler.CancelAll();
         me->GetMotionMaster()->Clear();
         me->GetMotionMaster()->MoveIdle();
+        KeepFacingWarrior();
         Talk(SAY_MESSENGER_ACCEPTED, player);
         me->DespawnOrUnsummon(8s);
     }
@@ -919,6 +928,24 @@ struct npc_warrior_dalaran_messenger : public ScriptedAI
     }
 
 private:
+    // A follower stops with its target's own facing, as a pet beside its master does; the messenger stands before the
+    // warrior, so that would turn the messenger's back
+    void FaceWarrior()
+    {
+        Player* player = ObjectAccessor::GetPlayer(*me, _playerGuid);
+        if (player && !me->isMoving() && !me->HasInArc(MessengerFacingArc, player))
+            me->SetFacingToObject(player);
+    }
+
+    void KeepFacingWarrior()
+    {
+        _scheduler.Schedule(1s, [this](TaskContext context)
+        {
+            FaceWarrior();
+            context.Repeat();
+        });
+    }
+
     void SayToWarrior(uint8 line)
     {
         Player* player = ObjectAccessor::GetPlayer(*me, _playerGuid);
