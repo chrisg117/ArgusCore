@@ -16,6 +16,7 @@
  */
 
 #include "ScriptMgr.h"
+#include "broken_shore_formation.h"
 #include "Conversation.h"
 #include "DB2Structure.h"
 #include "EventMap.h"
@@ -38,6 +39,7 @@
 #include "TaskScheduler.h"
 #include "TemporarySummon.h"
 #include <algorithm>
+#include <memory>
 
 #define DataHeader "BrokenShoreArtifact"
 
@@ -276,7 +278,7 @@ static constexpr float MaxwellTempleRange = 25.0f;
 Position const LightsHopeChapel = { 2280.0f, -5280.0f, 82.1f, 3.1f };
 static constexpr Milliseconds LeaveDelay = 4s;
 
-// Scenario 775, The Legend of the Ashbringer. The lines follow the clock of a recording of the live game
+// Scenario 775, The Legend of the Ashbringer; a warrior gets scenario 933 instead, see broken_shore_formation.h. The lines follow the clock of a recording of the live game
 class instance_broken_shore_artifact : public InstanceMapScript
 {
 public:
@@ -292,6 +294,20 @@ public:
 
         void OnPlayerEnter(Player* player) override
         {
+            // Nobody has been here yet: the first one's class says which of the map's scenarios this is
+            if (!_formation && !_paladin)
+            {
+                if (BrokenShoreFormation::IsFor(player))
+                    _formation = std::make_unique<BrokenShoreFormation>(instance, this);
+                else
+                    _paladin = true;
+            }
+            if (_formation)
+            {
+                _formation->OnPlayerEnter(player);
+                return;
+            }
+
             switch (GetStepId())
             {
                 case SCENARIO_STEP_SOUNDING_THE_CHARGE:
@@ -316,6 +332,12 @@ public:
                 default:
                     break;
             }
+        }
+
+        void OnPlayerLeave(Player* player) override
+        {
+            if (_formation)
+                _formation->OnPlayerLeave(player);
         }
 
         void OnCreatureCreate(Creature* creature) override
@@ -360,6 +382,12 @@ public:
 
         void OnUnitDeath(Unit* unit) override
         {
+            if (_formation)
+            {
+                _formation->OnUnitDeath(unit);
+                return;
+            }
+
             switch (unit->GetEntry())
             {
                 case NPC_RAVENOUS_FELSTALKER:
@@ -396,6 +424,12 @@ public:
 
         void SetData(uint32 type, uint32 data) override
         {
+            if (_formation)
+            {
+                _formation->SetData(type, data);
+                return;
+            }
+
             switch (type)
             {
                 case DATA_ASHBRINGER_LOOTED:
@@ -430,6 +464,12 @@ public:
 
         void Update(uint32 diff) override
         {
+            if (_formation)
+            {
+                _formation->Update(diff);
+                return;
+            }
+
             // The steps also end by events the client's spells send, so what a step brings is started from here
             if (uint32 step = GetStepId(); step != _step)
             {
@@ -808,6 +848,8 @@ public:
             _events.ScheduleEvent(EVENT_REINFORCEMENTS, ReinforcementDelay);
         }
 
+        std::unique_ptr<BrokenShoreFormation> _formation; // the warrior's scenario
+        bool _paladin = false;
         EventMap _events;
         GuidVector _army;
         GuidVector _crusaders;
