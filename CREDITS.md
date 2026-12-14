@@ -20,6 +20,7 @@ script `wars_intro_scenario.cpp` (commit 9222216e).
 | 2026-12-13 | Spawn positions: the Dreadscar Rift and The Heart of the Dreadscar | `2026_12_13_00`, `_02`, `_08`, `_13`, `_16`, `_22`, `_23` |
 | 2026-12-14 | High Overlord Saurfang's position and facing in Dalaran | `2026_12_14_02` |
 | 2026-12-14 | Second Battle of the Broken Shore (warrior): spawn positions, weapons, conversation lines, times and actors; the course of the battle, its spells and timers from the script | `2026_12_14_03`; also `broken_shore_formation.cpp` |
+| 2026-12-14 | Skyhold (warrior): the weapon choice's question and Protection answer, and the turn-in texts of Odyn and the Valarjar and Weapons of Legend (the texts are Blizzard's) | `2026_12_14_04` |
 
 About 420 spawn positions and 63 patrol points (`2026_12_13_00`) are the same as in that database; creatures and facings at
 those spots may follow it too. A few of the positions are also used in `instance_dreadscar_rift_scenario.cpp` and
