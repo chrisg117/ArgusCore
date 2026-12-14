@@ -16,6 +16,7 @@
  */
 
 #include "Containers.h"
+#include "DB2Stores.h"
 #include "MotionMaster.h"
 #include "MovementTypedefs.h"
 #include "ObjectAccessor.h"
@@ -24,6 +25,8 @@
 #include "QuestDef.h"
 #include "ScriptMgr.h"
 #include "ScriptedCreature.h"
+#include "ScriptedGossip.h"
+#include "SpellScript.h"
 #include "TaskScheduler.h"
 #include "TemporarySummon.h"
 #include "WaypointDefines.h"
@@ -496,6 +499,64 @@ struct npc_leaving_valarjar_2 : public npc_valarjar_paying_respect_to_odyn
     std::span<WaypointNode const> GetPathToDespawnPoint() const override { return PathLeavingValarjar03; }
 };
 
+enum WarriorWeaponsOfLegend
+{
+    QUEST_WEAPONS_OF_LEGEND                 = 40579,
+
+    GOSSIP_MENU_REVIEW_WEAPONS              = 19091,
+
+    PLAYERCHOICE_RESPONSE_PROTECTION        = 492,
+
+    SPELL_PLAYER_CHOICE_WEAPONS_OF_LEGEND   = 197999,
+    SPELL_PROTECTION_CHOSEN                 = 198011,
+
+    SPELL_FORCE_SPECIALIZATION_ARMS         = 211253,
+    SPELL_FORCE_SPECIALIZATION_FURY         = 211254
+};
+
+// 236 - Weapons of Legend: Protection (Arms and Fury have no artifact quest yet)
+class playerchoice_weapons_of_legend_warrior : public PlayerChoiceScript
+{
+public:
+    playerchoice_weapons_of_legend_warrior() : PlayerChoiceScript("playerchoice_weapons_of_legend_warrior") { }
+
+    void OnResponse(WorldObject* /*object*/, Player* player, PlayerChoice const* /*choice*/, PlayerChoiceResponse const* response) override
+    {
+        // The first pick credits the quest; a late click on the window must not pick a second weapon
+        if (player->GetQuestStatus(QUEST_WEAPONS_OF_LEGEND) != QUEST_STATUS_INCOMPLETE)
+            return;
+
+        if (response->ResponseId == PLAYERCHOICE_RESPONSE_PROTECTION)
+            player->CastSpell(player, SPELL_PROTECTION_CHOSEN, CastSpellExtraArgsInit{ .TriggerFlags = TRIGGERED_FULL_MASK });
+    }
+};
+
+// 211253 - Force Specialization (Arms)
+// 211254 - Force Specialization (Fury)
+// 211255 - Force Specialization (Protection)
+class spell_warrior_force_specialization : public SpellScript
+{
+    void HandleDummy(SpellEffIndex /*effIndex*/) const
+    {
+        Player* player = GetHitUnit()->ToPlayer();
+        if (!player)
+            return;
+
+        ChrSpecialization spec = ChrSpecialization::WarriorProtection;
+        if (GetSpellInfo()->Id == SPELL_FORCE_SPECIALIZATION_ARMS)
+            spec = ChrSpecialization::WarriorArms;
+        else if (GetSpellInfo()->Id == SPELL_FORCE_SPECIALIZATION_FURY)
+            spec = ChrSpecialization::WarriorFury;
+
+        player->ActivateTalentGroup(sChrSpecializationStore.AssertEntry(AsUnderlyingType(spec)));
+    }
+
+    void Register() override
+    {
+        OnEffectHitTarget += SpellEffectFn(spell_warrior_force_specialization::HandleDummy, EFFECT_0, SPELL_EFFECT_DUMMY);
+    }
+};
+
 // 96469 - Odyn
 struct npc_odyn : public ScriptedAI
 {
@@ -516,6 +577,23 @@ struct npc_odyn : public ScriptedAI
             WelcomeWarriors();
             context.Repeat();
         });
+    }
+
+    void OnQuestAccept(Player* player, Quest const* quest) override
+    {
+        if (quest->GetQuestId() == QUEST_WEAPONS_OF_LEGEND)
+            player->CastSpell(player, SPELL_PLAYER_CHOICE_WEAPONS_OF_LEGEND, true);
+    }
+
+    bool OnGossipSelect(Player* player, uint32 menuId, uint32 /*gossipListId*/) override
+    {
+        if (menuId != GOSSIP_MENU_REVIEW_WEAPONS)
+            return false;
+
+        CloseGossipMenuFor(player);
+        if (player->GetQuestStatus(QUEST_WEAPONS_OF_LEGEND) == QUEST_STATUS_INCOMPLETE)
+            player->CastSpell(player, SPELL_PLAYER_CHOICE_WEAPONS_OF_LEGEND, true);
+        return true;
     }
 
 private:
@@ -1016,4 +1094,6 @@ void AddSC_orderhall_warrior()
     RegisterCreatureAI(npc_valkyr_of_odyn_7);
     RegisterCreatureAI(npc_weapon_inspector_valarjar);
     new scene_odyn_intro();
+    new playerchoice_weapons_of_legend_warrior();
+    RegisterSpellScript(spell_warrior_force_specialization);
 }
