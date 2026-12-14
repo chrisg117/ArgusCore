@@ -935,7 +935,8 @@ enum GrowingPowerData
 {
     QUEST_GROWING_POWER                     = 42844,
 
-    AREA_LIGHTS_HOPE_CHAPEL                 = 2268
+    AREA_LIGHTS_HOPE_CHAPEL                 = 2268,
+    AREA_SANCTUM_OF_LIGHT                   = 7638  // the hall below it, an area of its own
 };
 
 // 42844 - Growing Power: the breadcrumb back to the Sanctum for Rise, Champions (39696), which follows A Sound Plan.
@@ -968,7 +969,7 @@ private:
     {
         if (player->GetClass() != CLASS_PALADIN || player->GetQuestStatus(QUEST_A_SOUND_PLAN) != QUEST_STATUS_REWARDED
             || player->GetQuestStatus(QUEST_GROWING_POWER) != QUEST_STATUS_NONE || player->GetQuestStatus(QUEST_RISE_CHAMPIONS) != QUEST_STATUS_NONE
-            || areaId == AREA_LIGHTS_HOPE_CHAPEL)
+            || areaId == AREA_LIGHTS_HOPE_CHAPEL || areaId == AREA_SANCTUM_OF_LIGHT)
             return;
 
         Quest const* quest = sObjectMgr->GetQuestTemplate(QUEST_GROWING_POWER);
