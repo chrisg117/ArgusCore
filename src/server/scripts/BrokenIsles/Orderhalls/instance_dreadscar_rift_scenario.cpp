@@ -213,6 +213,7 @@ enum Data
     DATA_XELTOTH_DEAD                   = 6,
     DATA_BARRIER_CONTROL_USED           = 7, // value: which Barrier Control, 1 or 2
     DATA_HEART_JAGGANOTH_DEAD           = 8, // 998: Jagganoth died in the rune circle; Calydus comes
+    DATA_HEART_PLACED                   = 9, // 998: the heart is on the Seat; a warlock who comes back gets the ending again
 
     ACTION_KNEEL                        = 1,
     ACTION_RELEASE                      = 2,
@@ -339,6 +340,9 @@ static bool BelongsInTheScenario(Player const* player)
     return newBlood == QUEST_STATUS_INCOMPLETE || newBlood == QUEST_STATUS_COMPLETE || heart == QUEST_STATUS_INCOMPLETE;
 }
 
+// 998's ending, from the placed heart to the hall (with go_seat_of_the_overlord_altar)
+static void TheDreadscarAnswer(Player* player);
+
 // The staging of scenario 962 follows Wowhead's video (3:25-13:10), row by row as warlock-s1s2-timeline.md gives it:
 // the instance watches the step and drives what spans several actors (the freed council, Calydus's stations, the
 // archive and the escape); each actor's own reactions are in its AI below
@@ -380,6 +384,13 @@ public:
                 if (!scenario || scenario->GetEntry()->ID != SCENARIO_THE_HEART_OF_THE_DREADSCAR)
                     instance->SetInstanceScenario(sScenarioMgr->CreateInstanceScenario(instance, SCENARIO_THE_HEART_OF_THE_DREADSCAR));
                 StageTheHeart(player);
+                // The ending runs on the warlock's own events, which a logout drops, and the altar is gone by then
+                if (_heartPlaced)
+                    player->m_Events.AddEventAtOffset([player]
+                    {
+                        if (player->GetMapId() == MAP_DREADSCAR_RIFT_SCENARIO && !player->IsBeingTeleported())
+                            TheDreadscarAnswer(player);
+                    }, 3s);
                 return;
             }
 
@@ -431,6 +442,9 @@ public:
             {
                 case DATA_HEART_JAGGANOTH_DEAD:
                     HeartCalydusComes();
+                    break;
+                case DATA_HEART_PLACED:
+                    _heartPlaced = true;
                     break;
                 case DATA_SEND_EVENT:
                     SendScenarioEvent(data);
@@ -1110,6 +1124,7 @@ public:
         bool _heartCalydusLeads = false;
         uint32 _heartCheck = 0;
         bool _heartStaged = false;
+        bool _heartPlaced = false;
     };
 
     InstanceScript* GetInstanceScript(InstanceMap* map) const override
@@ -1667,6 +1682,8 @@ struct boss_jagganoth_heart_of_the_dreadscar : public ScriptedAI
     void JustAppeared() override
     {
         me->SetFaction(FACTION_MONSTER);
+        // the heart is only to be had from his corpse: it lies there for as long as the instance does
+        me->SetCorpseDelay(WEEK, true);
         // not to be fought before "Come, warlock! You will be broken!" (the video, 0:47)
         me->SetImmuneToPC(true);
     }
@@ -1843,6 +1860,62 @@ std::array<Position, 4> const HeartChains =
     { 3158.88f, 1140.16f, 293.232f, 1.05329f }, { 3142.78f, 1156.07f, 299.581f, 3.61868f },
 } };
 
+// Mephistroth's image behind the heart and his three lines, then the Dreadscar come up the hill to their new lord,
+// Calydus speaks for them, the armies are commanded and the transition takes the warlock to the hall
+static void TheDreadscarAnswer(Player* player)
+{
+    Map* map = player->GetMap();
+    auto inScene = [player] { return player->GetMapId() == MAP_DREADSCAR_RIFT_SCENARIO && !player->IsBeingTeleported(); };
+    // he speaks from the image itself (the video shows no talking head)
+    ObjectGuid imageGuid;
+    if (Creature* image = map->SummonCreature(NPC_MEPHISTROTH_IMAGE, HeartMephistroth, nullptr, 21s))
+    {
+        image->SetDisplayId(DISPLAY_MEPHISTROTH_IMAGE); // the scene's own model (his conversation actor's), not the template's
+        imageGuid = image->GetGUID();
+    }
+    auto speak = [player, map, imageGuid, inScene](uint8 group)
+    {
+        if (inScene())
+            if (Creature* image = map->GetCreature(imageGuid))
+                image->AI()->Talk(group, player);
+    };
+    speak(SAY_MEPHISTROTH_SLAIN);
+    player->m_Events.AddEventAtOffset([speak] { speak(SAY_MEPHISTROTH_SAVOR); }, 8s);
+    player->m_Events.AddEventAtOffset([player, map, speak]
+    {
+        speak(SAY_MEPHISTROTH_MEET_AGAIN);
+        if (player->GetMapId() != MAP_DREADSCAR_RIFT_SCENARIO)
+            return;
+        for (DreadscarArmyMember const& member : HeartDreadscarArmy)
+            if (Creature* demon = map->SummonCreature(member.Entry, member.Start, nullptr, 40s))
+            {
+                demon->SetWalk(true);
+                demon->GetMotionMaster()->MovePoint(0, member.Stand);
+            }
+    }, 16s);
+    player->m_Events.AddEventAtOffset([player, inScene]
+    {
+        if (!inScene())
+            return;
+        if (Creature* calydus = player->FindNearestCreature(NPC_CALYDUS_PRISON, 60.0f))
+        {
+            calydus->SetFacingToObject(player);
+            calydus->AI()->Talk(SAY_CALYDUS_COME_TO_SERVE, player);
+        }
+    }, 32s);
+    player->m_Events.AddEventAtOffset([player, inScene]
+    {
+        if (!inScene())
+            return;
+        SendEvent(player, EVENT_ARMIES_COMMANDED);
+        player->m_Events.AddEventAtOffset([player, inScene]
+        {
+            if (inScene())
+                player->CastSpell(player, SPELL_ORDER_HALL_TRANSITION, CastSpellExtraArgsInit{ .TriggerFlags = TRIGGERED_FULL_MASK });
+        }, 3s);
+    }, 37s);
+}
+
 struct go_seat_of_the_overlord_altar : public GameObjectAI
 {
     go_seat_of_the_overlord_altar(GameObject* go) : GameObjectAI(go) { }
@@ -1859,78 +1932,21 @@ struct go_seat_of_the_overlord_altar : public GameObjectAI
         if (!IsOnStep(me->GetMap(), STEP_BECOMING_THE_OVERLORD))
             return true;
 
-        // A use after the heart is placed (the warlock left during the wait) starts the wait again
-        if (!_heartPlaced)
-        {
-            if (!player->HasItemCount(ITEM_HEART_OF_THE_OVERLORD, 1))
-                return true;
-            player->DestroyItemCount(ITEM_HEART_OF_THE_OVERLORD, 1, true);
-            _heartPlaced = true;
-            SendEvent(me, EVENT_HEART_PLACED);
-            PlaceTheHeart();
-        }
+        if (_heartPlaced || !player->HasItemCount(ITEM_HEART_OF_THE_OVERLORD, 1))
+            return true;
 
+        player->DestroyItemCount(ITEM_HEART_OF_THE_OVERLORD, 1, true);
+        _heartPlaced = true;
+        SendEvent(me, EVENT_HEART_PLACED);
+        // a warlock who leaves during the ending gets it again on the way back in
+        if (InstanceScript* instance = me->GetInstanceScript())
+            instance->SetData(DATA_HEART_PLACED, 1);
+        PlaceTheHeart();
         TheDreadscarAnswer(player);
         return true;
     }
 
 private:
-    // Mephistroth's image behind the heart and his three lines, then the Dreadscar come up the hill to their new lord,
-    // Calydus speaks for them, the armies are commanded and the transition takes the warlock to the hall
-    void TheDreadscarAnswer(Player* player)
-    {
-        Map* map = me->GetMap();
-        auto inScene = [player] { return player->GetMapId() == MAP_DREADSCAR_RIFT_SCENARIO && !player->IsBeingTeleported(); };
-        // he speaks from the image itself (the video shows no talking head)
-        ObjectGuid imageGuid;
-        if (Creature* image = map->SummonCreature(NPC_MEPHISTROTH_IMAGE, HeartMephistroth, nullptr, 21s))
-        {
-            image->SetDisplayId(DISPLAY_MEPHISTROTH_IMAGE); // the scene's own model (his conversation actor's), not the template's
-            imageGuid = image->GetGUID();
-        }
-        auto speak = [player, map, imageGuid, inScene](uint8 group)
-        {
-            if (inScene())
-                if (Creature* image = map->GetCreature(imageGuid))
-                    image->AI()->Talk(group, player);
-        };
-        speak(SAY_MEPHISTROTH_SLAIN);
-        player->m_Events.AddEventAtOffset([speak] { speak(SAY_MEPHISTROTH_SAVOR); }, 8s);
-        player->m_Events.AddEventAtOffset([player, map, speak]
-        {
-            speak(SAY_MEPHISTROTH_MEET_AGAIN);
-            if (player->GetMapId() != MAP_DREADSCAR_RIFT_SCENARIO)
-                return;
-            for (DreadscarArmyMember const& member : HeartDreadscarArmy)
-                if (Creature* demon = map->SummonCreature(member.Entry, member.Start, nullptr, 40s))
-                {
-                    demon->SetWalk(true);
-                    demon->GetMotionMaster()->MovePoint(0, member.Stand);
-                }
-        }, 16s);
-        player->m_Events.AddEventAtOffset([player, inScene]
-        {
-            if (!inScene())
-                return;
-            if (Creature* calydus = player->FindNearestCreature(NPC_CALYDUS_PRISON, 60.0f))
-            {
-                calydus->SetFacingToObject(player);
-                calydus->AI()->Talk(SAY_CALYDUS_COME_TO_SERVE, player);
-            }
-        }, 32s);
-        player->m_Events.AddEventAtOffset([player, inScene]
-        {
-            if (!inScene())
-                return;
-            SendEvent(player, EVENT_ARMIES_COMMANDED);
-            player->m_Events.AddEventAtOffset([player, inScene]
-            {
-                if (inScene())
-                    player->CastSpell(player, SPELL_ORDER_HALL_TRANSITION, CastSpellExtraArgsInit{ .TriggerFlags = TRIGGERED_FULL_MASK });
-            }, 3s);
-        }, 37s);
-    }
-
     // the outline gives way to the heart itself, and the Legion chains form on it
     void PlaceTheHeart()
     {
@@ -1964,8 +1980,12 @@ class spell_dreadscar_extracting_heart : public SpellScript
         if (!player || player->HasItemCount(ITEM_HEART_OF_THE_OVERLORD, 1, true))
             return;
         ItemPosCountVec dest;
-        if (player->CanStoreNewItem(NULL_BAG, NULL_SLOT, dest, ITEM_HEART_OF_THE_OVERLORD, 1) != EQUIP_ERR_OK)
+        InventoryResult const result = player->CanStoreNewItem(NULL_BAG, NULL_SLOT, dest, ITEM_HEART_OF_THE_OVERLORD, 1);
+        if (result != EQUIP_ERR_OK)
+        {
+            player->SendEquipError(result, nullptr, nullptr, ITEM_HEART_OF_THE_OVERLORD);
             return;
+        }
         Item* heart = player->StoreNewItem(dest, ITEM_HEART_OF_THE_OVERLORD, true);
         if (!heart)
             return;
