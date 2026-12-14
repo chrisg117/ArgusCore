@@ -44,7 +44,8 @@ enum Phases
 
 enum Quests
 {
-    QUEST_ODYN_AND_THE_VALARJAR = 39654
+    QUEST_ODYN_AND_THE_VALARJAR         = 39654,
+    QUEST_OBJECTIVE_GO_TO_THE_MEAD_HALL = 281807
 };
 
 enum Creatures
@@ -133,11 +134,13 @@ struct npc_danica_the_reclaimer : public ScriptedAI
             return;
 
         me->RemoveNpcFlag(UNIT_NPC_FLAG_GOSSIP);
+        // A player who runs ahead leaves her behind: she still walks on and gives the credit
+        me->setActive(true);
         _summonerGuid = summoner->GetGUID();
-        _scheduler.Schedule(2s, [this, summoner](TaskContext /*context*/)
+        _scheduler.Schedule(2s, [this](TaskContext /*context*/)
         {
             me->GetMotionMaster()->MovePath(DanicaPath01, false);
-            Talk(SAY_FIRST_LINE, summoner);
+            Talk(SAY_FIRST_LINE, ObjectAccessor::GetPlayer(*me, _summonerGuid));
         });
     }
 
@@ -493,26 +496,48 @@ struct npc_leaving_valarjar_2 : public npc_valarjar_paying_respect_to_odyn
     std::span<WaypointNode const> GetPathToDespawnPoint() const override { return PathLeavingValarjar03; }
 };
 
+// 96469 - Odyn
 struct npc_odyn : public ScriptedAI
 {
     npc_odyn(Creature* creature) : ScriptedAI(creature) { }
 
-    // Should be an better way of doing this...
-    // What about a QuestScript with a hook "OnPlayerChangeArea" ? But The Great Mead Hall does not have a specific area...
-    void MoveInLineOfSight(Unit* who) override
+    // The Great Mead Hall has no area of its own, so Odyn looks for who comes in. Not on movement: a warrior who got here
+    // before Danica had finished may stand still when the objective opens
+    void UpdateAI(uint32 diff) override
     {
-        if (Player* player = who->ToPlayer())
+        _scheduler.Update(diff);
+    }
+
+    void Reset() override
+    {
+        _scheduler.CancelAll();
+        _scheduler.Schedule(1s, [this](TaskContext context)
         {
-            if (player->GetQuestStatus(QUEST_ODYN_AND_THE_VALARJAR) == QUEST_STATUS_INCOMPLETE)
-            {
-                if (player->IsInDist(me, 60.0f))
-                {
-                    player->KilledMonsterCredit(NPC_KILL_CREDIT_ARRIVED_AT_ODYN); // SPELL_WARRIOR_ORDER_FORMATION_SCENE does not has this credit.
-                    player->CastSpell(player, SPELL_WARRIOR_ORDER_FORMATION_SCENE);
-                }
-            }
+            WelcomeWarriors();
+            context.Repeat();
+        });
+    }
+
+private:
+    void WelcomeWarriors()
+    {
+        std::vector<Player*> players;
+        me->GetPlayerListInGrid(players, MeadHallRange);
+        for (Player* player : players)
+        {
+            if (player->GetQuestStatus(QUEST_ODYN_AND_THE_VALARJAR) != QUEST_STATUS_INCOMPLETE
+                || !player->IsQuestObjectiveCompletable(QUEST_ODYN_AND_THE_VALARJAR, QUEST_OBJECTIVE_GO_TO_THE_MEAD_HALL)
+                || player->IsQuestObjectiveComplete(QUEST_ODYN_AND_THE_VALARJAR, QUEST_OBJECTIVE_GO_TO_THE_MEAD_HALL))
+                continue;
+
+            player->KilledMonsterCredit(NPC_KILL_CREDIT_ARRIVED_AT_ODYN); // SPELL_WARRIOR_ORDER_FORMATION_SCENE does not has this credit.
+            player->CastSpell(player, SPELL_WARRIOR_ORDER_FORMATION_SCENE);
         }
     }
+
+    static constexpr float MeadHallRange = 60.0f;
+
+    TaskScheduler _scheduler;
 };
 
 struct npc_spectating_valarjar : public ScriptedAI
