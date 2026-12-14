@@ -70,7 +70,9 @@ enum OrderCampaignDalaranIntro
     SPELL_SUMMON_RUNETOTEM_DRUID            = 199277,
 
     NPC_KORVAS_BLOODTHORN_SUMMON            = 99343,
-    NPC_MAXWELL_TYROSUS_SUMMON              = 92909
+    NPC_MAXWELL_TYROSUS_SUMMON              = 92909,
+    NPC_SERGEANT_DALTON_SUMMON              = 108961,
+    NPC_EITRIGG_SUMMON                      = 93775
 };
 
 // 224240 - 7.0 Order Campaign - Dalaran Aura
@@ -86,6 +88,12 @@ class spell_dalaran_order_campaign_intro_aura : public AuraScript
         {
             case CLASS_WARRIOR:
             {
+                // The aura comes back on every entry into the zone; the messenger stays five minutes and must not stack
+                uint32 const messenger = player->GetTeamId() == TEAM_ALLIANCE ? NPC_SERGEANT_DALTON_SUMMON : NPC_EITRIGG_SUMMON;
+                if (player->FindNearestCreatureWithOptions(100.0f, { .CreatureId = messenger, .IgnorePhases = true,
+                    .OwnerGuid = player->GetGUID() }))
+                    break;
+
                 if (player->GetTeamId() == TEAM_ALLIANCE && player->GetQuestStatus(QUEST_AN_IMPORTANT_MISSION) == QUEST_STATUS_NONE)
                     player->CastSpell(nullptr, SPELL_SUMMON_DALTON_WARRIOR, true);
                 else if (player->GetTeamId() == TEAM_HORDE && player->GetQuestStatus(QUEST_A_DESPERATE_PLEA) == QUEST_STATUS_NONE)

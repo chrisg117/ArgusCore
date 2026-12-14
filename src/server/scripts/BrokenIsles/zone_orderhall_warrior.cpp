@@ -21,8 +21,10 @@
 #include "ObjectAccessor.h"
 #include "PhasingHandler.h"
 #include "Player.h"
+#include "QuestDef.h"
 #include "ScriptMgr.h"
 #include "ScriptedCreature.h"
+#include "TaskScheduler.h"
 #include "TemporarySummon.h"
 #include "WaypointDefines.h"
 #include <span>
@@ -858,8 +860,93 @@ public:
     }
 };
 
+enum WarriorDalaranMessenger
+{
+    QUEST_A_DESPERATE_PLEA      = 41052,
+    QUEST_AN_IMPORTANT_MISSION  = 42814,
+
+    SAY_MESSENGER_GREETING      = 0,
+    SAY_MESSENGER_MESSAGE       = 1,
+    SAY_MESSENGER_REMINDER      = 2,
+    SAY_MESSENGER_ACCEPTED      = 3
+};
+
+static constexpr float MessengerFollowDistance = 3.0f;
+static constexpr float MessengerFollowAngle = 0.0f;
+
+// Summoned in Dalaran from the 7.0 Order Campaign aura (224240), for the summoning warrior alone. They walk up to the
+// warrior, offer the quest (our own data) and remind them until it is taken
+struct npc_warrior_dalaran_messenger : public ScriptedAI
+{
+    npc_warrior_dalaran_messenger(Creature* creature, uint32 questId) : ScriptedAI(creature), _questId(questId) { }
+
+    void IsSummonedBy(WorldObject* summoner) override
+    {
+        Player* player = summoner->ToPlayer();
+        if (!player)
+            return;
+
+        _playerGuid = player->GetGUID();
+        me->GetMotionMaster()->MoveFollow(player, MessengerFollowDistance, ChaseAngle(MessengerFollowAngle));
+        _scheduler.Schedule(1s, [this](TaskContext /*context*/)
+        {
+            SayToWarrior(SAY_MESSENGER_GREETING);
+        }).Schedule(5s, [this](TaskContext /*context*/)
+        {
+            SayToWarrior(SAY_MESSENGER_MESSAGE);
+        }).Schedule(35s, [this](TaskContext context)
+        {
+            SayToWarrior(SAY_MESSENGER_REMINDER);
+            context.Repeat(45s);
+        });
+    }
+
+    void OnQuestAccept(Player* player, Quest const* quest) override
+    {
+        if (quest->GetQuestId() != _questId)
+            return;
+
+        _scheduler.CancelAll();
+        me->GetMotionMaster()->Clear();
+        me->GetMotionMaster()->MoveIdle();
+        Talk(SAY_MESSENGER_ACCEPTED, player);
+        me->DespawnOrUnsummon(8s);
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        _scheduler.Update(diff);
+    }
+
+private:
+    void SayToWarrior(uint8 line)
+    {
+        Player* player = ObjectAccessor::GetPlayer(*me, _playerGuid);
+        if (player && player->GetQuestStatus(_questId) == QUEST_STATUS_NONE)
+            Talk(line, player);
+    }
+
+    uint32 _questId;
+    TaskScheduler _scheduler;
+    ObjectGuid _playerGuid;
+};
+
+// 108961 - Sergeant Dalton (summoned by 216497)
+struct npc_sergeant_dalton_dalaran : public npc_warrior_dalaran_messenger
+{
+    npc_sergeant_dalton_dalaran(Creature* creature) : npc_warrior_dalaran_messenger(creature, QUEST_AN_IMPORTANT_MISSION) { }
+};
+
+// 93775 - Eitrigg (summoned by 216443)
+struct npc_eitrigg_dalaran : public npc_warrior_dalaran_messenger
+{
+    npc_eitrigg_dalaran(Creature* creature) : npc_warrior_dalaran_messenger(creature, QUEST_A_DESPERATE_PLEA) { }
+};
+
 void AddSC_orderhall_warrior()
 {
+    RegisterCreatureAI(npc_sergeant_dalton_dalaran);
+    RegisterCreatureAI(npc_eitrigg_dalaran);
     RegisterCreatureAI(npc_danica_the_reclaimer);
     RegisterCreatureAI(npc_feasting_valarjar);
     RegisterCreatureAI(npc_incoming_valarjar_aspirant_1);
