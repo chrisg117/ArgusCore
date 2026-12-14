@@ -80,6 +80,7 @@ struct npc_danica_the_reclaimer : public ScriptedAI
 
     enum Texts
     {
+        SAY_WELCOME     = 0,
         SAY_FIRST_LINE  = 1,
         SAY_SECOND_LINE = 2,
         SAY_THIRD_LINE  = 3
@@ -181,6 +182,12 @@ struct npc_danica_the_reclaimer : public ScriptedAI
     void UpdateAI(uint32 diff) override
     {
         _scheduler.Update(diff);
+    }
+
+    // Return to the Broken Shore, the only quest that ends with her
+    void OnQuestReward(Player* player, Quest const* /*quest*/, LootItemType /*type*/, uint32 /*opt*/) override
+    {
+        Talk(SAY_WELCOME, player);
     }
 
     // Should be some other way to do this...
@@ -603,13 +610,13 @@ private:
         me->GetPlayerListInGrid(players, MeadHallRange);
         for (Player* player : players)
         {
+            // The scene's spell completes the quest, so a warrior is only asked again if it could not be cast
             if (player->GetQuestStatus(QUEST_ODYN_AND_THE_VALARJAR) != QUEST_STATUS_INCOMPLETE
-                || !player->IsQuestObjectiveCompletable(QUEST_ODYN_AND_THE_VALARJAR, QUEST_OBJECTIVE_GO_TO_THE_MEAD_HALL)
-                || player->IsQuestObjectiveComplete(QUEST_ODYN_AND_THE_VALARJAR, QUEST_OBJECTIVE_GO_TO_THE_MEAD_HALL))
+                || !player->IsQuestObjectiveCompletable(QUEST_ODYN_AND_THE_VALARJAR, QUEST_OBJECTIVE_GO_TO_THE_MEAD_HALL))
                 continue;
 
             player->KilledMonsterCredit(NPC_KILL_CREDIT_ARRIVED_AT_ODYN); // SPELL_WARRIOR_ORDER_FORMATION_SCENE does not has this credit.
-            player->CastSpell(player, SPELL_WARRIOR_ORDER_FORMATION_SCENE);
+            player->CastSpell(player, SPELL_WARRIOR_ORDER_FORMATION_SCENE, true);
         }
     }
 
