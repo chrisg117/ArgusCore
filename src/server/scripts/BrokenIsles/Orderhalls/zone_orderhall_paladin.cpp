@@ -24,6 +24,7 @@
 #include "MotionMaster.h"
 #include "MoveSplineInit.h"
 #include "ObjectAccessor.h"
+#include "ObjectMgr.h"
 #include "Player.h"
 #include "PlayerChoice.h"
 #include "QuestDef.h"
@@ -930,6 +931,52 @@ struct npc_lord_grayson_shadowbreaker_sanctum : public ScriptedAI
     }
 };
 
+enum GrowingPowerData
+{
+    QUEST_GROWING_POWER                     = 42844,
+
+    AREA_LIGHTS_HOPE_CHAPEL                 = 2268
+};
+
+// 42844 - Growing Power: the breadcrumb back to the Sanctum for Rise, Champions (39696), which follows A Sound Plan.
+// Its accept is player-cast (QUEST_FLAGS_PLAYER_CAST_ACCEPT) and it has no giver: a paladin who is done with A Sound
+// Plan and away from Light's Hope gets it once they are high enough for it. One who is still in the hall takes Rise,
+// Champions from Maxwell directly, which closes the breadcrumb
+class player_paladin_growing_power : public PlayerScript
+{
+public:
+    player_paladin_growing_power() : PlayerScript("player_paladin_growing_power",
+        { PLAYERHOOK_ON_LEVEL_CHANGED, PLAYERHOOK_ON_LOGIN, PLAYERHOOK_ON_UPDATE_ZONE }) { }
+
+    void OnLevelChanged(Player* player, uint8 /*oldLevel*/) override
+    {
+        Offer(player, player->GetAreaId());
+    }
+
+    void OnLogin(Player* player, bool /*firstLogin*/) override
+    {
+        Offer(player, player->GetAreaId());
+    }
+
+    void OnUpdateZone(Player* player, uint32 /*newZone*/, uint32 newArea) override
+    {
+        Offer(player, newArea);
+    }
+
+private:
+    static void Offer(Player* player, uint32 areaId)
+    {
+        if (player->GetClass() != CLASS_PALADIN || player->GetQuestStatus(QUEST_A_SOUND_PLAN) != QUEST_STATUS_REWARDED
+            || player->GetQuestStatus(QUEST_GROWING_POWER) != QUEST_STATUS_NONE || player->GetQuestStatus(QUEST_RISE_CHAMPIONS) != QUEST_STATUS_NONE
+            || areaId == AREA_LIGHTS_HOPE_CHAPEL)
+            return;
+
+        Quest const* quest = sObjectMgr->GetQuestTemplate(QUEST_GROWING_POWER);
+        if (quest && player->CanTakeQuest(quest, false) && player->CanAddQuest(quest, false))
+            player->AddQuestAndCheckCompletion(quest, nullptr);
+    }
+};
+
 void AddSC_orderhall_paladin()
 {
     RegisterCreatureAI(npc_lord_maxwell_tyrosus_dalaran);
@@ -951,4 +998,5 @@ void AddSC_orderhall_paladin()
     RegisterCreatureAI(npc_lord_maxwell_tyrosus_champion);
     RegisterGameObjectAI(go_sanctum_altar_of_ancient_kings);
     RegisterCreatureAI(npc_lord_grayson_shadowbreaker_sanctum);
+    new player_paladin_growing_power();
 }
