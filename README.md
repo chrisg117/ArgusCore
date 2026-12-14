@@ -162,3 +162,5 @@ Pull requests are welcome. Keep changes small and focused, one fix or feature pe
 License: GPL 2.0, see [COPYING](COPYING).
 
 ArgusCore is based on TrinityCore. Original TrinityCore copyright belongs to the TrinityCore developers (2008-present).
+
+Some of this fork's content comes from other GPL projects, such as LegionCore. See [CREDITS.md](CREDITS.md).

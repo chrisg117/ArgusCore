@@ -1,0 +1,35 @@
+# Credits and sources
+
+This fork is licensed under the GNU General Public License, version 2 (see [COPYING](COPYING)). It is based on
+[ArgusCore](https://github.com/Trion-Control-Panel/ArgusCore), which is based on [TrinityCore](https://github.com/TrinityCore/TrinityCore)
+(see [AUTHORS](AUTHORS)).
+
+Some of its content comes from other GPL projects. This page says which, and what was taken.
+
+## LegionCore 7.3.5
+
+<https://github.com/dufernst/LegionCore-7.3.5>, GPL 2.0. Source used: its world database of 2020-04-25.
+
+| Added | Content | Files in `sql/updates/world/master/` |
+|---|---|---|
+| 2026-11-09 | Quest turn-in and progress texts and quest giver emotes, copied by quest id (192 rows; the texts are Blizzard's) | `2026_11_09_01` to `2026_11_09_09` |
+| 2026-12-12 | Spawn positions: An Eye for a Scepter (Tol Barad) | `2026_12_12_00` |
+| 2026-12-12 | Spawn positions: The New Blood, its demons and fel fires | `2026_12_12_02` |
+| 2026-12-12 | Spawn positions: Ritual Ruination | `2026_12_12_07`, `2026_12_12_17` |
+| 2026-12-13 | Spawn positions: the Dreadscar Rift and The Heart of the Dreadscar | `2026_12_13_00`, `_02`, `_08`, `_13`, `_16`, `_22`, `_23` |
+| 2026-12-14 | High Overlord Saurfang's position and facing in Dalaran | `2026_12_14_02` |
+
+About 420 spawn positions and 63 patrol points (`2026_12_13_00`) are the same as in that database; creatures and facings at
+those spots may follow it too. A few of the positions are also used in `instance_dreadscar_rift_scenario.cpp` and
+`zone_orderhall_warlock.cpp`.
+
+## Read for comparison
+
+Nothing has knowingly been copied into this fork from these:
+
+- [AshamaneCore](https://github.com/AshamaneProject/AshamaneCore), GPL 2.0
+- [DestinyCore](https://github.com/slash0x/DestinyCore), GPL 2.0
+- [LegionCore-Reforged](https://github.com/Titans-Project/LegionCore-Reforged), GPL 3.0
+
+ArgusCore itself, before this fork, ported code from LegionCore, AshamaneCore and DestinyCore. Its commits and source
+comments name them.
