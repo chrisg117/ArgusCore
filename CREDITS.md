@@ -8,7 +8,8 @@ Some of its content comes from other GPL projects. This page says which, and wha
 
 ## LegionCore 7.3.5
 
-<https://github.com/dufernst/LegionCore-7.3.5>, GPL 2.0. Source used: its world database of 2020-04-25.
+<https://github.com/dufernst/LegionCore-7.3.5>, GPL 2.0. Sources used: its world database of 2020-04-25, and its
+script `wars_intro_scenario.cpp` (commit 9222216e).
 
 | Added | Content | Files in `sql/updates/world/master/` |
 |---|---|---|
@@ -18,6 +19,7 @@ Some of its content comes from other GPL projects. This page says which, and wha
 | 2026-12-12 | Spawn positions: Ritual Ruination | `2026_12_12_07`, `2026_12_12_17` |
 | 2026-12-13 | Spawn positions: the Dreadscar Rift and The Heart of the Dreadscar | `2026_12_13_00`, `_02`, `_08`, `_13`, `_16`, `_22`, `_23` |
 | 2026-12-14 | High Overlord Saurfang's position and facing in Dalaran | `2026_12_14_02` |
+| 2026-12-14 | Second Battle of the Broken Shore (warrior): spawn positions, weapons, conversation lines, times and actors; the course of the battle, its spells and timers from the script | `2026_12_14_03`; also `broken_shore_formation.cpp` |
 
 About 420 spawn positions and 63 patrol points (`2026_12_13_00`) are the same as in that database; creatures and facings at
 those spots may follow it too. A few of the positions are also used in `instance_dreadscar_rift_scenario.cpp` and
