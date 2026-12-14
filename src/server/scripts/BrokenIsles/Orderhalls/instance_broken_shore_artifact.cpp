@@ -383,10 +383,7 @@ public:
         void OnUnitDeath(Unit* unit) override
         {
             if (_formation)
-            {
-                _formation->OnUnitDeath(unit);
                 return;
-            }
 
             switch (unit->GetEntry())
             {

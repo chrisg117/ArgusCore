@@ -48,9 +48,6 @@ enum BrokenShoreFormationData
 {
     SCENARIO_SECOND_BATTLE_OF_THE_BROKEN_SHORE  = 933,
 
-    QUEST_RETURN_TO_THE_BROKEN_SHORE_ALLIANCE   = 42815,
-    QUEST_RETURN_TO_THE_BROKEN_SHORE_HORDE      = 38904,
-
     WORLD_SAFE_LOC_FORMATION_GRAVEYARD          = 5224,
 
     SCENARIO_STEP_ANOTHER_BATTLE                = 1870,
@@ -173,7 +170,7 @@ static std::array<G3D::Vector3, 4> const KrasusLandingRide =
 } };
 static constexpr float GryphonRideSpeed = 20.0f;
 static constexpr Milliseconds GryphonRideDelay = 2500ms;
-static constexpr Milliseconds GryphonRideDuration = 7s;
+static constexpr Milliseconds GryphonRideDuration = 8s;
 static constexpr float KrasusLandingRideSpeed = 35.0f;
 static constexpr Milliseconds KrasusLandingRideDuration = 9s;
 
@@ -298,23 +295,28 @@ void BrokenShoreFormation::OnPlayerLeave(Player* player)
     player->SetDisableGravity(false);
 }
 
-void BrokenShoreFormation::OnUnitDeath(Unit* unit)
+// Asked again and again rather than at the death, which no player may be there to get the credit for
+void BrokenShoreFormation::CheckDemons()
 {
-    Creature* creature = unit->ToCreature();
-    if (!creature)
+    if (_released.empty() || !FindScenarioPlayer())
         return;
 
-    ObjectGuid::LowType const spawnId = creature->GetSpawnId();
-    if (spawnId == SPAWN_DAKUUR)
+    auto isDead = [this](ObjectGuid::LowType spawnId)
     {
+        Creature* demon = GetSpawn(spawnId);
+        return !demon || !demon->IsAlive();
+    };
+
+    if (_step == SCENARIO_STEP_A_DESPERATE_CHARGE && isDead(SPAWN_DAKUUR))
+    {
+        _released.clear();
         SendScenarioEvent(GAME_EVENT_LEGION_FORCES_FOUGHT);
         SendScenarioEvent(GAME_EVENT_LEGION_FORCES_ELIMINATED);
     }
-    else if (spawnId >= SPAWN_BEZZEREDES && spawnId <= SPAWN_SECOND_WAVE_LAST)
+    else if (_step == SCENARIO_STEP_REINFORCING_THE_WARBAND && std::all_of(_released.begin(), _released.end(), isDead))
     {
-        _released.erase(spawnId);
-        if (GetStepId() == SCENARIO_STEP_REINFORCING_THE_WARBAND && _released.empty())
-            SendScenarioEvent(GAME_EVENT_BEZZEREDES_DEFEATED);
+        _released.clear();
+        SendScenarioEvent(GAME_EVENT_BEZZEREDES_DEFEATED);
     }
 }
 
@@ -354,6 +356,7 @@ void BrokenShoreFormation::Update(uint32 diff)
     }
 
     CheckPlayerPosition();
+    CheckDemons();
 
     _events.Update(diff);
     while (uint32 eventId = _events.ExecuteEvent())

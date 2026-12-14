@@ -28,7 +28,6 @@ class Creature;
 class InstanceMap;
 class InstanceScript;
 class Player;
-class Unit;
 
 // Map 1500 also has the warrior's scenario 933, Second Battle of the Broken Shore. `scenarios` can name one scenario for a map and has
 // the paladin's, so the instance script gives its hooks to this when the first player to enter is a warrior.
@@ -41,7 +40,6 @@ public:
 
     void OnPlayerEnter(Player* player);
     void OnPlayerLeave(Player* player);
-    void OnUnitDeath(Unit* unit);
     void SetData(uint32 type, uint32 data);
     void Update(uint32 diff);
 
@@ -56,6 +54,7 @@ private:
     void PrepareSpawns();
     void StepStarted(uint32 step);
     void CheckPlayerPosition();
+    void CheckDemons();
     void HandleEvent(uint32 eventId);
     void FlyIn(Player* player);
     void Land(Player* player) const;
