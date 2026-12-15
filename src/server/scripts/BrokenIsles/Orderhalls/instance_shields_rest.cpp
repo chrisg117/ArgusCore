@@ -175,9 +175,11 @@ public:
             SetEntranceLocation(WORLD_SAFE_LOC_SHIELDS_REST_ISLAND);
         }
 
+        // The leap's stun ends once the warrior has landed. Not here: the world port has not sent the client its packets
+        // after the map yet, and a client told of the stun's end this early stays stunned, its model unloaded
         void OnPlayerEnter(Player* player) override
         {
-            player->RemoveAurasDueToSpell(SPELL_WARRIOR_SKYJUMPED);
+            player->m_Events.AddEventAtOffset([player]() { player->RemoveAurasDueToSpell(SPELL_WARRIOR_SKYJUMPED); }, 1s);
         }
 
         // The dead around Pillik lie still until Hruthnir comes; then they fall (LegionCore). They must not be pulled with him
@@ -1055,6 +1057,34 @@ private:
         me->GetMotionMaster()->MoveJump(MagnarThronePosition, 5.0f, 5.0f);
         _scheduler.Schedule(1s, [this](TaskContext /*context*/) { StartConversation(CONVERSATION_WHO_ARE_YOU_DEMON); });
         NextWave();
+        // Hruthnir leaves the fight with Magnar and walks back, and a guard woken meanwhile cannot reach him: it goes
+        // back to its place, where its creature_template_addon puts it to sleep again. Sleeping Statue is channelled, so
+        // it would stand there for good, still in the fight. Awake guards are woken again and sent at him
+        _scheduler.Schedule(2s, [this](TaskContext context)
+        {
+            if (_phase != PHASE_WAVES)
+                return;
+            SendAwakeGuards();
+            context.Repeat();
+        });
+    }
+
+    void SendAwakeGuards()
+    {
+        Creature* hruthnir = me->FindNearestCreature(NPC_HRUTHNIR, 100.0f);
+        if (!hruthnir || hruthnir->IsInEvadeMode())
+            return;
+        for (uint8 i = 0; i < _nextGuard; ++i)
+        {
+            Creature* guard = ObjectAccessor::GetCreature(*me, _guards[i]);
+            if (!guard || !guard->IsAlive() || guard->IsInEvadeMode() || !guard->IsAIEnabled())
+                continue;
+            guard->RemoveAurasDueToSpell(SPELL_SLEEPING_STATUE);
+            if (!guard->IsInCombat())
+                guard->AI()->AttackStart(hruthnir);
+            else if ((!guard->GetVictim() || guard->GetVictim() == hruthnir) && !guard->isMoving() && !guard->IsWithinMeleeRange(hruthnir))
+                guard->GetMotionMaster()->MoveChase(hruthnir);
+        }
     }
 
     void NextWave()
@@ -1079,7 +1109,7 @@ private:
             guard->RemoveAurasDueToSpell(SPELL_SLEEPING_STATUE);
             guard->SetImmuneToAll(false);
             guard->SetReactState(REACT_AGGRESSIVE);
-            if (hruthnir && guard->IsAIEnabled())
+            if (hruthnir && !hruthnir->IsInEvadeMode() && guard->IsAIEnabled())
                 guard->AI()->AttackStart(hruthnir);
             ++woken;
             ++_awake;
