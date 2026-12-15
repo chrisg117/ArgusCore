@@ -686,7 +686,7 @@ private:
             case STAGE_REYLAR:
                 if (!WarriorNearby())
                     return;
-                if (Creature* reylar = me->FindNearestCreature(NPC_REYLAR, 60.0f))
+                if (Creature* reylar = me->FindNearestCreature(NPC_REYLAR, 90.0f))
                 {
                     AttackStart(reylar);
                     return;
