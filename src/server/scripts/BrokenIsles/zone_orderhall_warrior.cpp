@@ -26,6 +26,7 @@
 #include "ScriptMgr.h"
 #include "ScriptedCreature.h"
 #include "ScriptedGossip.h"
+#include "SpellMgr.h"
 #include "SpellScript.h"
 #include "TaskScheduler.h"
 #include "TemporarySummon.h"
@@ -36,7 +37,8 @@ enum ValarjarSpells
 {
     SPELL_EMOTE_BELCH                                   = 65937,
     SPELL_WARRIOR_ORDER_FORMATION_SCENE                 = 193709,
-    SPELL_CANCEL_COMPLETE_SCENE_WARRIOR_ORDER_FORMATION = 193711
+    SPELL_CANCEL_COMPLETE_SCENE_WARRIOR_ORDER_FORMATION = 193711,
+    SPELL_WARRIOR_SKYJUMPED                             = 247860
 };
 
 enum Phases
@@ -48,6 +50,7 @@ enum Phases
 enum Quests
 {
     QUEST_ODYN_AND_THE_VALARJAR         = 39654,
+    QUEST_LEGACY_OF_THE_ICEBREAKER      = 39191,
     QUEST_OBJECTIVE_GO_TO_THE_MEAD_HALL = 281807
 };
 
@@ -625,6 +628,67 @@ private:
     TaskScheduler _scheduler;
 };
 
+// 96660 - Hruthnir, in Skyhold while Legacy of the Icebreaker (39191) is under way
+struct npc_hruthnir_skyhold : public ScriptedAI
+{
+    npc_hruthnir_skyhold(Creature* creature) : ScriptedAI(creature) { }
+
+    enum
+    {
+        GOSSIP_MENU_LET_US_GO_TO_THE_TOMB   = 18694,
+        NPC_KILL_CREDIT_SPOKE_WITH_HRUTHNIR = 96508,
+        SPELL_JUMP_TO_PROT_SCENARIO         = 187803,
+        SAY_A_SINGLE_LEAP                   = 0
+    };
+
+    bool OnGossipSelect(Player* player, uint32 menuId, uint32 /*gossipListId*/) override
+    {
+        if (menuId != GOSSIP_MENU_LET_US_GO_TO_THE_TOMB)
+            return false;
+
+        CloseGossipMenuFor(player);
+        player->KilledMonsterCredit(NPC_KILL_CREDIT_SPOKE_WITH_HRUTHNIR);
+        Talk(SAY_A_SINGLE_LEAP, player);
+        ObjectGuid const playerGuid = player->GetGUID();
+        _scheduler.Schedule(4s, [this, playerGuid](TaskContext /*context*/)
+        {
+            if (Player* leaper = ObjectAccessor::GetPlayer(*me, playerGuid))
+                if (leaper->IsInWorld() && leaper->GetMapId() == me->GetMapId() && leaper->GetQuestStatus(QUEST_LEGACY_OF_THE_ICEBREAKER) == QUEST_STATUS_INCOMPLETE)
+                    leaper->CastSpell(leaper, SPELL_JUMP_TO_PROT_SCENARIO, true);
+        });
+        return true;
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        _scheduler.Update(diff);
+    }
+
+private:
+    TaskScheduler _scheduler;
+};
+
+// 187803 - Jump to Prot Scenario. Its effect takes the player into a dungeon of the dungeon finder, which the core does not do: the
+// place is the one in `spell_target_position` (safe location 5091)
+class spell_warrior_jump_to_prot_scenario : public SpellScript
+{
+    void HandleTeleport(SpellEffIndex effIndex)
+    {
+        Player* player = GetHitPlayer();
+        if (!player)
+            return;
+
+        if (SpellTargetPosition const* destination = sSpellMgr->GetSpellTargetPosition(GetSpellInfo()->Id, effIndex))
+            if (!player->TeleportTo(*destination))
+                player->RemoveAurasDueToSpell(SPELL_WARRIOR_SKYJUMPED); // refused, as after too many instances in an hour
+    }
+
+    void Register() override
+    {
+        OnEffectHitTarget += SpellEffectFn(spell_warrior_jump_to_prot_scenario::HandleTeleport, EFFECT_1, SPELL_EFFECT_TELEPORT_TO_LFG_DUNGEON);
+    }
+};
+
 struct npc_spectating_valarjar : public ScriptedAI
 {
     npc_spectating_valarjar(Creature* creature) : ScriptedAI(creature),
@@ -1091,6 +1155,7 @@ void AddSC_orderhall_warrior()
     RegisterCreatureAI(npc_leaving_valarjar_1);
     RegisterCreatureAI(npc_leaving_valarjar_2);
     RegisterCreatureAI(npc_odyn);
+    RegisterCreatureAI(npc_hruthnir_skyhold);
     RegisterCreatureAI(npc_spectating_valarjar);
     RegisterCreatureAI(npc_valkyr_of_odyn_1);
     RegisterCreatureAI(npc_valkyr_of_odyn_2);
@@ -1103,4 +1168,5 @@ void AddSC_orderhall_warrior()
     new scene_odyn_intro();
     new playerchoice_weapons_of_legend_warrior();
     RegisterSpellScript(spell_warrior_force_specialization);
+    RegisterSpellScript(spell_warrior_jump_to_prot_scenario);
 }

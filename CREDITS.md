@@ -9,7 +9,7 @@ Some of its content comes from other GPL projects. This page says which, and wha
 ## LegionCore 7.3.5
 
 <https://github.com/dufernst/LegionCore-7.3.5>, GPL 2.0. Sources used: its world database of 2020-04-25, and its
-script `wars_intro_scenario.cpp` (commit 9222216e).
+scripts `wars_intro_scenario.cpp` and `EarthWarder.cpp` (commit 9222216e).
 
 | Added | Content | Files in `sql/updates/world/master/` |
 |---|---|---|
@@ -21,6 +21,7 @@ script `wars_intro_scenario.cpp` (commit 9222216e).
 | 2026-12-14 | High Overlord Saurfang's position and facing in Dalaran | `2026_12_14_02` |
 | 2026-12-14 | Second Battle of the Broken Shore (warrior): spawn positions, weapons, conversation lines, times and actors; the course of the battle, its spells and timers from the script | `2026_12_14_03`; also `broken_shore_formation.cpp` |
 | 2026-12-14 | Skyhold (warrior): the weapon choice's question and Protection answer, and the turn-in texts of Odyn and the Valarjar and Weapons of Legend (the texts are Blizzard's) | `2026_12_14_04` |
+| 2026-12-15 | Legacy of the Icebreaker (warrior): Odyn as its giver, Hruthnir's place and gossip in Skyhold, the spawn positions of Shield's Rest, factions, weapons and door templates; Hruthnir's stops, his and Pillik's spells and timers from the script | `2026_12_15_00`; also `instance_shields_rest.cpp` |
 
 About 420 spawn positions and 63 patrol points (`2026_12_13_00`) are the same as in that database; creatures and facings at
 those spots may follow it too. A few of the positions are also used in `instance_dreadscar_rift_scenario.cpp` and
