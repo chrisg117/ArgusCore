@@ -1152,6 +1152,11 @@ struct npc_eitrigg_dalaran : public npc_warrior_dalaran_messenger
 enum SkyholdHallData
 {
     QUEST_THE_FORGE_OF_ODYN             = 39192,
+    QUEST_THUS_BEGINS_THE_WAR           = 40585,
+
+    GOSSIP_AERYLIA_SKYJUMP              = 12206003,
+
+    SPELL_ZONE_BREADCRUMB_ALREADY_TAKEN = 215269,
 
     SPELL_SKYJUMP_TO_DALARAN            = 191473,
     SPELL_SKYJUMP_LANDING               = 247832, // scene 1747, the landing; ends 247860
@@ -1194,12 +1199,40 @@ struct npc_aerylia_skyhold : public ScriptedAI
 {
     npc_aerylia_skyhold(Creature* creature) : ScriptedAI(creature) { }
 
-    bool OnGossipSelect(Player* player, uint32 /*menuId*/, uint32 /*gossipListId*/) override
+    bool OnGossipSelect(Player* player, uint32 menuId, uint32 gossipListId) override
     {
+        if (menuId != GOSSIP_AERYLIA_SKYJUMP || gossipListId != 0)
+            return false;
         CloseGossipMenuFor(player);
         player->InterruptNonMeleeSpells(true);
         player->CastSpell(player, SPELL_SKYJUMP_TO_DALARAN, false);
         return true;
+    }
+};
+
+// The adventure map's zone quests: Paradise Lost, The Tranquil Forest, Stormheim (both factions), The Lone Mountain
+static constexpr uint32 SkyholdZoneQuests[] = { 39718, 39731, 39735, 39864, 39733 };
+
+// 100635 - Skyseer Ghrent
+struct npc_skyseer_ghrent : public ScriptedAI
+{
+    npc_skyseer_ghrent(Creature* creature) : ScriptedAI(creature) { }
+
+    // The Command Map is open to anyone in the hall, so a zone may be picked before Thus Begins the War is taken;
+    // the map then has nothing left to offer, and this spell is the credit for that case (as in the Sanctum of Light)
+    void OnQuestAccept(Player* player, Quest const* quest) override
+    {
+        if (quest->GetQuestId() != QUEST_THUS_BEGINS_THE_WAR)
+            return;
+
+        for (uint32 zoneQuest : SkyholdZoneQuests)
+        {
+            if (player->GetQuestStatus(zoneQuest) != QUEST_STATUS_NONE)
+            {
+                player->CastSpell(player, SPELL_ZONE_BREADCRUMB_ALREADY_TAKEN, true);
+                return;
+            }
+        }
     }
 };
 
@@ -1243,6 +1276,7 @@ void AddSC_orderhall_warrior()
 {
     RegisterGameObjectAI(go_skyhold_forge_of_odyn);
     RegisterCreatureAI(npc_aerylia_skyhold);
+    RegisterCreatureAI(npc_skyseer_ghrent);
     RegisterSpellScript(spell_warrior_skyjump_to_dalaran);
     new player_warrior_skyjump_landing();
     RegisterCreatureAI(npc_sergeant_dalton_dalaran);
