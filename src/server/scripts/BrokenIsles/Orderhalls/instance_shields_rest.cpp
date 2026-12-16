@@ -471,15 +471,20 @@ struct npc_hruthnir_tomb : public ScriptedAI
             damage = me->GetHealth() - 1;
     }
 
-    // A fight on the way ends where it began, not back at his last stop
     void JustEngagedWith(Unit* /*who*/) override
     {
         _moving = false;
-        me->SetHomePosition(me->GetPosition());
         _combat.Schedule(6s, [this](TaskContext context) { DoCastVictim(SPELL_HEROIC_STRIKE); context.Repeat(6s); });
         _combat.Schedule(18s, [this](TaskContext context) { DoCastVictim(SPELL_MORTAL_STRIKE); context.Repeat(18s); });
         _combat.Schedule(20s, [this](TaskContext context) { DoCastSelf(SPELL_DEMORALIZING_SHOUT); context.Repeat(20s); });
         _combat.Schedule(24s, [this](TaskContext context) { DoCastVictim(SPELL_HAMSTRING); context.Repeat(24s); });
+    }
+
+    // A fight ends where he stands: he goes on from there, not back to where it began
+    void EnterEvadeMode(EvadeReason why) override
+    {
+        me->SetHomePosition(me->GetPosition());
+        ScriptedAI::EnterEvadeMode(why);
     }
 
     // After a fight, on his way again
