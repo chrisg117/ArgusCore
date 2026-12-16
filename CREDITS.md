@@ -23,16 +23,25 @@ scripts `wars_intro_scenario.cpp`, `EarthWarder.cpp` and `Paladin/ShieldsRest/in
 | 2026-12-14 | Skyhold (warrior): the weapon choice's question and Protection answer, and the turn-in texts of Odyn and the Valarjar and Weapons of Legend (the texts are Blizzard's) | `2026_12_14_04` |
 | 2026-12-15 | Legacy of the Icebreaker (warrior): Odyn as its giver, Hruthnir's place and gossip in Skyhold, the spawn positions of Shield's Rest, factions, weapons and door templates; Hruthnir's stops, his and Pillik's spells and timers from the script | `2026_12_15_00`; also `instance_shields_rest.cpp` |
 | 2026-12-15 | Legacy of the Icebreaker (warrior), from the tomb door on: what ends the wind door and the sealed door, Hruthnir's stops in the crypt, Magnar's waves (counts, order, the places his guards stand) and spells, the guards' sleeping auras, Reylar's and the trash's spells, the armaments' object, the conversations' speakers and timings | `2026_12_15_01`; also `instance_shields_rest.cpp` |
+| 2026-12-16 | Skyhold (warrior): Skyseer Ghrent's position and facing, and the turn-in texts and giver emotes of The Forgening, The Forge of Odyn, The Eye of Odyn and Thus Begins the War (the texts are Blizzard's) | `2026_12_16_00` |
 
 About 420 spawn positions and 63 patrol points (`2026_12_13_00`) are the same as in that database; creatures and facings at
 those spots may follow it too. A few of the positions are also used in `instance_dreadscar_rift_scenario.cpp` and
 `zone_orderhall_warlock.cpp`.
 
+## AshamaneCore
+
+<https://github.com/AshamaneProject/AshamaneCore>, GPL 2.0. Source used: its script
+`BrokenIsles/ClassHalls/class_hall_warrior.cpp` (commit b09c1c3).
+
+| Added | Content | Files |
+|---|---|---|
+| 2026-12-16 | Skyhold (warrior): Aerylia as the giver of the Skyjump down to Dalaran, the Skyjump's jump point below Skyhold's edge, and the SkyJump landing cast on arrival | `sql/updates/world/master/2026_12_16_00`; `zone_orderhall_warrior.cpp` |
+
 ## Read for comparison
 
 Nothing has knowingly been copied into this fork from these:
 
-- [AshamaneCore](https://github.com/AshamaneProject/AshamaneCore), GPL 2.0
 - [DestinyCore](https://github.com/slash0x/DestinyCore), GPL 2.0
 - [LegionCore-Reforged](https://github.com/Titans-Project/LegionCore-Reforged), GPL 3.0
 

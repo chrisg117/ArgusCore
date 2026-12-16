@@ -17,6 +17,10 @@
 
 #include "Containers.h"
 #include "DB2Stores.h"
+#include "GameObject.h"
+#include "GameObjectAI.h"
+#include "GameTables.h"
+#include "Item.h"
 #include "MotionMaster.h"
 #include "MovementTypedefs.h"
 #include "ObjectAccessor.h"
@@ -26,6 +30,7 @@
 #include "ScriptMgr.h"
 #include "ScriptedCreature.h"
 #include "ScriptedGossip.h"
+#include "SpellAuras.h"
 #include "SpellMgr.h"
 #include "SpellScript.h"
 #include "TaskScheduler.h"
@@ -1144,8 +1149,102 @@ struct npc_eitrigg_dalaran : public npc_warrior_dalaran_messenger
     npc_eitrigg_dalaran(Creature* creature) : npc_warrior_dalaran_messenger(creature, QUEST_A_DESPERATE_PLEA) { }
 };
 
+enum SkyholdHallData
+{
+    QUEST_THE_FORGE_OF_ODYN             = 39192,
+
+    SPELL_SKYJUMP_TO_DALARAN            = 191473,
+    SPELL_SKYJUMP_LANDING               = 247832, // scene 1747, the landing; ends 247860
+
+    MAP_BROKEN_ISLES                    = 1220
+};
+
+// 245726 - Forge of Odyn
+// The Forge of Odyn has the first trait bought, and the Scale of the Earth-Warder has no artifact power when it is won: as at
+// the other halls' forges, the forge gives the first trait's cost to a weapon nothing has been bought for
+struct go_skyhold_forge_of_odyn : GameObjectAI
+{
+    go_skyhold_forge_of_odyn(GameObject* go) : GameObjectAI(go) { }
+
+    bool OnGossipHello(Player* player) override
+    {
+        if (player->GetQuestStatus(QUEST_THE_FORGE_OF_ODYN) != QUEST_STATUS_INCOMPLETE)
+            return false;
+
+        Aura const* artifactAura = player->GetAura(ARTIFACTS_ALL_WEAPONS_GENERAL_WEAPON_EQUIPPED_PASSIVE);
+        Item* artifact = artifactAura ? player->GetItemByGuid(artifactAura->GetCastItemGUID()) : nullptr;
+        if (!artifact || artifact->GetTotalPurchasedArtifactPowers())
+            return false;
+
+        if (GtArtifactLevelXPEntry const* firstTrait = sArtifactLevelXPGameTable.GetRow(1))
+        {
+            uint64 cost = uint64(firstTrait->XP);
+            uint64 artifactPower = artifact->GetUInt64Value(ITEM_FIELD_ARTIFACT_XP);
+            if (artifactPower < cost)
+                artifact->GiveArtifactXp(cost - artifactPower, nullptr, 0);
+        }
+
+        // The forge's window opens as it would
+        return false;
+    }
+};
+
+// 96679 - Aerylia: the Skyjump down to Dalaran (AshamaneCore has her offer the Skyjumps; the gossip is this fork's)
+struct npc_aerylia_skyhold : public ScriptedAI
+{
+    npc_aerylia_skyhold(Creature* creature) : ScriptedAI(creature) { }
+
+    bool OnGossipSelect(Player* player, uint32 /*menuId*/, uint32 /*gossipListId*/) override
+    {
+        CloseGossipMenuFor(player);
+        player->InterruptNonMeleeSpells(true);
+        player->CastSpell(player, SPELL_SKYJUMP_TO_DALARAN, false);
+        return true;
+    }
+};
+
+// 191473 - Skyjump to Dalaran. It leaps to a Skyjump (95708) below Skyhold's edge, then 191474 takes the warrior to Dalaran.
+// The point is AshamaneCore's (class_hall_warrior.cpp, GPL 2; used here 2026-12-16 as a fixed destination)
+class spell_warrior_skyjump_to_dalaran : public SpellScript
+{
+    void SetDest(SpellDestination& dest)
+    {
+        dest.Relocate(Position(1108.74f, 7222.535f, 39.45004f));
+    }
+
+    void Register() override
+    {
+        OnDestinationTargetSelect += SpellDestinationTargetSelectFn(spell_warrior_skyjump_to_dalaran::SetDest, EFFECT_0, TARGET_DEST_DEST_RANDOM);
+    }
+};
+
+// The Skyjump's teleport (191474) leaves the warrior stunned (247860) until the landing (247832), which AshamaneCore casts
+// on arrival. Here it is cast a second after the warrior is in Dalaran: the client stays stunned if told of the stun's end
+// too soon, and the stun itself may come only after the move
+class player_warrior_skyjump_landing : public PlayerScript
+{
+public:
+    player_warrior_skyjump_landing() : PlayerScript("player_warrior_skyjump_landing", { PLAYERHOOK_ON_MAP_CHANGED }) { }
+
+    void OnMapChanged(Player* player) override
+    {
+        if (player->GetMapId() != MAP_BROKEN_ISLES || player->GetClass() != CLASS_WARRIOR)
+            return;
+
+        player->m_Events.AddEventAtOffset([player]()
+        {
+            if (player->IsInWorld() && player->GetMapId() == MAP_BROKEN_ISLES && player->HasAura(SPELL_WARRIOR_SKYJUMPED))
+                player->CastSpell(player, SPELL_SKYJUMP_LANDING, true);
+        }, 1s);
+    }
+};
+
 void AddSC_orderhall_warrior()
 {
+    RegisterGameObjectAI(go_skyhold_forge_of_odyn);
+    RegisterCreatureAI(npc_aerylia_skyhold);
+    RegisterSpellScript(spell_warrior_skyjump_to_dalaran);
+    new player_warrior_skyjump_landing();
     RegisterCreatureAI(npc_sergeant_dalton_dalaran);
     RegisterCreatureAI(npc_eitrigg_dalaran);
     RegisterCreatureAI(npc_danica_the_reclaimer);
