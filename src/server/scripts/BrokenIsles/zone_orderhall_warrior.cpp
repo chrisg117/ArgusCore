@@ -1236,6 +1236,110 @@ struct npc_skyseer_ghrent : public ScriptedAI
     }
 };
 
+// 100622 - Danica the Reclaimer, by the Forge of Odyn. She calls a warrior done with the forge, gives The Eye of Odyn and flies
+// ahead to Skyseer Ghrent, then back (her lines are LegionCore's; her way and its timing are estimated from a recording of the
+// live game, youtube rG9os7O5ORg)
+struct npc_danica_the_reclaimer_forge : public ScriptedAI
+{
+    npc_danica_the_reclaimer_forge(Creature* creature) : ScriptedAI(creature), _spawn(creature->GetPosition()) { }
+
+    enum
+    {
+        SAY_FINISHED_HONING     = 0,
+        SAY_FOLLOW_ME           = 1,
+        SAY_HERE_IS_GHRENT      = 2,
+
+        PATH_TO_GHRENT          = 1,
+        PATH_HOME               = 2,
+
+        QUEST_THE_EYE_OF_ODYN   = 39214
+    };
+
+    // Over the forge's terrace and the hall, above anything below 125, down beside Ghrent
+    static constexpr WaypointNode ToGhrent[] =
+    {
+        { 0, 1047.0f, 7337.0f, 116.0f },
+        { 1, 1070.0f, 7305.0f, 118.0f },
+        { 2, 1100.0f, 7265.0f, 118.0f },
+        { 3, 1122.0f, 7238.0f, 112.0f },
+        { 4, 1134.5f, 7223.5f, 104.6f }
+    };
+
+    void MoveInLineOfSight(Unit* who) override
+    {
+        ScriptedAI::MoveInLineOfSight(who);
+
+        Player* player = who->ToPlayer();
+        if (!player || _flying || !me->IsWithinDist(player, 20.0f)
+            || player->GetQuestStatus(QUEST_THE_FORGE_OF_ODYN) != QUEST_STATUS_REWARDED
+            || player->GetQuestStatus(QUEST_THE_EYE_OF_ODYN) != QUEST_STATUS_NONE)
+            return;
+
+        if (_greeted.insert(player->GetGUID()).second)
+            Talk(SAY_FINISHED_HONING, player);
+    }
+
+    void OnQuestAccept(Player* player, Quest const* quest) override
+    {
+        if (quest->GetQuestId() != QUEST_THE_EYE_OF_ODYN)
+            return;
+
+        Talk(SAY_FOLLOW_ME, player);
+        if (_flying)
+            return;
+
+        _flying = true;
+        _player = player->GetGUID();
+        me->setActive(true); // her way home ends far from the warrior, where the map does not otherwise update
+        me->RemoveNpcFlag(UNIT_NPC_FLAG_QUESTGIVER);
+        me->GetMotionMaster()->MovePath({ PATH_TO_GHRENT, { std::begin(ToGhrent), std::end(ToGhrent) }, WaypointMoveType::Run,
+            WaypointPathFlags::FlyingPath }, false);
+    }
+
+    void WaypointPathEnded(uint32 /*nodeId*/, uint32 pathId) override
+    {
+        if (pathId == PATH_TO_GHRENT)
+        {
+            if (Player* player = ObjectAccessor::GetPlayer(*me, _player))
+            {
+                me->SetFacingToObject(player);
+                Talk(SAY_HERE_IS_GHRENT, player);
+            }
+
+            _scheduler.Schedule(12s, [this](TaskContext /*context*/)
+            {
+                std::vector<WaypointNode> home;
+                for (auto node = std::rbegin(ToGhrent) + 1; node != std::rend(ToGhrent); ++node)
+                    home.emplace_back(uint32(home.size()), node->X, node->Y, node->Z);
+                // Not her home position: a waypoint path moves it along with her
+                home.emplace_back(uint32(home.size()), _spawn.GetPositionX(), _spawn.GetPositionY(), _spawn.GetPositionZ(), _spawn.GetOrientation());
+                me->GetMotionMaster()->MovePath({ PATH_HOME, std::move(home), WaypointMoveType::Run, WaypointPathFlags::FlyingPath }, false);
+            });
+        }
+        else if (pathId == PATH_HOME)
+        {
+            _flying = false;
+            _player.Clear();
+            me->setActive(false);
+            me->SetHomePosition(_spawn);
+            me->SetNpcFlag(UNIT_NPC_FLAG_QUESTGIVER);
+            me->SetFacingTo(_spawn.GetOrientation());
+        }
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        _scheduler.Update(diff);
+    }
+
+private:
+    TaskScheduler _scheduler;
+    Position const _spawn;
+    GuidUnorderedSet _greeted;
+    ObjectGuid _player;
+    bool _flying = false;
+};
+
 // 191473 - Skyjump to Dalaran. It leaps to a Skyjump (95708) below Skyhold's edge, then 191474 takes the warrior to Dalaran.
 // The point is AshamaneCore's (class_hall_warrior.cpp, GPL 2; used here 2026-12-16 as a fixed destination)
 class spell_warrior_skyjump_to_dalaran : public SpellScript
@@ -1277,6 +1381,7 @@ void AddSC_orderhall_warrior()
     RegisterGameObjectAI(go_skyhold_forge_of_odyn);
     RegisterCreatureAI(npc_aerylia_skyhold);
     RegisterCreatureAI(npc_skyseer_ghrent);
+    RegisterCreatureAI(npc_danica_the_reclaimer_forge);
     RegisterSpellScript(spell_warrior_skyjump_to_dalaran);
     new player_warrior_skyjump_landing();
     RegisterCreatureAI(npc_sergeant_dalton_dalaran);
