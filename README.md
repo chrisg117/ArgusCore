@@ -26,7 +26,7 @@ What is playable on the `dev` branch. Counts only; details live in the specs.
 | Paladin | Sanctum of Light open, through A Sound Plan | Retribution (Ashbringer) |
 | Priest | Netherlight Temple entry and mission table | Shadow (Xal'atath) |
 | Warlock | Dreadscar Rift, in progress | Destruction (Scepter of Sargeras), in progress |
-| Warrior | Skyhold, in progress | None |
+| Warrior | Skyhold open, through Thus Begins the War | Protection (Scale of the Earth-Warder) |
 | All other classes | None | None |
 
 **Legion zone quests**
