@@ -24,7 +24,7 @@ scripts `wars_intro_scenario.cpp`, `EarthWarder.cpp` and `Paladin/ShieldsRest/in
 | 2026-12-15 | Legacy of the Icebreaker (warrior): Odyn as its giver, Hruthnir's place and gossip in Skyhold, the spawn positions of Shield's Rest, factions, weapons and door templates; Hruthnir's stops, his and Pillik's spells and timers from the script | `2026_12_15_00`; also `instance_shields_rest.cpp` |
 | 2026-12-15 | Legacy of the Icebreaker (warrior), from the tomb door on: what ends the wind door and the sealed door, Hruthnir's stops in the crypt, Magnar's waves (counts, order, the places his guards stand) and spells, the guards' sleeping auras, Reylar's and the trash's spells, the armaments' object, the conversations' speakers and timings | `2026_12_15_01`; also `instance_shields_rest.cpp` |
 | 2026-12-16 | Skyhold (warrior): Skyseer Ghrent's position and facing, and the turn-in texts and giver emotes of The Forgening, The Forge of Odyn, The Eye of Odyn and Thus Begins the War (the texts are Blizzard's) | `2026_12_16_00` |
-| 2026-12-16 | Skyhold (warrior): Danica the Reclaimer as the giver of The Eye of Odyn, and her position and facing by the Forge of Odyn | `2026_12_16_02` |
+| 2026-12-16 | Skyhold (warrior): Danica the Reclaimer as the giver of The Eye of Odyn, her position and facing by the Forge of Odyn, and her hover height | `2026_12_16_02`, `2026_12_16_03` |
 
 About 420 spawn positions and 63 patrol points (`2026_12_13_00`) are the same as in that database; creatures and facings at
 those spots may follow it too. A few of the positions are also used in `instance_dreadscar_rift_scenario.cpp` and
