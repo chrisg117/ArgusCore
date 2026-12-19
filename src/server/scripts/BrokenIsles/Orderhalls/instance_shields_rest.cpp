@@ -480,10 +480,14 @@ struct npc_hruthnir_tomb : public ScriptedAI
         _combat.Schedule(24s, [this](TaskContext context) { DoCastVictim(SPELL_HAMSTRING); context.Repeat(24s); });
     }
 
-    // A fight ends where he stands: he goes on from there, not back to where it began
+    // A fight on the way ends where he stands: he goes on from there, not back to where it began. Before Magnar he has
+    // nowhere to go on to, and goes back to his place: the guards find no path to where the fight with Magnar leaves him
     void EnterEvadeMode(EvadeReason why) override
     {
-        me->SetHomePosition(me->GetPosition());
+        if (_stage == STAGE_MAGNAR)
+            me->SetHomePosition(BeforeMagnarPosition);
+        else
+            me->SetHomePosition(me->GetPosition());
         ScriptedAI::EnterEvadeMode(why);
     }
 
