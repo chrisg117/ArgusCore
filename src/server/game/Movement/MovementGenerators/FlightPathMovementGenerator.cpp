@@ -174,9 +174,12 @@ void FlightPathMovementGenerator::DoFinalize(Player* owner, bool active, bool mo
         TaxiPathEntry const* lastPath = sTaxiPathStore.AssertEntry(_path.back()->PathID);
         if (TaxiNodesEntry const* node = sTaxiNodesStore.LookupEntry(lastPath->ToTaxiNode))
         {
-            // Stops that are on no flight map (quest flights) can have a placeholder for their map: those land where the path ends
+            // Stops that are on no flight map (quest flights) can have a placeholder for their map, one that has nothing to do with
+            // the rider's or the route's: those land where the route ends
             TaxiPathNodeEntry const* lastPathNode = _path.back();
-            if (node->IsPartOfTaxiNetwork() || node->ContinentID == lastPathNode->ContinentID)
+            MapEntry const* nodeMap = sMapStore.LookupEntry(node->ContinentID);
+            if (node->IsPartOfTaxiNetwork() || node->ContinentID == lastPathNode->ContinentID || node->ContinentID == owner->GetMapId()
+                || (nodeMap && nodeMap->ParentMapID == int32(lastPathNode->ContinentID)))
             {
                 owner->SetFallInformation(0, node->Pos.Z);
                 owner->TeleportTo(node->ContinentID, node->Pos.X, node->Pos.Y, node->Pos.Z, owner->GetOrientation());
