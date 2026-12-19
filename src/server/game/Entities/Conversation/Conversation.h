@@ -89,6 +89,9 @@ class TC_GAME_API Conversation final : public WorldObject, public GridObject<Con
         ObjectGuid GetOwnerGUID() const override { return GetCreatorGUID(); }
         uint32 GetFaction() const override { return 0; }
 
+        // A conversation started for one player is heard to its end, however far that player has moved from where it began
+        bool IsAlwaysVisibleFor(WorldObject const* seer) const override;
+
         Position const& GetStationaryPosition() const override { return _stationaryPosition; }
         void RelocateStationaryPosition(Position const& pos) { _stationaryPosition.Relocate(pos); }
 
