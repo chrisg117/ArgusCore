@@ -17,6 +17,7 @@
 
 #include "GridNotifiers.h"
 #include "CellImpl.h"
+#include "Conversation.h"
 #include "CreatureAI.h"
 #include "GridNotifiersImpl.h"
 #include "Map.h"
@@ -131,6 +132,12 @@ void VisibleNotifier::SendToSelf()
         // became map-wide since the pass started (SendUpdateMapWideVisibility above took it over): it stays at the client
         if (i_player.HasVisibleMapWideObject(outOfRangeGuid))
             continue;
+
+        // a player's own conversation stays, even where the cell visit does not reach it
+        if (outOfRangeGuid.IsConversation())
+            if (Conversation const* conversation = ObjectAccessor::GetConversation(i_player, outOfRangeGuid))
+                if (conversation->IsAlwaysVisibleFor(&i_player))
+                    continue;
 
         {
             std::unique_lock<std::shared_mutex> guard;
