@@ -162,6 +162,9 @@ void Conversation::Create(ObjectGuid::LowType lowGuid, uint32 conversationEntry,
 
     _creatorGuid = creator->GetGUID();
     SetPrivateObjectOwner(privateObjectOwner);
+    // its owner may leave it behind; it still has to end on time
+    if (!privateObjectOwner.IsEmpty())
+        setActive(true);
 
     SetMap(map);
     Relocate(pos);
@@ -260,6 +263,14 @@ Milliseconds Conversation::GetLastLineEndTime(LocaleConstant /*locale*/) const
         TC_LOG_ERROR("entities.conversation", "Conversation::GetLastLineEndTime: Missing last line end time for conversation (Conversation ID: {}).", GetEntry());
 
     return lastLineEndTime;
+}
+
+bool Conversation::IsAlwaysVisibleFor(WorldObject const* seer) const
+{
+    if (WorldObject::IsAlwaysVisibleFor(seer))
+        return true;
+
+    return IsPrivateObject() && GetPrivateObjectOwner() == seer->GetGUID();
 }
 
 LocaleConstant Conversation::GetPrivateObjectOwnerLocale() const
