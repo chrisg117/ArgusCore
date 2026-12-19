@@ -27,6 +27,7 @@ scripts `wars_intro_scenario.cpp`, `EarthWarder.cpp` and `Paladin/ShieldsRest/in
 | 2026-12-16 | Skyhold (warrior): Danica the Reclaimer as the giver of The Eye of Odyn, her position and facing by the Forge of Odyn, and her hover height | `2026_12_16_02`, `2026_12_16_03` |
 | 2026-12-16 | Skyhold (warrior): which of the client's lines Danica the Reclaimer says for The Eye of Odyn, and how (a yell, then two says) | `2026_12_16_04` |
 | 2026-12-19 | Thunder of the Titans (hunter): the spawn positions, factions, auras and gameobjects of Shield's Rest, Grif Wildheart's gossip, the conversations' line times and speakers, Stormweaver Ingrida's and the Restless Tombguards' spells and timers | `2026_12_19_01`, `2026_12_19_02`; also `shields_rest_hunter.cpp` |
+| 2026-12-19 | Thunder of the Titans (hunter), from the sealed door to Warlord Volund: the waves (creatures, factions, places, spells), the runes' order, the walks of Grif, Prustaga, XR9-47 and the Image of Mimiron, where Titanstrike and Volund appear, the conversations' line times and speakers, the machines' and Volund's spells and timers | `2026_12_19_03`; also `shields_rest_hunter.cpp` |
 
 About 420 spawn positions and 63 patrol points (`2026_12_13_00`) are the same as in that database; creatures and facings at
 those spots may follow it too. A few of the positions are also used in `instance_dreadscar_rift_scenario.cpp` and

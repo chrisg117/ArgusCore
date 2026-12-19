@@ -79,6 +79,53 @@ enum Misc
 
     EVENT_MET_PRUSTAGA                  = 49879, // step 2291 "Making Introductions"
     EVENT_FOUND_VOLUNDS_TOMB            = 50630, // step 2300 "Tomb Raider"
+    EVENT_SEALED_DOOR_OPEN              = 49992, // step 2301 "Volund's Hoard"
+    EVENT_FOUND_TITANSTRIKE             = 49889, // step 2298 "Every Nook and Cranny"
+    EVENT_VOLUND_DEFEATED               = 50631, // step 2423 "Volund's Last Stand"
+
+    NPC_GRIF                            = 104904,
+    NPC_PRUSTAGA                        = 104949,
+    NPC_XR9_47                          = 105016,
+    NPC_IMAGE_OF_MIMIRON                = 106376,
+    NPC_TITANSTRIKE                     = 106428,
+    NPC_WARLORD_VOLUND                  = 104956,
+    NPC_RESTLESS_TOMBGUARD_WAVE         = 106335,
+    NPC_DISTURBED_WORG                  = 106344,
+    NPC_DISTURBED_TRACKER               = 106341,
+    NPC_HOARD_GUNNER                    = 106352,
+
+    // Prustaga's Ritual of Unbinding, one cast per rune; each wave's look and blow; the hoard's machines; Volund
+    SPELL_RITUAL_OF_UNBINDING_1         = 210724,
+    SPELL_RITUAL_OF_UNBINDING_2         = 210763,
+    SPELL_RITUAL_OF_UNBINDING_3         = 210768,
+    SPELL_TRANSFORM_TOMBGUARD           = 210758,
+    SPELL_TRANSFORM_WORG                = 210777,
+    SPELL_TRANSFORM_TRACKER             = 210772,
+    SPELL_RAVAGING_SLICE                = 214430,
+    SPELL_CRIPPLING_SLASH               = 194584,
+    SPELL_REROUTE_COMMANDS              = 210845, // XR9-47's call to the machines ("Swirling Storms")
+    SPELL_MACHINE_GUN                   = 211733,
+    SPELL_SAW_BLADE                     = 211736,
+    SPELL_VOLUND_SPAWN                  = 211008,
+    SPELL_FLURRY_OF_STEEL               = 186476,
+    SPELL_RENDING_THROW                 = 214433,
+
+    // The conversation spells; their conversations' speakers are spawns (2026_12_19_03_world.sql)
+    SPELL_CONVERSATION_AT_THE_RUNES     = 210720, // 2038
+    SPELL_CONVERSATION_ONE_DOWN         = 210789, // 2042
+    SPELL_CONVERSATION_GROW_IN_STRENGTH = 210790, // 2043
+    SPELL_CONVERSATION_DOOR_OPENING     = 210791, // 2044
+    SPELL_CONVERSATION_INTO_THE_HOARD   = 210825, // 2049
+    SPELL_CONVERSATION_WAKE_XR9         = 210831, // 2050
+    SPELL_CONVERSATION_THERE_IT_IS      = 211016, // 2062
+    // These have a summoned speaker, put in by the script
+    CONVERSATION_IMAGE_OF_MIMIRON       = 2055,   // the Image of Mimiron is speaker 2
+    CONVERSATION_VOLUND_RISES           = 2063,
+    CONVERSATION_VOLUND_AGGRO           = 2064,
+    CONVERSATION_VOLUND_75              = 2065,
+    CONVERSATION_VOLUND_50              = 2066,
+    CONVERSATION_VOLUND_25              = 2068,
+    CONVERSATION_VOLUND_DEATH           = 2069,
 
     SEAT_GRIF                           = 0,
     SEAT_RIDER                          = 1,
@@ -86,6 +133,11 @@ enum Misc
     POINT_TAKEN_OFF                     = 1,
     POINT_LANDED                        = 2,
     POINT_MEETING                       = 3,
+    POINT_AT_THE_RUNES                  = 4,
+    POINT_IN_THE_HOARD                  = 5,
+    POINT_AT_THE_RELAY                  = 6,
+
+    ACTION_WAKE                         = 1,
 };
 
 // Spawn ids of 2026_12_19_01_world.sql
@@ -97,6 +149,15 @@ enum Spawns : ObjectGuid::LowType
     SPAWN_DOOR_TOMBGUARD_2      = 14950046,
     SPAWN_TOMBS_SHRINE_DOOR     = 14950004,
     SPAWN_SEALED_DOOR           = 14950003,
+    SPAWN_XR9_47                = 14950040,
+    SPAWN_RUNE_FIRST            = 14950057, // 106324
+    SPAWN_RUNE_SECOND           = 14950055, // 106322
+    SPAWN_RUNE_THIRD            = 14950056, // 106323
+    SPAWN_MACHINE_1             = 14950058,
+    SPAWN_MACHINE_2             = 14950059,
+    SPAWN_MACHINE_3             = 14950060,
+    SPAWN_RELAY_DEVICE          = 14950013,
+    SPAWN_TITAN_CHEST           = 14950014,
 };
 
 // Krasus' Landing: Huey climbs away to the north-east, and the hunter is in Stormheim (estimated from the recording, 4:15-4:25)
@@ -128,6 +189,49 @@ constexpr float HUEY_STORMHEIM_SPEED = 9.0f;
 Position const PrustagaAtCamp = { 4805.5f, 84.5f, -2.6f, 4.0f };
 // The hall before the sealed door: whoever reaches it has found Volund's tomb (recording 10:50)
 Position const SealedDoorHall = { 4874.0f, 315.0f, -36.4f };
+
+// From the sealed door to Volund's throne. Every position here is LegionCore's (waypoints and summons of its world database)
+Position const PrustagaAtRunes = { 4880.67f, 317.193f, -37.238f, 6.15f };
+struct WaveSpawn { uint32 Entry; std::vector<Position> Positions; };
+WaveSpawn const SealedDoorWaves[3] =
+{
+    { NPC_RESTLESS_TOMBGUARD_WAVE, { { 4888.34f, 315.806f, -36.3445f, float(M_PI) }, { 4888.94f, 318.653f, -36.3437f, float(M_PI) } } },
+    { NPC_DISTURBED_WORG,          { { 4887.54f, 312.818f, -36.3468f, float(M_PI) }, { 4888.9f, 318.578f, -36.3436f, float(M_PI) },
+                                     { 4889.26f, 319.826f, -36.3442f, float(M_PI) } } },
+    { NPC_DISTURBED_TRACKER,       { { 4888.34f, 315.806f, -36.3445f, float(M_PI) }, { 4887.52f, 312.828f, -36.3467f, float(M_PI) } } },
+};
+Position const PrustagaInTheHoard = { 4954.82f, 300.945f, -37.6891f };
+WaypointPath const GrifIntoTheHoard(0, { { 0, 4909.16f, 311.695f, -37.1915f }, { 1, 4969.62f, 302.918f, -37.4935f } });
+Position const XR9AtTheRelay = { 4970.87f, 300.082f, -37.4936f };
+Position const ImageOfMimironSpawn = { 4970.32f, 297.495f, -36.7847f, 1.7f };
+WaypointPath const ImageOfMimironToTheThrone(0, { { 0, 4965.26f, 291.123f, -37.8037f }, { 1, 4973.76f, 281.723f, -32.3746f },
+    { 2, 4977.41f, 280.085f, -32.3879f }, { 3, 4990.49f, 282.629f, -27.1145f }, { 4, 4990.08f, 291.564f, -27.1085f } });
+WaypointPath const GrifToTheThrone(0, { { 0, 4969.91f, 310.333f, -37.8036f }, { 1, 4980.12f, 314.811f, -32.3794f },
+    { 2, 4983.51f, 314.282f, -32.3929f }, { 3, 4992.92f, 309.336f, -27.1125f }, { 4, 4996.59f, 306.22f, -27.1123f } });
+WaypointPath const PrustagaToTheThrone(0, { { 0, 4968.43f, 290.394f, -37.6573f }, { 1, 4976.8f, 284.246f, -32.3996f },
+    { 2, 4994.06f, 282.679f, -27.1128f }, { 3, 4996.1f, 284.441f, -27.1123f } });
+Position const TitanstrikeSpawn = { 5003.82f, 293.604f, -25.4856f, 0.0f };
+Position const VolundSpawn = { 5012.2f, 292.137f, -27.1968f, float(M_PI) };
+
+// A conversation everyone near sees, with summoned speakers put in by their index
+void StartConversation(uint32 conversationId, Unit* creator, std::initializer_list<std::pair<uint32, Unit*>> summonedActors = {})
+{
+    Conversation* conversation = Conversation::CreateConversation(conversationId, creator, *creator, ObjectGuid::Empty, nullptr, false);
+    if (!conversation)
+        return;
+    for (auto const& [index, actor] : summonedActors)
+        if (actor)
+            conversation->AddActor(0, index, actor->GetGUID());
+    if (!conversation->Start())
+        delete conversation;
+}
+
+// Who walks for the scenario tells the instance where they got to
+void ReportWalk(Creature* me, uint32 type, uint32 data)
+{
+    if (InstanceScript* instance = me->GetInstanceScript())
+        instance->SetData(type, data);
+}
 
 bool HasFlownToShieldsRest(Player const* player)
 {
@@ -169,7 +273,7 @@ public:
 
     void OnCreatureCreate(Creature* /*creature*/) override { }
 
-    void SetData(uint32 type, uint32 /*data*/) override
+    void SetData(uint32 type, uint32 data) override
     {
         switch (type)
         {
@@ -182,6 +286,22 @@ public:
                 _tombDoorOpen = true;
                 if (GameObject* door = GetGameObjectSpawn(SPAWN_TOMBS_SHRINE_DOOR))
                     door->SetGoState(GO_STATE_ACTIVE);
+                break;
+            case DATA_HUNTER_WAVE_DIED:
+                if (_waveLeft && !--_waveLeft)
+                    WaveCleared();
+                break;
+            case DATA_HUNTER_VOLUND_DIED:
+                SendScenarioEvent(EVENT_VOLUND_DEFEATED);
+                break;
+            case DATA_HUNTER_ARRIVED:
+                Arrived(data);
+                break;
+            case DATA_HUNTER_WAYPOINT:
+                // Grif's first stop in the hoard
+                if (data == NPC_GRIF * 100 + 0 && _sealedDoorOpen && !_xr9Woken)
+                    if (Creature* grif = GetSpawn(SPAWN_GRIF))
+                        grif->CastSpell(grif, SPELL_CONVERSATION_INTO_THE_HOARD, true);
                 break;
             default:
                 break;
@@ -220,11 +340,197 @@ public:
             _tombFound = true;
             SendScenarioEvent(EVENT_FOUND_VOLUNDS_TOMB);
             StartConversationWith(player, CONVERSATION_DOOR_UP_AHEAD, nullptr);
+            StartUnbinding();
             break;
         }
     }
 
 private:
+    // The sealed door (LegionCore's Prustaga): she goes to the runes and unbinds them one by one, and each rune lets a wave of
+    // Volund's dead out of the door. When the last wave falls the door opens
+    void StartUnbinding()
+    {
+        Creature* prustaga = GetSpawn(SPAWN_PRUSTAGA);
+        if (!prustaga)
+            return;
+        prustaga->GetMotionMaster()->MovePoint(POINT_AT_THE_RUNES, PrustagaAtRunes, true, PrustagaAtRunes.GetOrientation());
+        prustaga->CastSpell(prustaga, SPELL_CONVERSATION_AT_THE_RUNES, true);
+        _scheduler.Schedule(6s, [this](TaskContext)
+        {
+            if (Creature* prustaga = GetSpawn(SPAWN_PRUSTAGA))
+                prustaga->CastSpell(prustaga, SPELL_RITUAL_OF_UNBINDING_1, true);
+        });
+        _scheduler.Schedule(11s, [this](TaskContext) { SpawnWave(0); });
+    }
+
+    void SpawnWave(uint8 wave)
+    {
+        _wave = wave;
+        _waveLeft = 0;
+        Player* target = FindScenarioPlayer();
+        for (Position const& position : SealedDoorWaves[wave].Positions)
+        {
+            Creature* prustaga = GetSpawn(SPAWN_PRUSTAGA);
+            if (!prustaga)
+                return;
+            if (TempSummon* summon = prustaga->SummonCreature(SealedDoorWaves[wave].Entry, position, TEMPSUMMON_CORPSE_TIMED_DESPAWN, 30s))
+            {
+                ++_waveLeft;
+                if (target && target->IsAlive() && !target->IsGameMaster())
+                    summon->AI()->AttackStart(target);
+            }
+        }
+    }
+
+    void WaveCleared()
+    {
+        Creature* prustaga = GetSpawn(SPAWN_PRUSTAGA);
+        if (!prustaga)
+            return;
+
+        switch (_wave)
+        {
+            case 0:
+                prustaga->CastSpell(prustaga, SPELL_CONVERSATION_ONE_DOWN, true);
+                KillRune(SPAWN_RUNE_FIRST);
+                _scheduler.Schedule(6s, [this](TaskContext)
+                {
+                    if (Creature* prustaga = GetSpawn(SPAWN_PRUSTAGA))
+                        prustaga->CastSpell(prustaga, SPELL_RITUAL_OF_UNBINDING_2, true);
+                });
+                _scheduler.Schedule(9s, [this](TaskContext) { SpawnWave(1); });
+                break;
+            case 1:
+                KillRune(SPAWN_RUNE_SECOND);
+                _scheduler.Schedule(2s, [this](TaskContext)
+                {
+                    if (Creature* prustaga = GetSpawn(SPAWN_PRUSTAGA))
+                        prustaga->CastSpell(prustaga, SPELL_CONVERSATION_GROW_IN_STRENGTH, true);
+                });
+                _scheduler.Schedule(5s, [this](TaskContext)
+                {
+                    if (Creature* prustaga = GetSpawn(SPAWN_PRUSTAGA))
+                        prustaga->CastSpell(prustaga, SPELL_RITUAL_OF_UNBINDING_3, true);
+                });
+                _scheduler.Schedule(8s, [this](TaskContext) { SpawnWave(2); });
+                break;
+            default:
+                OpenSealedDoor();
+                break;
+        }
+    }
+
+    void KillRune(ObjectGuid::LowType spawnId)
+    {
+        if (Creature* rune = GetSpawn(spawnId))
+            if (rune->IsAlive())
+                rune->KillSelf();
+    }
+
+    // Into the hoard: Prustaga goes ahead, Grif stops by XR9-47 and wakes it, the machines come to life and the Image of Mimiron
+    // answers XR9-47's call
+    void OpenSealedDoor()
+    {
+        _sealedDoorOpen = true;
+        if (Creature* grif = GetSpawn(SPAWN_GRIF))
+        {
+            grif->CastSpell(grif, SPELL_CONVERSATION_DOOR_OPENING, true);
+            grif->GetMotionMaster()->Clear();
+            grif->GetMotionMaster()->MovePath(GrifIntoTheHoard, false);
+        }
+        KillRune(SPAWN_RUNE_THIRD);
+        if (GameObject* door = GetGameObjectSpawn(SPAWN_SEALED_DOOR))
+            door->SetGoState(GO_STATE_ACTIVE);
+        SendScenarioEvent(EVENT_SEALED_DOOR_OPEN);
+        if (Creature* prustaga = GetSpawn(SPAWN_PRUSTAGA))
+            prustaga->GetMotionMaster()->MovePoint(POINT_IN_THE_HOARD, PrustagaInTheHoard);
+    }
+
+    void Arrived(uint32 entry)
+    {
+        switch (entry)
+        {
+            case NPC_GRIF:
+                if (!_sealedDoorOpen || _xr9Woken)
+                    return;
+                _xr9Woken = true;
+                _scheduler.Schedule(6s, [this](TaskContext)
+                {
+                    if (Creature* grif = GetSpawn(SPAWN_GRIF))
+                        grif->CastSpell(grif, SPELL_CONVERSATION_WAKE_XR9, true);
+                });
+                // "They're coming to life!" 20 s into Grif's tinkering
+                _scheduler.Schedule(26s, [this](TaskContext) { WakeXR9(); });
+                break;
+            case NPC_XR9_47:
+                if (Creature* xr9 = GetSpawn(SPAWN_XR9_47))
+                {
+                    if (GameObject* relay = GetGameObjectSpawn(SPAWN_RELAY_DEVICE))
+                        relay->SetGoState(GO_STATE_ACTIVE);
+                    if (TempSummon* image = _instance->instance->SummonCreature(NPC_IMAGE_OF_MIMIRON, ImageOfMimironSpawn))
+                    {
+                        _imageOfMimiron = image->GetGUID();
+                        StartConversation(CONVERSATION_IMAGE_OF_MIMIRON, xr9, { { 2, image } });
+                        // the Image speaks for a minute, then goes to Volund's throne
+                        _scheduler.Schedule(60s, [this](TaskContext)
+                        {
+                            if (Creature* image = _instance->instance->GetCreature(_imageOfMimiron))
+                            {
+                                image->GetMotionMaster()->Clear();
+                                image->GetMotionMaster()->MovePath(ImageOfMimironToTheThrone, false);
+                            }
+                        });
+                    }
+                }
+                break;
+            case NPC_IMAGE_OF_MIMIRON:
+                FindTitanstrike();
+                break;
+            default:
+                break;
+        }
+    }
+
+    void WakeXR9()
+    {
+        Creature* xr9 = GetSpawn(SPAWN_XR9_47);
+        if (!xr9)
+            return;
+        xr9->CastSpell(xr9, SPELL_REROUTE_COMMANDS, true);
+        for (ObjectGuid::LowType spawnId : { SPAWN_MACHINE_1, SPAWN_MACHINE_2, SPAWN_MACHINE_3 })
+            if (Creature* machine = GetSpawn(spawnId))
+                if (machine->IsAlive() && machine->IsAIEnabled())
+                    machine->AI()->DoAction(ACTION_WAKE);
+        xr9->GetMotionMaster()->MovePoint(POINT_AT_THE_RELAY, XR9AtTheRelay);
+    }
+
+    // The Image of Mimiron opens the titan chest by the throne: Titanstrike rises from it and Volund comes for it
+    void FindTitanstrike()
+    {
+        if (_titanstrikeFound)
+            return;
+        _titanstrikeFound = true;
+        if (GameObject* chest = GetGameObjectSpawn(SPAWN_TITAN_CHEST))
+            chest->SetGoState(GO_STATE_ACTIVE);
+        if (Creature* grif = GetSpawn(SPAWN_GRIF))
+        {
+            grif->GetMotionMaster()->Clear();
+            grif->GetMotionMaster()->MovePath(GrifToTheThrone, false);
+        }
+        if (Creature* prustaga = GetSpawn(SPAWN_PRUSTAGA))
+        {
+            prustaga->GetMotionMaster()->Clear();
+            prustaga->GetMotionMaster()->MovePath(PrustagaToTheThrone, false);
+        }
+        if (TempSummon* titanstrike = _instance->instance->SummonCreature(NPC_TITANSTRIKE, TitanstrikeSpawn))
+            titanstrike->CastSpell(titanstrike, SPELL_CONVERSATION_THERE_IT_IS, true);
+        _scheduler.Schedule(5s, [this](TaskContext)
+        {
+            _instance->instance->SummonCreature(NPC_WARLORD_VOLUND, VolundSpawn);
+            SendScenarioEvent(EVENT_FOUND_TITANSTRIKE);
+        });
+    }
+
     // Grif's gossip. Prustaga walks over, the three talk, Volund's spirit is heard, and she sets off with Grif behind the hunter
     // (the recording: 5:18 the gossip, 5:58 Volund, 6:16 "Pipe down!", 6:27 the next step)
     void StartMeeting()
@@ -321,6 +627,12 @@ private:
     bool _introduced = false;
     bool _tombDoorOpen = false;
     bool _tombFound = false;
+    uint8 _wave = 0;
+    uint8 _waveLeft = 0;
+    bool _sealedDoorOpen = false;
+    bool _xr9Woken = false;
+    bool _titanstrikeFound = false;
+    ObjectGuid _imageOfMimiron;
     uint32 _checkTimer = 0;
 };
 
@@ -538,6 +850,16 @@ struct npc_grif_wildheart_shields_rest : public ScriptedAI
         Conversation::CreateConversation(CONVERSATION_INTRODUCE_YE, who->ToUnit(), *who, who->GetGUID());
     }
 
+    void WaypointReached(uint32 nodeId, uint32 /*pathId*/) override
+    {
+        ReportWalk(me, DATA_HUNTER_WAYPOINT, NPC_GRIF * 100 + nodeId);
+    }
+
+    void WaypointPathEnded(uint32 /*nodeId*/, uint32 /*pathId*/) override
+    {
+        ReportWalk(me, DATA_HUNTER_ARRIVED, NPC_GRIF);
+    }
+
     bool OnGossipSelect(Player* player, uint32 /*menuId*/, uint32 /*gossipListId*/) override
     {
         CloseGossipMenuFor(player);
@@ -636,6 +958,191 @@ private:
     size_t _nextLine = 0;
 };
 
+// 104949 Prustaga, 105016 XR9-47, 106376 Image of Mimiron, 106428 Titanstrike: they walk where the scenario sends them and say
+// when they get there
+struct npc_thunder_of_the_titans_actor : public ScriptedAI
+{
+    using ScriptedAI::ScriptedAI;
+
+    void InitializeAI() override
+    {
+        me->SetReactState(REACT_PASSIVE);
+        // Titanstrike floats above the titan chest
+        if (me->GetEntry() == NPC_TITANSTRIKE)
+            me->SetDisableGravity(true);
+    }
+
+    void MovementInform(uint32 type, uint32 /*id*/) override
+    {
+        if (type == POINT_MOTION_TYPE)
+            ReportWalk(me, DATA_HUNTER_ARRIVED, me->GetEntry());
+    }
+
+    void WaypointPathEnded(uint32 /*nodeId*/, uint32 /*pathId*/) override
+    {
+        ReportWalk(me, DATA_HUNTER_ARRIVED, me->GetEntry());
+    }
+
+    void UpdateAI(uint32 /*diff*/) override { }
+};
+
+// 106335 Restless Tombguard, 106344 Disturbed Worg, 106341 Disturbed Tracker: Volund's dead, out of the sealed door as Prustaga
+// unbinds each rune (LegionCore: their look as they come, one blow every 6-10 s)
+struct npc_volunds_restless_dead : public ScriptedAI
+{
+    using ScriptedAI::ScriptedAI;
+
+    void JustAppeared() override
+    {
+        switch (me->GetEntry())
+        {
+            case NPC_RESTLESS_TOMBGUARD_WAVE: DoCastSelf(SPELL_TRANSFORM_TOMBGUARD, true); break;
+            case NPC_DISTURBED_WORG:          DoCastSelf(SPELL_TRANSFORM_WORG, true); break;
+            case NPC_DISTURBED_TRACKER:       DoCastSelf(SPELL_TRANSFORM_TRACKER, true); break;
+            default: break;
+        }
+    }
+
+    void Reset() override
+    {
+        _scheduler.CancelAll();
+    }
+
+    void JustEngagedWith(Unit* /*who*/) override
+    {
+        uint32 spellId = SPELL_OVERHEAD_SLASH;
+        if (me->GetEntry() == NPC_DISTURBED_WORG)
+            spellId = SPELL_RAVAGING_SLICE;
+        else if (me->GetEntry() == NPC_DISTURBED_TRACKER)
+            spellId = SPELL_CRIPPLING_SLASH;
+        _scheduler.Schedule(3s, 8s, [this, spellId](TaskContext context)
+        {
+            DoCastVictim(spellId);
+            context.Repeat(6s, 10s);
+        });
+    }
+
+    void JustDied(Unit* /*killer*/) override
+    {
+        ReportWalk(me, DATA_HUNTER_WAVE_DIED, 0);
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        if (!UpdateVictim())
+            return;
+
+        _scheduler.Update(diff);
+    }
+
+private:
+    TaskScheduler _scheduler;
+};
+
+// 106352, 106354: the hoard's machines, asleep until XR9-47 reroutes their commands (LegionCore: Machine Gun or Saw Blade every
+// 6-10 s)
+struct npc_volunds_hoard_machine : public ScriptedAI
+{
+    using ScriptedAI::ScriptedAI;
+
+    void DoAction(int32 action) override
+    {
+        if (action != ACTION_WAKE)
+            return;
+        me->RemoveUnitFlag(UnitFlags(UNIT_FLAG_UNINTERACTIBLE | UNIT_FLAG_IMMUNE_TO_PC | UNIT_FLAG_IMMUNE_TO_NPC));
+        if (Player* player = me->SelectNearestPlayer(60.0f))
+            AttackStart(player);
+    }
+
+    void Reset() override
+    {
+        _scheduler.CancelAll();
+    }
+
+    void JustEngagedWith(Unit* /*who*/) override
+    {
+        uint32 const spellId = me->GetEntry() == NPC_HOARD_GUNNER ? SPELL_MACHINE_GUN : SPELL_SAW_BLADE;
+        _scheduler.Schedule(3s, 8s, [this, spellId](TaskContext context)
+        {
+            DoCastVictim(spellId);
+            context.Repeat(6s, 10s);
+        });
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        if (!UpdateVictim())
+            return;
+
+        _scheduler.Update(diff);
+    }
+
+private:
+    TaskScheduler _scheduler;
+};
+
+// 104956 - Warlord Volund (LegionCore: his lines at his rise, aggro, 75, 50 and 25 per cent and his death; Flurry of Steel every
+// 7-12 s, Rending Throw every 4-8 s). The client has one more line, "Aid me, brothers and sisters" (conversation 2067, spell
+// 211029), that no source places
+struct npc_warlord_volund : public ScriptedAI
+{
+    using ScriptedAI::ScriptedAI;
+
+    void JustAppeared() override
+    {
+        DoCastSelf(SPELL_VOLUND_SPAWN, true);
+        StartConversation(CONVERSATION_VOLUND_RISES, me, { { 0, me } });
+    }
+
+    void Reset() override
+    {
+        _scheduler.CancelAll();
+        _nextLine = 0;
+    }
+
+    void JustEngagedWith(Unit* /*who*/) override
+    {
+        StartConversation(CONVERSATION_VOLUND_AGGRO, me, { { 0, me } });
+        _scheduler.Schedule(5s, 9s, [this](TaskContext context)
+        {
+            DoCastSelf(SPELL_FLURRY_OF_STEEL);
+            context.Repeat(7s, 12s);
+        });
+        _scheduler.Schedule(2s, 4s, [this](TaskContext context)
+        {
+            DoCastVictim(SPELL_RENDING_THROW);
+            context.Repeat(4s, 8s);
+        });
+    }
+
+    void DamageTaken(Unit* /*attacker*/, uint32& damage, DamageEffectType /*damageType*/, SpellInfo const* /*spellInfo*/) override
+    {
+        static constexpr std::pair<int32, uint32> Lines[] = { { 75, CONVERSATION_VOLUND_75 }, { 50, CONVERSATION_VOLUND_50 }, { 25, CONVERSATION_VOLUND_25 } };
+        if (_nextLine >= 3 || !me->HealthBelowPctDamaged(Lines[_nextLine].first, damage))
+            return;
+        StartConversation(Lines[_nextLine].second, me, { { 0, me } });
+        ++_nextLine;
+    }
+
+    void JustDied(Unit* /*killer*/) override
+    {
+        StartConversation(CONVERSATION_VOLUND_DEATH, me, { { 0, me } });
+        ReportWalk(me, DATA_HUNTER_VOLUND_DIED, 0);
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        if (!UpdateVictim())
+            return;
+
+        _scheduler.Update(diff);
+    }
+
+private:
+    TaskScheduler _scheduler;
+    size_t _nextLine = 0;
+};
+
 // 41574 - Stolen Thunder: Grif tells the hunter to hop on as the quest is taken
 class quest_stolen_thunder : public QuestScript
 {
@@ -687,6 +1194,10 @@ void AddSC_shields_rest_hunter()
     RegisterCreatureAI(npc_grif_wildheart_shields_rest);
     RegisterCreatureAI(npc_restless_tombguard);
     RegisterCreatureAI(npc_stormweaver_ingrida);
+    RegisterCreatureAI(npc_thunder_of_the_titans_actor);
+    RegisterCreatureAI(npc_volunds_restless_dead);
+    RegisterCreatureAI(npc_volunds_hoard_machine);
+    RegisterCreatureAI(npc_warlord_volund);
     new quest_stolen_thunder();
     new player_hunter_huey_ride();
 }

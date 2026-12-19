@@ -33,6 +33,10 @@ enum HunterData : uint32
 {
     DATA_HUNTER_MEET_PRUSTAGA       = 100, // Grif's gossip: the meeting at the camp
     DATA_HUNTER_DOOR_GUARD_DIED     = 101, // the two Restless Tombguards at the tomb's door
+    DATA_HUNTER_WAVE_DIED           = 102, // one of the waves at the sealed door
+    DATA_HUNTER_VOLUND_DIED         = 103,
+    DATA_HUNTER_ARRIVED             = 104, // data: the entry of whoever ended a walk
+    DATA_HUNTER_WAYPOINT            = 105, // data: entry * 100 + the waypoint reached
 };
 
 class HunterScenario
