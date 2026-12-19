@@ -73,6 +73,7 @@ void AddSC_broken_shore_formation();
 void AddSC_instance_dreadscar_rift_scenario();
 void AddSC_instance_shields_rest();
 void AddSC_shields_rest_hunter();
+void AddSC_instance_mimirons_workshop();
 void AddSC_instance_felsoul_hold();
 
 // The name of this function should match:
@@ -135,5 +136,6 @@ void AddBrokenIslesScripts()
     AddSC_instance_dreadscar_rift_scenario();
     AddSC_instance_shields_rest();
     AddSC_shields_rest_hunter();
+    AddSC_instance_mimirons_workshop();
     AddSC_instance_felsoul_hold();
 }
