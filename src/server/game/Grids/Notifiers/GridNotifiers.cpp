@@ -17,6 +17,7 @@
 
 #include "GridNotifiers.h"
 #include "CellImpl.h"
+#include "Conversation.h"
 #include "CreatureAI.h"
 #include "GridNotifiersImpl.h"
 #include "Map.h"
@@ -75,6 +76,12 @@ void VisibleNotifier::SendToSelf()
 
     for (ObjectGuid const& outOfRangeGuid : vis_guids)
     {
+        // a player's own conversation stays, even where the cell visit does not reach it
+        if (outOfRangeGuid.IsConversation())
+            if (Conversation const* conversation = ObjectAccessor::GetConversation(i_player, outOfRangeGuid))
+                if (conversation->IsAlwaysVisibleFor(&i_player))
+                    continue;
+
         i_player.m_clientGUIDs.erase(outOfRangeGuid);
         i_data.AddOutOfRangeGUID(outOfRangeGuid);
 
