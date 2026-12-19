@@ -41,6 +41,8 @@
 #include "ScriptedCreature.h"
 #include "ScriptedGossip.h"
 #include "SpellAuras.h"
+#include "SpellMgr.h"
+#include "SpellScript.h"
 #include "TaskScheduler.h"
 #include "TemporarySummon.h"
 #include "Vehicle.h"
@@ -126,6 +128,14 @@ enum Misc
     CONVERSATION_VOLUND_50              = 2066,
     CONVERSATION_VOLUND_25              = 2068,
     CONVERSATION_VOLUND_DEATH           = 2069,
+    CONVERSATION_ULDUAR_AT_ONCE         = 2071,   // the Image of Mimiron is speaker 0
+
+    // After Volund (LegionCore's Prustaga): her betrayal, Titanstrike taken, her portal; the Image's teleportation pad
+    SPELL_CONVERSATION_PLAYED_YOUR_PART = 211046, // 2070
+    SPELL_THUNDEROUS_CRASH              = 211083,
+    SPELL_ARCANE_CAST_DIRECTED          = 196978,
+    GO_PRUSTAGAS_PORTAL                 = 249736,
+    GO_TELEPORTATION_PAD                = 249741,
 
     SEAT_GRIF                           = 0,
     SEAT_RIDER                          = 1,
@@ -212,6 +222,11 @@ WaypointPath const PrustagaToTheThrone(0, { { 0, 4968.43f, 290.394f, -37.6573f }
     { 2, 4994.06f, 282.679f, -27.1128f }, { 3, 4996.1f, 284.441f, -27.1123f } });
 Position const TitanstrikeSpawn = { 5003.82f, 293.604f, -25.4856f, 0.0f };
 Position const VolundSpawn = { 5012.2f, 292.137f, -27.1968f, float(M_PI) };
+Position const PrustagaAtTitanstrike = { 5001.9f, 291.247f, -26.9571f };
+Position const PrustagaAtHerPortal = { 5004.96f, 280.042f, -27.1116f };
+Position const PrustagasPortal = { 5005.75f, 277.273f, -25.5572f, 1.6f };
+Position const ImageOfMimironAtThePad = { 5000.4f, 293.089f, -26.9572f };
+Position const TeleportationPad = { 5003.88f, 293.568f, -26.929f, 0.0f };
 
 // A conversation everyone near sees, with summoned speakers put in by their index
 void StartConversation(uint32 conversationId, Unit* creator, std::initializer_list<std::pair<uint32, Unit*>> summonedActors = {})
@@ -293,6 +308,7 @@ public:
                 break;
             case DATA_HUNTER_VOLUND_DIED:
                 SendScenarioEvent(EVENT_VOLUND_DEFEATED);
+                StartBetrayal();
                 break;
             case DATA_HUNTER_ARRIVED:
                 Arrived(data);
@@ -523,11 +539,75 @@ private:
             prustaga->GetMotionMaster()->MovePath(PrustagaToTheThrone, false);
         }
         if (TempSummon* titanstrike = _instance->instance->SummonCreature(NPC_TITANSTRIKE, TitanstrikeSpawn))
+        {
+            _titanstrike = titanstrike->GetGUID();
             titanstrike->CastSpell(titanstrike, SPELL_CONVERSATION_THERE_IT_IS, true);
+        }
         _scheduler.Schedule(5s, [this](TaskContext)
         {
             _instance->instance->SummonCreature(NPC_WARLORD_VOLUND, VolundSpawn);
             SendScenarioEvent(EVENT_FOUND_TITANSTRIKE);
+        });
+    }
+
+    // Volund is down. Grif sends the hunter for Titanstrike, but Prustaga stuns him, takes it and leaves through a portal of her own
+    // (the order and the waits are LegionCore's); then the Image of Mimiron calls them to Ulduar and powers the teleportation pad
+    void StartBetrayal()
+    {
+        if (_betrayed)
+            return;
+        _betrayed = true;
+        _scheduler.Schedule(5s, [this](TaskContext)
+        {
+            if (Creature* prustaga = GetSpawn(SPAWN_PRUSTAGA))
+                prustaga->CastSpell(prustaga, SPELL_CONVERSATION_PLAYED_YOUR_PART, true);
+        });
+        _scheduler.Schedule(15s, [this](TaskContext)
+        {
+            Creature* prustaga = GetSpawn(SPAWN_PRUSTAGA);
+            if (!prustaga)
+                return;
+            prustaga->CastSpell(prustaga, SPELL_THUNDEROUS_CRASH, true);
+            prustaga->GetMotionMaster()->Clear();
+            prustaga->GetMotionMaster()->MovePoint(POINT_IN_THE_HOARD, PrustagaAtTitanstrike);
+        });
+        _scheduler.Schedule(21s, [this](TaskContext)
+        {
+            if (Creature* prustaga = GetSpawn(SPAWN_PRUSTAGA))
+                prustaga->CastSpell(prustaga, SPELL_ARCANE_CAST_DIRECTED, true);
+        });
+        _scheduler.Schedule(22500ms, [this](TaskContext)
+        {
+            if (Creature* titanstrike = _instance->instance->GetCreature(_titanstrike))
+                titanstrike->DespawnOrUnsummon();
+            if (Creature* prustaga = GetSpawn(SPAWN_PRUSTAGA))
+                prustaga->GetMotionMaster()->MovePoint(POINT_IN_THE_HOARD, PrustagaAtHerPortal);
+        });
+        _scheduler.Schedule(27500ms, [this](TaskContext)
+        {
+            if (Creature* prustaga = GetSpawn(SPAWN_PRUSTAGA))
+                prustaga->CastSpell(prustaga, SPELL_ARCANE_CAST_DIRECTED, true);
+        });
+        _scheduler.Schedule(28500ms, [this](TaskContext)
+        {
+            if (Creature* prustaga = GetSpawn(SPAWN_PRUSTAGA))
+                prustaga->SummonGameObject(GO_PRUSTAGAS_PORTAL, PrustagasPortal, QuaternionData::fromEulerAnglesZYX(PrustagasPortal.GetOrientation(), 0.0f, 0.0f), 1h, GO_SUMMON_TIMED_DESPAWN);
+        });
+        _scheduler.Schedule(31500ms, [this](TaskContext)
+        {
+            if (Creature* prustaga = GetSpawn(SPAWN_PRUSTAGA))
+                prustaga->DespawnOrUnsummon(0s, 7 * 24h);
+            Creature* image = _instance->instance->GetCreature(_imageOfMimiron);
+            if (!image)
+                return;
+            StartConversation(CONVERSATION_ULDUAR_AT_ONCE, image, { { 0, image } });
+            image->GetMotionMaster()->Clear();
+            image->GetMotionMaster()->MovePoint(POINT_AT_THE_RELAY, ImageOfMimironAtThePad);
+        });
+        _scheduler.Schedule(46500ms, [this](TaskContext)
+        {
+            if (Creature* image = _instance->instance->GetCreature(_imageOfMimiron))
+                image->SummonGameObject(GO_TELEPORTATION_PAD, TeleportationPad, QuaternionData::fromEulerAnglesZYX(TeleportationPad.GetOrientation(), 0.0f, 0.0f), 1h, GO_SUMMON_TIMED_DESPAWN);
         });
     }
 
@@ -633,6 +713,8 @@ private:
     bool _xr9Woken = false;
     bool _titanstrikeFound = false;
     ObjectGuid _imageOfMimiron;
+    ObjectGuid _titanstrike;
+    bool _betrayed = false;
     uint32 _checkTimer = 0;
 };
 
@@ -1156,6 +1238,26 @@ public:
     }
 };
 
+// 211120 - Teleporting (the teleportation pad's, after 211121 Teleporting sends the scenario's last event): into dungeon 1251, the
+// Ulduar of the hunter's scenario. The core does not take a player into a dungeon of the dungeon finder; the place is the spell's
+// `spell_target_position`
+class spell_hunter_teleporting_to_ulduar : public SpellScript
+{
+    void HandleTeleport(SpellEffIndex effIndex)
+    {
+        Player* player = GetHitPlayer();
+        if (!player)
+            return;
+        if (SpellTargetPosition const* destination = sSpellMgr->GetSpellTargetPosition(GetSpellInfo()->Id, effIndex))
+            player->TeleportTo(*destination);
+    }
+
+    void Register() override
+    {
+        OnEffectHitTarget += SpellEffectFn(spell_hunter_teleporting_to_ulduar::HandleTeleport, EFFECT_0, SPELL_EFFECT_TELEPORT_TO_LFG_DUNGEON);
+    }
+};
+
 // A logout ends the ride where it is, with "Fly to Stormheim" still on, which would keep the next click on Huey from working. The
 // aura goes at the login; whoever is high above Dalaran starts again from Krasus' Landing
 class player_hunter_huey_ride : public PlayerScript
@@ -1199,5 +1301,6 @@ void AddSC_shields_rest_hunter()
     RegisterCreatureAI(npc_volunds_hoard_machine);
     RegisterCreatureAI(npc_warlord_volund);
     new quest_stolen_thunder();
+    RegisterSpellScript(spell_hunter_teleporting_to_ulduar);
     new player_hunter_huey_ride();
 }
