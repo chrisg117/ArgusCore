@@ -68,6 +68,7 @@ void AddSC_orderhall_demon_hunter();
 void AddSC_orderhall_death_knight();
 void AddSC_orderhall_warlock();
 void AddSC_orderhall_paladin();
+void AddSC_orderhall_hunter();
 void AddSC_instance_broken_shore_artifact();
 void AddSC_broken_shore_formation();
 void AddSC_instance_dreadscar_rift_scenario();
@@ -133,6 +134,7 @@ void AddBrokenIslesScripts()
     AddSC_orderhall_death_knight();
     AddSC_orderhall_warlock();
     AddSC_orderhall_paladin();
+    AddSC_orderhall_hunter();
     AddSC_instance_broken_shore_artifact();
     AddSC_broken_shore_formation();
     AddSC_instance_dreadscar_rift_scenario();
