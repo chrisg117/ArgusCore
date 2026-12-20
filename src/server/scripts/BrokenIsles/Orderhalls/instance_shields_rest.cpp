@@ -84,7 +84,7 @@ enum Data
     CONVERSATION_I_HAVE_FALLEN          = 504,
 
     WORLD_SAFE_LOC_SHIELDS_REST_ISLAND  = 5124,
-    WORLD_SAFE_LOC_SHIELDS_REST_ISLAND_2 = 5125, // in the tomb, past its door: the hunter's
+    WORLD_SAFE_LOC_HUNTER_STAGES_1_TO_3 = 5492, // on the tomb road, before the tomb's door
 
     SCENARIO_LEGACY_OF_THE_ICEBREAKER   = 909,
     SCENARIO_THUNDER_OF_THE_TITANS      = 1068,
@@ -366,7 +366,7 @@ public:
                     scenarioId = SCENARIO_THUNDER_OF_THE_TITANS;
                     spawnGroupId = SPAWN_GROUP_HUNTER;
                     _hunter = CreateHunterScenario(this);
-                    SetEntranceLocation(WORLD_SAFE_LOC_SHIELDS_REST_ISLAND_2);
+                    SetEntranceLocation(WORLD_SAFE_LOC_HUNTER_STAGES_1_TO_3);
                     break;
                 default:
                     return;

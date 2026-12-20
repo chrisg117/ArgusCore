@@ -79,6 +79,8 @@ enum Misc
     CONVERSATION_VOLUND_DEFILER         = 1703, // talking head
     CONVERSATION_DOOR_UP_AHEAD          = 2037,
 
+    WORLD_SAFE_LOC_HUNTER_STAGES_4_TO_6 = 5493, // past the sealed door
+
     EVENT_MET_PRUSTAGA                  = 49879, // step 2291 "Making Introductions"
     EVENT_FOUND_VOLUNDS_TOMB            = 50630, // step 2300 "Tomb Raider"
     EVENT_SEALED_DOOR_OPEN              = 49992, // step 2301 "Volund's Hoard"
@@ -283,13 +285,14 @@ class ThunderOfTheTitans : public HunterScenario
 public:
     explicit ThunderOfTheTitans(InstanceScript* instance) : _instance(instance) { }
 
-    // A hunter who has not landed yet comes in on Huey. The client has not loaded the map at this point; it gets the hunter
-    // already in the saddle
+    // A hunter who has not landed yet comes in on Huey, and hangs in the air until Huey is there: a client that falls meanwhile
+    // boards with the depth of its fall, and the server then keeps the rider that far below Huey, among the drakes on the ground
     void OnPlayerEnter(Player* player) override
     {
         if (HasFlownToShieldsRest(player))
             return;
 
+        player->SetDisableGravity(true);
         player->m_Events.AddEventAtOffset([player]()
         {
             if (!player->IsInWorld() || player->GetMapId() != 1495 || player->GetVehicle() || HasFlownToShieldsRest(player))
@@ -460,6 +463,7 @@ private:
     void OpenSealedDoor()
     {
         _sealedDoorOpen = true;
+        _instance->SetEntranceLocation(WORLD_SAFE_LOC_HUNTER_STAGES_4_TO_6);
         if (Creature* grif = GetSpawn(SPAWN_GRIF))
         {
             grif->CastSpell(grif, SPELL_CONVERSATION_DOOR_OPENING, true);
@@ -795,6 +799,9 @@ struct npc_huey_stolen_thunder : public ScriptedAI
             });
             return;
         }
+
+        // the seat gives back the gravity it found, which was off if the hunter waited for Huey in the air
+        passenger->SetDisableGravity(false);
 
         // the far teleport takes the hunter off; anything else broke the ride
         if (_done)

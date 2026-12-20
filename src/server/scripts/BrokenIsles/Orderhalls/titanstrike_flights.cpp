@@ -151,6 +151,9 @@ struct HunterRideAI : public ScriptedAI
             return;
         }
 
+        // the seat gives back the gravity it found, which was off if the hunter waited for Huey in the air
+        passenger->SetDisableGravity(false);
+
         // the teleport takes the hunter off; anything else broke the ride
         if (_done)
             return;
@@ -274,7 +277,7 @@ protected:
         if (rider && rider->IsAlive())
         {
             rider->CastSpell(rider, SPELL_DALARAN_TELEPORT, true);
-            AwaitDalaran(rider, 120);
+            AwaitDalaran(rider, 600);
         }
         Leave();
     }
@@ -288,16 +291,24 @@ protected:
     }
 
 private:
-    // Huey is under the hunter again as soon as Dalaran is there
+    // Huey is under the hunter again as soon as Dalaran is there. Until then the hunter hangs in the air: a client that falls
+    // meanwhile boards with the depth of its fall, and the server keeps the rider that far below Huey
     static void AwaitDalaran(Player* player, uint32 triesLeft)
     {
         player->m_Events.AddEventAtOffset([player, triesLeft]()
         {
             if (player->IsInWorld() && !player->IsBeingTeleported() && player->GetMapId() == MAP_BROKEN_ISLES)
-                player->SummonCreature(NPC_HUEY_RIDDEN, OverDalaran, TEMPSUMMON_MANUAL_DESPAWN);
+            {
+                player->SetDisableGravity(true);
+                player->m_Events.AddEventAtOffset([player]()
+                {
+                    if (player->IsInWorld() && !player->IsBeingTeleported() && player->GetMapId() == MAP_BROKEN_ISLES)
+                        player->SummonCreature(NPC_HUEY_RIDDEN, OverDalaran, TEMPSUMMON_MANUAL_DESPAWN);
+                }, 500ms);
+            }
             else if (triesLeft)
                 AwaitDalaran(player, triesLeft - 1);
-        }, 500ms);
+        }, 100ms);
     }
 };
 
