@@ -20,7 +20,7 @@
  *
  * The data names the click spells, the vehicles, their riders and the teleports. 212077's place over Dalaran and 211653's in the
  * temple are LegionCore's (github.com/dufernst/LegionCore-7.3.5, GPL 2.0: its world database of 2020-04-25). The ways between are
- * estimated from a Wowhead recording of the quest (youtube.com/watch?v=7zRh7JGlwag, 24:56-25:45 and 31:40-32:00).
+ * estimated from a Wowhead recording of the quest (youtube.com/watch?v=7zRh7JGlwag, 24:56-25:45 and 32:56-33:34).
  */
 
 #include "titanstrike.h"
@@ -76,17 +76,19 @@ std::vector<Position> const ToTheTemple =
 constexpr float UNIT_SPEED = 52.0f; // 48 seconds, as in the recording
 Position const AtTheUnit = { 9328.0f, -1124.0f, 1245.15f, float(M_PI) };
 
+// Huey's two ways home follow the recording's minimap from frame to frame (32:56-33:13 and 33:20-33:34); the heights are estimated
 std::vector<Position> const OutOfTheTemple =
 {
-    { 7425.0f, -550.0f, 1905.0f }, { 7395.0f, -547.0f, 1912.0f }, { 7340.0f, -540.0f, 1925.0f }, { 7270.0f, -530.0f, 1945.0f }
+    { 7407.0f, -539.0f, 1904.0f }, { 7380.0f, -519.0f, 1911.0f }, { 7346.0f, -505.0f, 1920.0f }, { 7296.0f, -485.0f, 1930.0f }
 };
 Position const OverDalaran = { -797.17f, 4182.18f, 757.72f, 2.06891f };
 std::vector<Position> const ToKrasusLanding =
 {
-    { -808.0f, 4205.0f, 762.0f }, { -820.0f, 4235.0f, 760.0f }, { -829.0f, 4265.0f, 753.0f }, { -829.0f, 4288.0f, 746.6f }
+    { -807.0f, 4196.0f, 761.0f }, { -817.0f, 4223.0f, 761.0f }, { -821.0f, 4243.0f, 758.0f }, { -817.0f, 4260.0f, 753.0f },
+    { -811.0f, 4280.0f, 746.6f }
 };
-Position const KrasusLanding = { -829.0f, 4288.0f, 746.4f, 0.9f };
-constexpr float HUEY_SPEED = 12.0f;
+Position const KrasusLanding = { -811.0f, 4280.0f, 746.4f, 1.6f };
+constexpr float HUEY_SPEED = 10.0f;
 
 // A vehicle that a click spell summons: the hunter in the second seat, Grif in the first
 struct HunterRideAI : public ScriptedAI

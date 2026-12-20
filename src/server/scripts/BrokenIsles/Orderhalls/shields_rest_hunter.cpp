@@ -170,30 +170,42 @@ enum Spawns : ObjectGuid::LowType
     SPAWN_TITAN_CHEST           = 14950014,
 };
 
-// Krasus' Landing: Huey climbs away to the north-east, and the hunter is in Stormheim (estimated from the recording, 4:15-4:25)
+// Krasus' Landing: Huey goes over the landing, turns east to the sea and holds his height until the hunter is in Stormheim (the
+// recording's minimap from frame to frame, 4:11-4:25, gives the way and the speed; the heights are estimated)
 Position const KrasusClimb[] =
 {
-    { -860.0f, 4300.0f, 760.0f },
-    { -842.0f, 4328.0f, 785.0f },
-    { -815.0f, 4366.0f, 815.0f },
+    { -848.0f, 4280.0f, 753.0f },
+    { -834.0f, 4264.0f, 759.0f },
+    { -831.0f, 4243.0f, 763.0f },
+    { -827.0f, 4223.0f, 765.0f },
+    { -821.0f, 4182.0f, 766.0f },
+    { -817.0f, 4166.0f, 766.0f },
 };
 Position const KrasusLanding = { -861.0f, 4290.0f, 746.4f, 2.93f };
 
-// Shield's Rest: Huey comes in over the cliffs above the tomb and sets down by Grif's fire (estimated: the recording shows half a
-// minute of flight, 4:35-5:08, ending a few yards from the fire, which LegionCore places at 4807.5, 78.0)
+// Shield's Rest: Huey comes in from the sea in the south, climbs over the hills, turns west above the tomb road and sets down by
+// Grif's fire (the way and the speed from the recording's minimap, 4:33-5:09; the heights are estimated above the map's ground)
 Position const ShieldsRestFlight[] =
 {
-    { 4940.0f, -140.0f, 110.0f },
-    { 4905.0f, -75.0f, 95.0f },
-    { 4870.0f, -10.0f, 70.0f },
-    { 4840.0f, 35.0f, 40.0f },
-    { 4818.0f, 60.0f, 12.0f },
-    { 4811.0f, 70.0f, -1.5f },
+    { 4646.0f, 87.0f, 45.0f },
+    { 4693.0f, 54.0f, 44.0f },
+    { 4740.0f, 23.0f, 44.0f },
+    { 4791.0f, 0.0f, 52.0f },
+    { 4818.0f, -11.0f, 66.0f },
+    { 4845.0f, -11.0f, 64.0f },
+    { 4869.0f, 3.0f, 58.0f },
+    { 4876.0f, 30.0f, 47.0f },
+    { 4879.0f, 57.0f, 41.0f },
+    { 4872.0f, 81.0f, 33.0f },
+    { 4852.0f, 94.0f, 25.0f },
+    { 4828.0f, 91.0f, 13.0f },
+    { 4813.0f, 76.0f, 3.0f },
+    { 4808.0f, 65.0f, -1.6f },
 };
-Position const ShieldsRestFlightStart = { 4940.0f, -140.0f, 110.0f, 2.1f };
-Position const CampLanding = { 4811.0f, 70.0f, -1.5f, 2.1f };
-constexpr float HUEY_KRASUS_SPEED = 14.0f;
-constexpr float HUEY_STORMHEIM_SPEED = 9.0f;
+Position const ShieldsRestFlightStart = { 4598.0f, 121.0f, 45.0f, 5.67f };
+Position const CampLanding = { 4808.0f, 65.0f, -1.6f, 4.3f };
+constexpr float HUEY_KRASUS_SPEED = 10.3f;
+constexpr float HUEY_STORMHEIM_SPEED = 14.5f;
 
 // Prustaga comes over from the tomb road while Grif speaks of her (recording 5:20-5:40)
 Position const PrustagaAtCamp = { 4805.5f, 84.5f, -2.6f, 4.0f };
