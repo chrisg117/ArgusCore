@@ -19,6 +19,7 @@
 #include "AreaTrigger.h"
 #include "AreaTriggerAI.h"
 #include "Conversation.h"
+#include "DB2Stores.h"
 #include "ConversationAI.h"
 #include "ObjectAccessor.h"
 #include "Player.h"
@@ -71,6 +72,7 @@ enum OrderCampaignDalaranIntro
 
     NPC_KORVAS_BLOODTHORN_SUMMON            = 99343,
     NPC_MAXWELL_TYROSUS_SUMMON              = 92909,
+    NPC_SNOWFEATHER_SUMMON                  = 100786,
     NPC_SERGEANT_DALTON_SUMMON              = 108961,
     NPC_EITRIGG_SUMMON                      = 93775
 };
@@ -102,6 +104,11 @@ class spell_dalaran_order_campaign_intro_aura : public AuraScript
             }
             case CLASS_HUNTER:
             {
+                // The aura comes back on every entry into the zone; she must not stack
+                if (player->FindNearestCreatureWithOptions(100.0f, { .CreatureId = NPC_SNOWFEATHER_SUMMON, .IgnorePhases = true,
+                    .OwnerGuid = player->GetGUID() }))
+                    break;
+
                 if (player->GetQuestStatus(QUEST_NEEDS_OF_THE_HUNTER) == QUEST_STATUS_NONE)
                     player->CastSpell(nullptr, SPELL_SUMMON_SNOWFEATHER_HUNTER, true);
                 break;
@@ -190,6 +197,8 @@ enum WeaponsOfLegendHunter
     SPELL_FORCE_BEAST_MASTERY_SPEC                      = 198433,
     SPELL_FORCE_SURVIVAL_SPEC                           = 198435,
     SPELL_FORCE_MARKSMANSHIP_SPEC                       = 198436,
+    SPELL_FORCE_SPECIALIZATION_BEAST_MASTERY            = 211232,
+    SPELL_FORCE_SPECIALIZATION_MARKSMANSHIP             = 211233,
 
     // Playerchoice
     PLAYERCHOICE_RESPONSE_CHOOSE_BEAST_MASTERY_WEAPON   = 504,
@@ -211,6 +220,32 @@ public:
             player->CastSpell(player, SPELL_FORCE_SURVIVAL_SPEC, CastSpellExtraArgsInit{ .TriggerFlags = TRIGGERED_FULL_MASK });
         else if (response->ResponseId == PLAYERCHOICE_RESPONSE_CHOOSE_MARKSMANSHIP_WEAPON)
             player->CastSpell(player, SPELL_FORCE_MARKSMANSHIP_SPEC, CastSpellExtraArgsInit{ .TriggerFlags = TRIGGERED_FULL_MASK });
+    }
+};
+
+// 211232 - Force Specialization (Beast Mastery)
+// 211233 - Force Specialization (Marksmanship)
+// 211234 - Force Specialization (Survival)
+class spell_hunter_force_specialization : public SpellScript
+{
+    void HandleDummy(SpellEffIndex /*effIndex*/) const
+    {
+        Player* player = GetHitUnit()->ToPlayer();
+        if (!player)
+            return;
+
+        ChrSpecialization spec = ChrSpecialization::HunterSurvival;
+        if (GetSpellInfo()->Id == SPELL_FORCE_SPECIALIZATION_BEAST_MASTERY)
+            spec = ChrSpecialization::HunterBeastMastery;
+        else if (GetSpellInfo()->Id == SPELL_FORCE_SPECIALIZATION_MARKSMANSHIP)
+            spec = ChrSpecialization::HunterMarksmanship;
+
+        player->ActivateTalentGroup(sChrSpecializationStore.AssertEntry(AsUnderlyingType(spec)));
+    }
+
+    void Register() override
+    {
+        OnEffectHitTarget += SpellEffectFn(spell_hunter_force_specialization::HandleDummy, EFFECT_0, SPELL_EFFECT_DUMMY);
     }
 };
 
@@ -340,4 +375,5 @@ void AddSC_zone_dalaran_broken_isle()
     // Spellscripts
     RegisterSpellScript(spell_dalaran_order_campaign_intro_aura);
     RegisterSpellScript(spell_dalaran_sealed_letter);
+    RegisterSpellScript(spell_hunter_force_specialization);
 }

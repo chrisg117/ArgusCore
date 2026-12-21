@@ -26,6 +26,8 @@
  * follow LegionCore's EarthWarder.cpp and its Paladin/ShieldsRest/instance_shields_rest.cpp; the trash spells its SmartAI rows.
  * 2026-12-15: the waves run from a scheduler instead of the boss's combat; the order of Hruthnir's lines from the wind door on and
  * the step the player throws at the storms follow a Wowhead recording of the quest (youtube.com/watch?v=bGNlPybSORo).
+ * 2026-12-19: the scenario and the spawns are picked by the class of the first player in (LegionCore's scenario_data), so the
+ * Beast Mastery hunter's 1068 (shields_rest_hunter.cpp) shares the map.
  */
 
 #include "Conversation.h"
@@ -41,12 +43,14 @@
 #include "ObjectAccessor.h"
 #include "Player.h"
 #include "SceneMgr.h"
+#include "ScenarioMgr.h"
 #include "ScriptMgr.h"
 #include "ScriptedCreature.h"
 #include "ScriptedGossip.h"
 #include "SpellScript.h"
 #include "TaskScheduler.h"
 #include "TemporarySummon.h"
+#include "shields_rest.h"
 
 #define DataHeader "ShieldsRest"
 
@@ -80,6 +84,12 @@ enum Data
     CONVERSATION_I_HAVE_FALLEN          = 504,
 
     WORLD_SAFE_LOC_SHIELDS_REST_ISLAND  = 5124,
+    WORLD_SAFE_LOC_HUNTER_STAGES_1_TO_3 = 5492, // on the tomb road, before the tomb's door
+
+    SCENARIO_LEGACY_OF_THE_ICEBREAKER   = 909,
+    SCENARIO_THUNDER_OF_THE_TITANS      = 1068,
+    SPAWN_GROUP_WARRIOR                 = 14615,
+    SPAWN_GROUP_HUNTER                  = 14616,
 
     NPC_HRUTHNIR                        = 96468,
     NPC_RATTLING_DEAD                   = 96571,
@@ -175,10 +185,19 @@ public:
             SetEntranceLocation(WORLD_SAFE_LOC_SHIELDS_REST_ISLAND);
         }
 
-        // The leap's stun ends once the warrior has landed. Not here: the world port has not sent the client its packets
-        // after the map yet, and a client told of the stun's end this early stays stunned, its model unloaded
         void OnPlayerEnter(Player* player) override
         {
+            if (!_scenarioChosen)
+                ChooseScenario(player);
+
+            if (_hunter)
+            {
+                _hunter->OnPlayerEnter(player);
+                return;
+            }
+
+            // The leap's stun ends once the warrior has landed. Not here: the world port has not sent the client its packets
+            // after the map yet, and a client told of the stun's end this early stays stunned, its model unloaded
             player->m_Events.AddEventAtOffset([player]() { player->RemoveAurasDueToSpell(SPELL_WARRIOR_SKYJUMPED); }, 1s);
         }
 
@@ -186,6 +205,11 @@ public:
         void OnCreatureCreate(Creature* creature) override
         {
             InstanceScript::OnCreatureCreate(creature);
+            if (_hunter)
+            {
+                _hunter->OnCreatureCreate(creature);
+                return;
+            }
             if (creature->GetEntry() == NPC_RATTLING_DEAD && !_tombFound && creature->GetHomePosition().GetExactDist2d(PillikSpawnPosition) < 40.0f)
             {
                 creature->SetReactState(REACT_PASSIVE);
@@ -202,6 +226,11 @@ public:
         // Odyn's portal: the light where the armaments lay. Standing in it, the warrior jumps home
         void Update(uint32 diff) override
         {
+            if (_hunter)
+            {
+                _hunter->Update(diff);
+                return;
+            }
             if (!_portalOpen)
                 return;
             _portalTimer += diff;
@@ -219,8 +248,14 @@ public:
             }
         }
 
-        void SetData(uint32 type, uint32 /*data*/) override
+        void SetData(uint32 type, uint32 data) override
         {
+            // The hunter's creatures and the warrior's storms and windshapers, which the hunter meets too
+            if (_hunter)
+            {
+                _hunter->SetData(type, data);
+                return;
+            }
             switch (type)
             {
                 case DATA_PILLIK_ENGAGED:
@@ -295,6 +330,8 @@ public:
 
         uint32 GetData(uint32 type) const override
         {
+            if (_hunter)
+                return _hunter->GetData(type);
             switch (type)
             {
                 case DATA_PILLIK_ENGAGED:
@@ -313,6 +350,34 @@ public:
         }
 
     private:
+        // The map holds a scenario per class and the `scenarios` table can name only one: the first player in decides (the
+        // class, as LegionCore's scenario_data does). Only that class's spawns come; the paladin's scenario is not built
+        void ChooseScenario(Player const* player)
+        {
+            uint32 scenarioId = 0;
+            uint32 spawnGroupId = 0;
+            switch (player->GetClass())
+            {
+                case CLASS_WARRIOR:
+                    scenarioId = SCENARIO_LEGACY_OF_THE_ICEBREAKER;
+                    spawnGroupId = SPAWN_GROUP_WARRIOR;
+                    break;
+                case CLASS_HUNTER:
+                    scenarioId = SCENARIO_THUNDER_OF_THE_TITANS;
+                    spawnGroupId = SPAWN_GROUP_HUNTER;
+                    _hunter = CreateHunterScenario(this);
+                    SetEntranceLocation(WORLD_SAFE_LOC_HUNTER_STAGES_1_TO_3);
+                    break;
+                default:
+                    return;
+            }
+
+            _scenarioChosen = true;
+            instance->SpawnGroupSpawn(spawnGroupId, true);
+            if (InstanceScenario* scenario = sScenarioMgr->CreateInstanceScenario(instance, scenarioId))
+                instance->SetInstanceScenario(scenario);
+        }
+
         // The core only passes a game event on to the scenario when a player is its source, and never for a player in GM mode
         Player* FindScenarioPlayer() const
         {
@@ -374,6 +439,8 @@ public:
             return !pillik || !pillik->IsAlive();
         }
 
+        bool _scenarioChosen = false;
+        std::unique_ptr<HunterScenario> _hunter;
         bool _tombFound = false;
         bool _pillikDefeated = false;
         bool _windsDown = false;
