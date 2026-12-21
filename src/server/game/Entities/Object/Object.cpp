@@ -988,7 +988,8 @@ uint32 Object::GetDynamicUpdateFieldData(Player const* target, uint32*& flags) c
         case TYPEID_CONVERSATION:
             flags = ConversationDynamicUpdateFieldFlags;
 
-            if (ToConversation()->GetCreatorGUID() == target->GetGUID())
+            // the lines of a player's conversation are for that player; everyone hears what a creature starts
+            if (ToConversation()->GetCreatorGUID() == target->GetGUID() || !ToConversation()->GetCreatorGUID().IsPlayer())
                 visibleFlag |= UF_FLAG_0x100;
             break;
         default:
