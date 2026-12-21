@@ -43,6 +43,7 @@ namespace Titanstrike::Flights
 enum Misc
 {
     OBJECTIVE_AT_THE_GATE               = 283877, // hidden
+    ZONE_THE_STORM_PEAKS                = 67,
 
     NPC_GRIF_IN_THE_UNIT                = 106679,
     NPC_GRIF_ON_HUEY                    = 106864,
@@ -81,6 +82,8 @@ std::vector<Position> const OutOfTheTemple =
 {
     { 7407.0f, -539.0f, 1904.0f }, { 7380.0f, -519.0f, 1911.0f }, { 7346.0f, -505.0f, 1920.0f }, { 7296.0f, -485.0f, 1930.0f }
 };
+// Beside Huey's place in the temple
+Position const InTheTemple = { 7431.0f, -556.0f, 1896.9f, 0.0f };
 Position const OverDalaran = { -797.17f, 4182.18f, 757.72f, 2.06891f };
 std::vector<Position> const ToKrasusLanding =
 {
@@ -285,9 +288,15 @@ protected:
     void Broken(Player* rider) override
     {
         if (me->GetMapId() == MAP_BROKEN_ISLES)
+        {
             rider->NearTeleportTo(KrasusLanding);
-        else
-            rider->NearTeleportTo(7431.0f, -556.0f, 1896.9f, 0.0f);
+            return;
+        }
+
+        rider->NearTeleportTo(InTheTemple);
+        // The Huey that waited there went as the flight began
+        if (InstanceScript* instance = me->GetInstanceScript())
+            instance->SetData(DATA_FLIGHT_BROKEN, 1);
     }
 
 private:
@@ -351,8 +360,8 @@ class spell_hunter_fly_to_temple_of_storms : public SpellScript
     }
 };
 
-// A logout ends a flight in mid-air, with the click spell still on, which would keep the next click from working: the aura goes at
-// the login, and the hunter is set down where the flight began, or at its end over Dalaran
+// A logout ends a flight in mid-air: at the login the hunter is set down where the flight began, or at its end over Dalaran. The
+// click spell's aura cannot tell who was flying, the core takes it off earlier in the login
 class player_hunter_titanstrike_flights : public PlayerScript
 {
 public:
@@ -360,11 +369,17 @@ public:
 
     void OnLogin(Player* player, bool /*firstLogin*/) override
     {
-        if (player->HasAura(SPELL_FLY_TO_TEMPLE_OF_STORMS))
+        if (player->GetMapId() == MAP_NORTHREND)
         {
-            player->RemoveAurasDueToSpell(SPELL_FLY_TO_TEMPLE_OF_STORMS);
-            if (player->GetMapId() == MAP_NORTHREND && IsInTheAir(player))
+            // The hunter may have come to the Storm Peaks on wings of their own
+            if (player->GetZoneId() == ZONE_THE_STORM_PEAKS && player->GetQuestStatus(QUEST_NEVER_HUNT_ALONE) == QUEST_STATUS_INCOMPLETE
+                && !player->IsMounted() && !player->IsInFlight() && IsInTheAir(player))
                 SetDown(player, AtTheUnit);
+        }
+        else if (player->GetMapId() == MAP_TEMPLE_OF_STORMS)
+        {
+            if (player->GetQuestStatus(QUEST_NEVER_HUNT_ALONE) == QUEST_STATUS_COMPLETE && IsInTheAir(player))
+                SetDown(player, InTheTemple);
         }
         else if (player->GetMapId() == MAP_BROKEN_ISLES && player->GetQuestStatus(QUEST_NEVER_HUNT_ALONE) == QUEST_STATUS_COMPLETE)
         {

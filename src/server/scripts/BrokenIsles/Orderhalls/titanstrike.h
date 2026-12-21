@@ -55,6 +55,7 @@ enum TempleData
     DATA_HATI_BOUND                 = 2,
     DATA_PRUSTAGA_OVERWHELMED       = 3,
     DATA_TITANSTRIKE_TAKEN          = 4,
+    DATA_FLIGHT_BROKEN              = 5,  // the hunter came off Huey before Dalaran
 };
 
 // A conversation everyone near sees, with summoned speakers put in by their index; with an owner, only the owner does

@@ -296,7 +296,15 @@ public:
     void OnPlayerEnter(Player* player) override
     {
         if (HasFlownToShieldsRest(player))
+        {
+            // Whoever followed the hunter stopped when the hunter left
+            _scheduler.Schedule(1s, [this, guid = player->GetGUID()](TaskContext)
+            {
+                if (Player* hunter = _instance->instance->GetPlayer(guid))
+                    FollowHunter(hunter);
+            });
             return;
+        }
 
         player->SetDisableGravity(true);
         player->m_Events.AddEventAtOffset([player]()
@@ -630,7 +638,7 @@ private:
         _scheduler.Schedule(46500ms, [this](TaskContext)
         {
             if (Creature* image = _instance->instance->GetCreature(_imageOfMimiron))
-                image->SummonGameObject(GO_TELEPORTATION_PAD, TeleportationPad, QuaternionData::fromEulerAnglesZYX(TeleportationPad.GetOrientation(), 0.0f, 0.0f), 1h, GO_SUMMON_TIMED_DESPAWN);
+                image->SummonGameObject(GO_TELEPORTATION_PAD, TeleportationPad, QuaternionData::fromEulerAnglesZYX(TeleportationPad.GetOrientation(), 0.0f, 0.0f), 0s, GO_SUMMON_TIMED_DESPAWN);
         });
     }
 
@@ -671,13 +679,21 @@ private:
             Player* hunter = _instance->instance->GetPlayer(_hunterGuid);
             if (!hunter)
                 hunter = FindScenarioPlayer();
-            if (!hunter)
-                return;
+            if (hunter)
+                FollowHunter(hunter);
+        });
+    }
+
+    // From the camp to the sealed door: Prustaga goes to its runes, Grif waits until it opens
+    void FollowHunter(Player* hunter)
+    {
+        if (!_introduced || _sealedDoorOpen)
+            return;
+        if (!_tombFound)
             if (Creature* prustaga = GetSpawn(SPAWN_PRUSTAGA))
                 prustaga->GetMotionMaster()->MoveFollow(hunter, 3.0f, float(M_PI) * 0.75f);
-            if (Creature* grif = GetSpawn(SPAWN_GRIF))
-                grif->GetMotionMaster()->MoveFollow(hunter, 3.0f, float(M_PI) * 1.25f);
-        });
+        if (Creature* grif = GetSpawn(SPAWN_GRIF))
+            grif->GetMotionMaster()->MoveFollow(hunter, 3.0f, float(M_PI) * 1.25f);
     }
 
     Player* FindScenarioPlayer() const
@@ -1265,8 +1281,8 @@ class spell_hunter_teleporting_to_ulduar : public SpellScript
     }
 };
 
-// A logout ends the ride where it is, with "Fly to Stormheim" still on, which would keep the next click on Huey from working. The
-// aura goes at the login; whoever is high above Dalaran starts again from Krasus' Landing
+// A logout ends the ride where it is: whoever is high above Dalaran at the login starts again from Krasus' Landing. The aura of "Fly
+// to Stormheim" cannot tell who was flying, the core takes it off earlier in the login
 class player_hunter_huey_ride : public PlayerScript
 {
 public:
@@ -1274,14 +1290,11 @@ public:
 
     void OnLogin(Player* player, bool /*firstLogin*/) override
     {
-        if (!player->HasAura(SPELL_FLY_TO_STORMHEIM))
-            return;
-
-        player->RemoveAurasDueToSpell(SPELL_FLY_TO_STORMHEIM);
-        if (player->GetMapId() != 1220)
+        if (player->GetMapId() != 1220 || player->GetQuestStatus(QUEST_STOLEN_THUNDER) != QUEST_STATUS_INCOMPLETE || player->IsInFlight()
+            || player->IsMounted() || player->GetExactDist2d(KrasusLanding) > 200.0f)
             return;
         float const floor = player->GetMap()->GetHeight(player->GetPhaseShift(), player->GetPositionX(), player->GetPositionY(), player->GetPositionZ());
-        if (player->IsAlive() && player->GetPositionZ() - floor > 30.0f)
+        if (player->IsAlive() && player->GetPositionZ() - floor > 5.0f)
             player->m_Events.AddEventAtOffset([player] { player->NearTeleportTo(KrasusLanding); }, 500ms);
     }
 };

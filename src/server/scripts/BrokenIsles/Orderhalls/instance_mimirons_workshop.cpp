@@ -141,8 +141,16 @@ public:
         void OnPlayerEnter(Player* player) override
         {
             // The map is the warrior's Ulduar too
-            if (_hunter || player->GetClass() != CLASS_HUNTER)
+            if (player->GetClass() != CLASS_HUNTER)
                 return;
+
+            if (_hunter)
+            {
+                // The hunter was gone in the moment between the button and its credit
+                if (_stage == Stage::Done && player->GetQuestStatus(QUEST_THE_CREATORS_WORKSHOP) == QUEST_STATUS_INCOMPLETE)
+                    _scheduler.Schedule(2s, [this](TaskContext) { MimironCasts(SPELL_KILL_CREDIT_MIMIRON_ASSISTED); });
+                return;
+            }
 
             _hunter = true;
             if (player->GetQuestStatus(QUEST_THE_CREATORS_WORKSHOP) == QUEST_STATUS_COMPLETE || player->GetQuestRewardStatus(QUEST_THE_CREATORS_WORKSHOP))

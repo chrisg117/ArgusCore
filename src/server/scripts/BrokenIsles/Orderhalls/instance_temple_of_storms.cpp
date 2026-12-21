@@ -198,6 +198,10 @@ public:
                     if (Creature* grif = GetSpawn(SPAWN_GRIF))
                         grif->DespawnOrUnsummon();
                     break;
+                case DATA_FLIGHT_BROKEN:
+                    if (_huey.IsEmpty())
+                        _huey = Summon(NPC_HUEY, HueySpawn);
+                    break;
                 default:
                     break;
             }
