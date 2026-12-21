@@ -28,7 +28,6 @@
 
 #include "Conversation.h"
 #include "Creature.h"
-#include "GameEventSender.h"
 #include "GameObject.h"
 #include "InstanceScript.h"
 #include "Map.h"
@@ -47,6 +46,7 @@
 #include "TemporarySummon.h"
 #include "Vehicle.h"
 #include "shields_rest.h"
+#include "titanstrike.h"
 
 namespace ShieldsRest::Hunter
 {
@@ -81,11 +81,17 @@ enum Misc
 
     WORLD_SAFE_LOC_HUNTER_STAGES_4_TO_6 = 5493, // past the sealed door
 
-    EVENT_MET_PRUSTAGA                  = 49879, // step 2291 "Making Introductions"
-    EVENT_FOUND_VOLUNDS_TOMB            = 50630, // step 2300 "Tomb Raider"
-    EVENT_SEALED_DOOR_OPEN              = 49992, // step 2301 "Volund's Hoard"
-    EVENT_FOUND_TITANSTRIKE             = 49889, // step 2298 "Every Nook and Cranny"
-    EVENT_VOLUND_DEFEATED               = 50631, // step 2423 "Volund's Last Stand"
+    // The steps and the events that end them
+    STEP_MAKING_INTRODUCTIONS           = 2291,
+    STEP_TOMB_RAIDER                    = 2300,
+    STEP_VOLUNDS_HOARD                  = 2301,
+    STEP_EVERY_NOOK_AND_CRANNY          = 2298,
+    STEP_VOLUNDS_LAST_STAND             = 2423,
+    EVENT_MET_PRUSTAGA                  = 49879,
+    EVENT_FOUND_VOLUNDS_TOMB            = 50630,
+    EVENT_SEALED_DOOR_OPEN              = 49992,
+    EVENT_FOUND_TITANSTRIKE             = 49889,
+    EVENT_VOLUND_DEFEATED               = 50631,
 
     NPC_GRIF                            = 104904,
     NPC_PRUSTAGA                        = 104949,
@@ -283,7 +289,7 @@ void StartConversationWith(Player* player, uint32 conversationId, Creature* acto
 class ThunderOfTheTitans : public HunterScenario
 {
 public:
-    explicit ThunderOfTheTitans(InstanceScript* instance) : _instance(instance) { }
+    explicit ThunderOfTheTitans(InstanceScript* instance) : _instance(instance), _credits(instance->instance) { }
 
     // A hunter who has not landed yet comes in on Huey, and hangs in the air until Huey is there: a client that falls meanwhile
     // boards with the depth of its fall, and the server then keeps the rider that far below Huey, among the drakes on the ground
@@ -322,7 +328,7 @@ public:
                     WaveCleared();
                 break;
             case DATA_HUNTER_VOLUND_DIED:
-                SendScenarioEvent(EVENT_VOLUND_DEFEATED);
+                _credits.Credit(STEP_VOLUNDS_LAST_STAND, { EVENT_VOLUND_DEFEATED });
                 StartBetrayal();
                 break;
             case DATA_HUNTER_ARRIVED:
@@ -353,6 +359,7 @@ public:
     void Update(uint32 diff) override
     {
         _scheduler.Update(diff);
+        _credits.Update(diff);
 
         if (!_introduced || _tombFound)
             return;
@@ -369,7 +376,7 @@ public:
                 continue;
 
             _tombFound = true;
-            SendScenarioEvent(EVENT_FOUND_VOLUNDS_TOMB);
+            _credits.Credit(STEP_TOMB_RAIDER, { EVENT_FOUND_VOLUNDS_TOMB });
             StartConversationWith(player, CONVERSATION_DOOR_UP_AHEAD, nullptr);
             StartUnbinding();
             break;
@@ -473,7 +480,7 @@ private:
         KillRune(SPAWN_RUNE_THIRD);
         if (GameObject* door = GetGameObjectSpawn(SPAWN_SEALED_DOOR))
             door->SetGoState(GO_STATE_ACTIVE);
-        SendScenarioEvent(EVENT_SEALED_DOOR_OPEN);
+        _credits.Credit(STEP_VOLUNDS_HOARD, { EVENT_SEALED_DOOR_OPEN });
         if (Creature* prustaga = GetSpawn(SPAWN_PRUSTAGA))
             prustaga->GetMotionMaster()->MovePoint(POINT_IN_THE_HOARD, PrustagaInTheHoard);
     }
@@ -562,7 +569,7 @@ private:
         _scheduler.Schedule(5s, [this](TaskContext)
         {
             _instance->instance->SummonCreature(NPC_WARLORD_VOLUND, VolundSpawn);
-            SendScenarioEvent(EVENT_FOUND_TITANSTRIKE);
+            _credits.Credit(STEP_EVERY_NOOK_AND_CRANNY, { EVENT_FOUND_TITANSTRIKE });
         });
     }
 
@@ -660,7 +667,7 @@ private:
         _scheduler.Schedule(66s, [this](TaskContext)
         {
             _introduced = true;
-            SendScenarioEvent(EVENT_MET_PRUSTAGA);
+            _credits.Credit(STEP_MAKING_INTRODUCTIONS, { EVENT_MET_PRUSTAGA });
             Player* hunter = _instance->instance->GetPlayer(_hunterGuid);
             if (!hunter)
                 hunter = FindScenarioPlayer();
@@ -673,26 +680,9 @@ private:
         });
     }
 
-    // The core only passes a game event on to the scenario when a player is its source, and never for a player in GM mode
     Player* FindScenarioPlayer() const
     {
-        Player* gameMaster = nullptr;
-        for (MapReference const& ref : _instance->instance->GetPlayers())
-        {
-            if (Player* player = ref.GetSource())
-            {
-                if (!player->IsGameMaster())
-                    return player;
-                gameMaster = player;
-            }
-        }
-        return gameMaster;
-    }
-
-    void SendScenarioEvent(uint32 gameEventId) const
-    {
-        if (Player* player = FindScenarioPlayer())
-            GameEvents::Trigger(gameEventId, player, nullptr);
+        return Titanstrike::FindScenarioPlayer(_instance->instance);
     }
 
     Creature* GetSpawn(ObjectGuid::LowType spawnId) const
@@ -717,6 +707,7 @@ private:
     }
 
     InstanceScript* _instance;
+    Titanstrike::StepCredits _credits;
     TaskScheduler _scheduler;
     ObjectGuid _hunterGuid;
     bool _meetingStarted = false;
@@ -1068,9 +1059,6 @@ struct npc_thunder_of_the_titans_actor : public ScriptedAI
     void InitializeAI() override
     {
         me->SetReactState(REACT_PASSIVE);
-        // Titanstrike floats above the titan chest
-        if (me->GetEntry() == NPC_TITANSTRIKE)
-            me->SetDisableGravity(true);
     }
 
     void MovementInform(uint32 type, uint32 /*id*/) override

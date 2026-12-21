@@ -16,7 +16,8 @@
  */
 /*
  * What the hunter's The Creator's Workshop (42158) and Never Hunt Alone (42185) share: instance_mimirons_workshop.cpp (Ulduar, map
- * 1579), titanstrike_flights.cpp (the Aerial Command Unit and Huey) and instance_temple_of_storms.cpp (scenario 1099, map 1609).
+ * 1579), titanstrike_flights.cpp (the Aerial Command Unit and Huey) and instance_temple_of_storms.cpp (scenario 1099, map 1609). The
+ * step credits are Stolen Thunder's too (shields_rest_hunter.cpp).
  */
 
 #ifndef TITANSTRIKE_H_
@@ -24,9 +25,14 @@
 
 #include "Conversation.h"
 #include "Creature.h"
+#include "DB2Structure.h"
+#include "GameEventSender.h"
+#include "InstanceScenario.h"
+#include "Map.h"
 #include "Player.h"
 #include <initializer_list>
 #include <utility>
+#include <vector>
 
 namespace Titanstrike
 {
@@ -70,6 +76,79 @@ inline void StartConversationFor(Player* player, uint32 conversationId)
 {
     StartConversation(conversationId, player, {}, player->GetGUID());
 }
+
+// The core only passes a game event on to the scenario when a player is its source, and never for a player in GM mode
+inline Player* FindScenarioPlayer(Map const* map)
+{
+    Player* gameMaster = nullptr;
+    for (MapReference const& ref : map->GetPlayers())
+    {
+        if (Player* player = ref.GetSource())
+        {
+            if (!player->IsGameMaster())
+                return player;
+            gameMaster = player;
+        }
+    }
+    return gameMaster;
+}
+
+// The events that end a scenario's steps. An event nobody is there for (a hunter who lost the connection at that moment) is lost,
+// and the scenario would stand still for good: a step whose story is over is credited again until it counts
+class StepCredits
+{
+public:
+    explicit StepCredits(InstanceMap* map) : _map(map) { }
+
+    // Part of a step
+    void Trigger(uint32 gameEventId) const { Send({ gameEventId }); }
+
+    // The story of this step is over
+    void Credit(uint32 stepId, std::vector<uint32> gameEventIds)
+    {
+        Send(gameEventIds);
+        _credits.push_back({ stepId, std::move(gameEventIds) });
+    }
+
+    void Update(uint32 diff)
+    {
+        _timer += diff;
+        if (_timer < 1000)
+            return;
+        _timer = 0;
+
+        InstanceScenario const* scenario = _map->GetInstanceScenario();
+        ScenarioStepEntry const* step = scenario ? scenario->GetStep() : nullptr;
+        if (!step)
+            return;
+        for (StepCredit const& credit : _credits)
+        {
+            if (credit.StepId == step->ID)
+            {
+                Send(credit.GameEventIds);
+                return;
+            }
+        }
+    }
+
+private:
+    struct StepCredit
+    {
+        uint32 StepId;
+        std::vector<uint32> GameEventIds;
+    };
+
+    void Send(std::vector<uint32> const& gameEventIds) const
+    {
+        for (uint32 gameEventId : gameEventIds)
+            if (Player* player = FindScenarioPlayer(_map))
+                GameEvents::Trigger(gameEventId, player, nullptr);
+    }
+
+    InstanceMap* _map;
+    std::vector<StepCredit> _credits;
+    uint32 _timer = 0;
+};
 }
 
 #endif // TITANSTRIKE_H_

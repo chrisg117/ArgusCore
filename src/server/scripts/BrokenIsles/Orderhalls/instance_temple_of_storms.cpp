@@ -29,7 +29,6 @@
 #include "titanstrike.h"
 #include "AreaTrigger.h"
 #include "AreaTriggerAI.h"
-#include "GameEventSender.h"
 #include "GameObject.h"
 #include "GameObjectAI.h"
 #include "InstanceScript.h"
@@ -64,12 +63,18 @@ enum Misc
     GO_TITANSTRIKE                      = 249812,
     ITEM_TITANSTRIKE                    = 128861,
 
-    EVENT_PREPARED                      = 50895, // step 2452 "Thorim, Lord of Thunder"
-    EVENT_STORMRIDERS_DEFEATED          = 50910, // step 2474 "Battle is Joined"
-    EVENT_PRUSTAGA_OVERWHELMED          = 50921, // step 2480 "Madness of the Usurper"
-    EVENT_HATI_FALLEN                   = 50997, // the same step
-    EVENT_HATI_BOUND                    = 50922, // step 2481 "Heart of Thunder"
-    EVENT_FLYING_HOME                   = 50924, // step 2483 "Odyssey's End"
+    // The steps and the events that end them; Titanstrike's own spell ends "The Power of the Titans"
+    STEP_THORIM_LORD_OF_THUNDER         = 2452,
+    STEP_BATTLE_IS_JOINED               = 2474,
+    STEP_MADNESS_OF_THE_USURPER         = 2480,
+    STEP_HEART_OF_THUNDER               = 2481,
+    STEP_ODYSSEYS_END                   = 2483,
+    EVENT_PREPARED                      = 50895,
+    EVENT_STORMRIDERS_DEFEATED          = 50910,
+    EVENT_PRUSTAGA_OVERWHELMED          = 50921, // both of these for one step
+    EVENT_HATI_FALLEN                   = 50997,
+    EVENT_HATI_BOUND                    = 50922,
+    EVENT_FLYING_HOME                   = 50924,
 
     CONVERSATION_THORIM                 = 2135,
     CONVERSATION_SHE_COMES              = 2136,
@@ -133,7 +138,7 @@ public:
 
     struct instance_temple_of_storms_InstanceMapScript : public InstanceScript
     {
-        instance_temple_of_storms_InstanceMapScript(InstanceMap* map) : InstanceScript(map)
+        instance_temple_of_storms_InstanceMapScript(InstanceMap* map) : InstanceScript(map), _credits(map)
         {
             SetHeaders("TST");
             SetEntranceLocation(WORLD_SAFE_LOC_TEMPLE);
@@ -188,7 +193,7 @@ public:
                     TitanstrikeTaken();
                     break;
                 case DATA_FLYING_HOME:
-                    SendScenarioEvent(EVENT_FLYING_HOME);
+                    _credits.Credit(STEP_ODYSSEYS_END, { EVENT_FLYING_HOME });
                     Despawn(_huey);
                     if (Creature* grif = GetSpawn(SPAWN_GRIF))
                         grif->DespawnOrUnsummon();
@@ -201,6 +206,7 @@ public:
         void Update(uint32 diff) override
         {
             _scheduler.Update(diff);
+            _credits.Update(diff);
         }
 
     private:
@@ -209,7 +215,7 @@ public:
         {
             HunterHears(CONVERSATION_THORIM);
             _scheduler.Schedule(30s, [this](TaskContext) { HunterHears(CONVERSATION_SHE_COMES); });
-            _scheduler.Schedule(35s, [this](TaskContext) { SendScenarioEvent(EVENT_PREPARED); });
+            _scheduler.Schedule(35s, [this](TaskContext) { _credits.Credit(STEP_THORIM_LORD_OF_THUNDER, { EVENT_PREPARED }); });
             _scheduler.Schedule(40s, [this](TaskContext) { StartWave(1, 0s, 5s); });
         }
 
@@ -225,11 +231,9 @@ public:
 
         void StartAscension()
         {
-            SendScenarioEvent(EVENT_STORMRIDERS_DEFEATED);
+            _credits.Credit(STEP_BATTLE_IS_JOINED, { EVENT_STORMRIDERS_DEFEATED });
             HunterHears(CONVERSATION_PRUSTAGA_COMES);
             _titanstrike = Summon(NPC_TITANSTRIKE, TitanstrikeSpawn);
-            if (Creature* titanstrike = instance->GetCreature(_titanstrike))
-                titanstrike->SetDisableGravity(true);
             _prustaga = Summon(NPC_PRUSTAGA, PrustagaSpawn);
             if (Creature* prustaga = instance->GetCreature(_prustaga))
                 prustaga->CastSpell(prustaga, SPELL_TITANIC_ASCENSION);
@@ -250,7 +254,7 @@ public:
         void StartOverwhelming()
         {
             _scheduler.CancelGroup(TASK_GROUP_FIGHT);
-            SendScenarioEvent(EVENT_PRUSTAGA_OVERWHELMED);
+            _credits.Trigger(EVENT_PRUSTAGA_OVERWHELMED);
             HunterHears(CONVERSATION_OVERWHELMING);
             _scheduler.Schedule(5s, [this](TaskContext) { Act(_prustaga, ACTION_OVERWHELMED); });
             _scheduler.Schedule(10s, [this](TaskContext)
@@ -258,7 +262,7 @@ public:
                 Act(_prustaga, ACTION_DIE);
                 if (Creature* hati = GetSpawn(SPAWN_HATI))
                     hati->AI()->DoAction(ACTION_FALL);
-                SendScenarioEvent(EVENT_HATI_FALLEN);
+                _credits.Credit(STEP_MADNESS_OF_THE_USURPER, { EVENT_PRUSTAGA_OVERWHELMED, EVENT_HATI_FALLEN });
             });
             // Once the three have said their lines over Prustaga's end
             _scheduler.Schedule(20s, [this](TaskContext)
@@ -276,14 +280,12 @@ public:
 
         void HatiBound()
         {
-            SendScenarioEvent(EVENT_HATI_BOUND);
+            _credits.Credit(STEP_HEART_OF_THUNDER, { EVENT_HATI_BOUND });
             Creature* hati = GetSpawn(SPAWN_HATI);
             if (!hati)
                 return;
             hati->AI()->DoAction(ACTION_RISE);
             _titanstrike = Summon(NPC_TITANSTRIKE, TitanstrikeSpawn);
-            if (Creature* titanstrike = instance->GetCreature(_titanstrike))
-                titanstrike->SetDisableGravity(true);
             hati->SummonGameObject(GO_TITANSTRIKE, TitanstrikeObject, QuaternionData::fromEulerAnglesZYX(TitanstrikeObject.GetOrientation(), 0.0f, 0.0f), 0s);
         }
 
@@ -297,26 +299,9 @@ public:
             _scheduler.Schedule(40s, [this](TaskContext) { _huey = Summon(NPC_HUEY, HueySpawn); });
         }
 
-        // The core only passes a game event on to the scenario when a player is its source, and never for a player in GM mode
         Player* FindHunter() const
         {
-            Player* gameMaster = nullptr;
-            for (MapReference const& ref : instance->GetPlayers())
-            {
-                if (Player* player = ref.GetSource())
-                {
-                    if (!player->IsGameMaster())
-                        return player;
-                    gameMaster = player;
-                }
-            }
-            return gameMaster;
-        }
-
-        void SendScenarioEvent(uint32 gameEventId) const
-        {
-            if (Player* hunter = FindHunter())
-                GameEvents::Trigger(gameEventId, hunter, nullptr);
+            return FindScenarioPlayer(instance);
         }
 
         void HunterHears(uint32 conversationId) const
@@ -350,6 +335,7 @@ public:
             return itr != instance->GetCreatureBySpawnIdStore().end() ? itr->second : nullptr;
         }
 
+        StepCredits _credits;
         TaskScheduler _scheduler;
         bool _started = false;
         uint8 _wave = 0;
