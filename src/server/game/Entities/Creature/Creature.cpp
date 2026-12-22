@@ -2181,7 +2181,9 @@ float Creature::GetAttackDistance(Unit const* player) const
     float maxRadius = 45.0f * aggroRate;
     float minRadius = 5.0f * aggroRate;
 
-    int32 expansionMaxLevel = int32(GetMaxLevelForExpansion(GetCreatureTemplate()->RequiredExpansion));
+    // RequiredExpansion is 0 for most creatures of later expansions, the expansion their health scales with is not
+    uint32 expansion = std::max(GetCreatureTemplate()->RequiredExpansion, uint32(std::max(GetCreatureDifficulty()->GetHealthScalingExpansion(), 0)));
+    int32 expansionMaxLevel = int32(GetMaxLevelForExpansion(expansion));
     int32 playerLevel = player->GetLevelForTarget(this);
     int32 creatureLevel = GetLevelForTarget(player);
     int32 levelDifference = creatureLevel - playerLevel;
