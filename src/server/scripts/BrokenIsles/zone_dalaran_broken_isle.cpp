@@ -50,6 +50,9 @@ enum OrderCampaignDalaranIntro
     QUEST_A_NEW_DIRECTION_ALTRUIS           = 40375,
     QUEST_A_NEW_DIRECTION_JAYCE             = 40374,
 
+    // Rogue
+    NPC_SUMMON_RAVENHOLD_COURIER            = 102018,
+
     // Mage
     SPELL_MAGE_ORDER_FORMATION              = 195356,
 
@@ -121,6 +124,11 @@ class spell_dalaran_order_campaign_intro_aura : public AuraScript
             }
             case CLASS_ROGUE:
             {
+                // The aura comes back on every entry into the zone; the Courier must not stack
+                if (player->FindNearestCreatureWithOptions(100.0f, { .CreatureId = NPC_SUMMON_RAVENHOLD_COURIER, .IgnorePhases = true,
+                    .OwnerGuid = player->GetGUID() }))
+                    break;
+
                 if (player->GetQuestStatus(QUEST_CALL_OF_THE_UNCROWNED) == QUEST_STATUS_NONE)
                     player->CastSpell(nullptr, SPELL_SUMMON_RAVENHOLDT_COURIER_ROGUE, true);
                 break;
@@ -251,8 +259,6 @@ class spell_hunter_force_specialization : public SpellScript
 
 enum CallOfTheUncrownedData
 {
-    NPC_SUMMON_RAVENHOLD_COURIER    = 102018,
-
     CONVO_ACTOR_SUMMON_COURIER      = 51066,
 
     SPELL_SEALED_LETTER_CREDIT      = 201264
