@@ -1,0 +1,1346 @@
+/*
+ * This file is part of the TrinityCore Project. See AUTHORS file for Copyright information
+ *
+ * This program is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License as published by the
+ * Free Software Foundation; either version 2 of the License, or (at your
+ * option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but WITHOUT
+ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
+ * more details.
+ *
+ * You should have received a copy of the GNU General Public License along
+ * with this program. If not, see <http://www.gnu.org/licenses/>.
+ */
+
+/*
+ * The Outlaw rogue's artifact: A Friendly Accord (40847) and The Dreadblades (40849), from Fleet Admiral Tethys on the Crimson Veil in
+ * Booty Bay to scenario 1012 on map 1545 (the Horizon's Edge, Lord Brinebeard, the temple depths, Dread Admiral Eliza) and the gryphon
+ * to Dalaran.
+ *
+ * The data gives the steps' events, the spells, the conversations, the entrance, graveyards and exit (WorldSafeLocs). Where everyone
+ * stands and appears, and most of the creatures' spells and timers, follow LegionCore 7.3.5 (github.com/dufernst/LegionCore-7.3.5,
+ * GPL 2.0: its world database of 2020-04-25 and Dreadblades.cpp). The pace of the scenes and Eliza's first casts follow a retail
+ * recording of the quest (youtube.com/watch?v=tNMHDFTiAOs).
+ * Estimated: how often Eliza curses again, the gryphon's way, how far the Dread crew hears a lookout.
+ */
+
+#include "titanstrike.h"
+#include "CreatureAIImpl.h"
+#include "GameObject.h"
+#include "GameObjectAI.h"
+#include "InstanceScript.h"
+#include "Item.h"
+#include "Map.h"
+#include "MotionMaster.h"
+#include "MoveSplineInit.h"
+#include "ObjectAccessor.h"
+#include "QuestDef.h"
+#include "ScriptMgr.h"
+#include "ScriptedCreature.h"
+#include "ScriptedGossip.h"
+#include "SpellAuraEffects.h"
+#include "SpellInfo.h"
+#include "SpellMgr.h"
+#include "SpellScript.h"
+#include "TaskScheduler.h"
+#include "TemporarySummon.h"
+#include "Vehicle.h"
+
+namespace Dreadblades
+{
+using Titanstrike::FindScenarioPlayer;
+using Titanstrike::StartConversation;
+using Titanstrike::StartConversationFor;
+using Titanstrike::StepCredits;
+
+enum Misc
+{
+    QUEST_A_FRIENDLY_ACCORD             = 40847,
+    QUEST_THE_DREADBLADES               = 40849,
+    MAP_EASTERN_KINGDOMS                = 0,
+    MAP_DREADBLADES                     = 1545,
+    ZONE_LEGION_DALARAN                 = 7502,
+
+    // WorldSafeLocs, "7.0 Artifacts - Rogue - Combat - Acquisition - ..."
+    SAFE_LOC_START                      = 5315,
+    SAFE_LOC_STAGE_2                    = 5359,
+    SAFE_LOC_STAGE_3_4                  = 5360,
+    SAFE_LOC_STAGE_5                    = 5361,
+    SAFE_LOC_EXIT                       = 5699,
+
+    CREDIT_KARAZHAN_CHAMBER             = 97481,
+    CREDIT_FLY_TO_DALARAN               = 97377,
+    CREDIT_FLY_TO_BOOTY_BAY             = 102460,
+    CREDIT_BOARD_THE_CRIMSON_VEIL       = 102461,
+    CREDIT_DREADBLADES                  = 114513,
+    GO_PORTAL_TO_KARAZHAN_CREDIT        = 246009,
+
+    NPC_TETHYS_BEACH                    = 102179,
+    NPC_CORSAIR_SPYGLASS                = 102180,
+    NPC_CORSAIR_DRINKING                = 102181,
+    NPC_CRACKERS_ON_TETHYS              = 102184,
+    NPC_DEGAUZA                         = 102185,
+    NPC_DREADHOUND                      = 102191,
+    NPC_DREAD_SHARPSHOOTER              = 102192,
+    NPC_DREAD_CREWMAN                   = 102194,
+    NPC_TETHYS_SHIP                     = 102212,
+    NPC_DREAD_HARPOONER                 = 102227,
+    NPC_BRINEBEARD                      = 102239,
+    NPC_RAVENOUS_HUNTER                 = 102248,
+    NPC_ELIZA_TEMPLE_GROUNDS            = 102249,
+    NPC_DREAD_LOOKOUT                   = 102252,
+    NPC_DEGAUZA_TEMPLE_GROUNDS          = 102256,
+    NPC_ELIZA                           = 102293,
+    NPC_TALGATH                         = 102294,
+    NPC_DREAD_SQUALLSHAPER              = 102298,
+    NPC_RAGING_CURRENT                  = 102300,
+    NPC_DREADGUARD                      = 102305,
+    NPC_BLOODFLOOR                      = 102317,
+    NPC_BLOODSAIL_GRYPHON               = 102352,
+    NPC_TETHYS_LEAVING                  = 102355,
+    NPC_CORSAIR_LEAVING_1               = 102356,
+    NPC_CORSAIR_LEAVING_2               = 102357,
+    NPC_CRIMSON_VEIL_GUNS               = 95464,
+    NPC_THE_DREADBLADES                 = 112817,
+
+    GO_TEMPLE_DOOR                      = 246473,
+    GO_SEA_WALL                         = 246535,
+    GO_THE_DREADBLADES                  = 254087,
+
+    ITEM_THE_DREADBLADES                = 128872,
+    DISPLAY_THE_DREADBLADES             = 72343,
+
+    STEP_MARITIME_DIPLOMACY             = 2101,
+    STEP_BLOOD_AND_PLUNDER              = 2117,
+    STEP_ELIZAS_GAMBIT                  = 2132,
+    STEP_INTO_THE_DEPTHS                = 2133,
+    STEP_CLAIMING_THE_PRIZE             = 2150,
+    EVENT_SHIP_COMMANDEERED             = 48449,
+    EVENT_ELIZA_FOUND                   = 48489,
+    EVENT_BRINEBEARD_DEFEATED           = 48531,
+    EVENT_DEPTHS_REACHED                = 48538,
+    EVENT_ELIZA_DEFEATED                = 48582, // both of these for one step
+    EVENT_DREADBLADES_CLAIMED           = 48553,
+
+    CONVERSATION_BEACH                  = 1114,
+    CONVERSATION_DEGAUZA_YIELDS         = 1121,
+    CONVERSATION_SHIP_IS_OURS           = 1122,
+    CONVERSATION_LINE_OF_FIRE           = 1142,
+    CONVERSATION_FIRE_ALL_CANNONS       = 1145,
+    CONVERSATION_INTO_THE_TEMPLE        = 1147,
+    CONVERSATION_OUT_OF_CANNONBALLS     = 1148,
+    CONVERSATION_NO_EQUAL               = 1160,
+    CONVERSATION_DESTROY_THEM           = 1178,
+    CONVERSATION_FLEET_BOMBARDS         = 1180,
+    CONVERSATION_SAIL_TO_DALARAN        = 1188,
+    CONVERSATION_ONE_PIECE              = 1387,
+    CONVERSATION_GET_OUTTA_THERE        = 1721,
+
+    SPELL_SET_SAIL                      = 201475,
+    SPELL_SET_SAIL_SCENE                = 202180,
+    SPELL_THROW_BOMB                    = 208005,
+    SPELL_BOMB_FUSE                     = 208004,
+    SPELL_BOMB_EXPLOSION                = 208006,
+    SPELL_VOLATILE_CONCOCTION           = 208007,
+    SPELL_TIDAL_MOMENTUM                = 201874,
+    SPELL_BLOODSAIL_BOMBARDMENT         = 201856,
+    SPELL_DREAD_BOMBARDMENT             = 202211,
+    SPELL_BRACKISH_CHANNEL              = 201893,
+    SPELL_CALL_OF_THE_DEEP              = 201896,
+    SPELL_TORRENT                       = 201992,
+    SPELL_WATER_BOLT                    = 32011,
+    SPELL_BLOOD_RITUAL                  = 202013,
+    SPELL_BLOOD_INFUSION                = 202018,
+    SPELL_ADRENALINE_RUSH               = 202033,
+    SPELL_MUSKET_BARRAGE                = 208226,
+    SPELL_MUSKET_BARRAGE_SHOT           = 208227,
+    SPELL_CURSE_OF_THE_DREADBLADES      = 208245,
+    SPELL_ROLL_THE_BONES                = 208244,
+    SPELL_RUN_THROUGH_CURSED            = 208225,
+    SPELL_RUN_THROUGH                   = 208224,
+    SPELL_THE_DREADBLADES               = 202040, // the scene, the credit and the blades in hand
+    SPELL_FLY_TO_DALARAN_CLICK          = 202105, // the click on the gryphon: summons the ridden one
+    SPELL_FLY_TO_DALARAN                = 217082,
+
+    ACTION_ELIZA_RELEASES_THE_GIANT     = 1,
+    ACTION_STRIKE_DEGAUZA               = 2,
+    ACTION_ATTACK                       = 3,
+
+    EQUIPMENT_THE_DREADBLADES           = 2,
+
+    GOSSIP_MENU_TETHYS                  = 19224,
+    OBJECTIVE_DREADBLADES_OBTAINED      = 281316,
+};
+
+enum Texts
+{
+    SAY_TETHYS_READY                    = 0,
+    SAY_TETHYS_SET_SAIL                 = 1,
+
+    SAY_DEGAUZA_SWAB                    = 0,
+    SAY_DEGAUZA_AGGRO                   = 1,
+    SAY_DEGAUZA_FLEET                   = 2,
+    SAY_DEGAUZA_CONCOCTION              = 3,
+
+    SAY_DEGAUZA_WITH_PLEASURE           = 0,
+    SAY_DEGAUZA_HALF_OUR_CREW           = 1,
+    SAY_DEGAUZA_LAST_WORDS              = 2,
+
+    SAY_ELIZA_MY_SHIP                   = 0,
+    SAY_ELIZA_RELEASE                   = 1,
+
+    SAY_ELIZA_AGGRO                     = 0,
+    SAY_ELIZA_DESTINY                   = 1,
+    SAY_ELIZA_SCOURGE                   = 2,
+    SAY_ELIZA_ENOUGH                    = 3,
+    SAY_ELIZA_DEATH                     = 4,
+
+    SAY_CREW                            = 0,
+};
+
+enum InstanceData
+{
+    DATA_SHIP_COMMANDEERED              = 1,
+    DATA_ELIZA_FOUND                    = 2,
+    DATA_BRINEBEARD_DEFEATED            = 3,
+    DATA_CURRENT_BROKEN                 = 4,
+    DATA_DEPTHS_REACHED                 = 5,
+    DATA_ELIZA_DEFEATED                 = 6,
+    DATA_DREADBLADES_CLAIMED            = 7,
+};
+
+// LegionCore's places
+Position const TethysAtTheRidge     = { -1306.90f, 5875.40f, 17.20f };
+Position const CrewRunsTo           = { -1180.69f, 5868.85f, 1.83f };
+Position const TethysOnTheShip      = { -1215.19f, 5805.68f, 19.41f, 5.68f };
+Position const TethysAtTheHelm      = { -1210.06f, 5803.85f, 19.17f };
+Position const CorsairOnTheRamp     = { -1200.68f, 5822.54f, 10.81f, 1.85f };
+Position const CorsairOnTheShore    = { -1193.33f, 5828.64f, 5.50f, 1.41f };
+Position const DeGauzaBesideTheGiant = { -1141.28f, 6110.18f, 43.83f };
+Position const DreadbladesPlace     = { -1353.04f, 6307.06f, 8.60f, 1.99f };
+Position const TethysLeaving        = { -1169.81f, 6130.16f, 49.72f, 3.01f };
+Position const CorsairLeaving1      = { -1167.68f, 6112.83f, 50.97f, 2.59f };
+Position const CorsairLeaving2      = { -1162.16f, 6124.12f, 53.38f, 2.87f };
+Position const GryphonPlace         = { -1177.02f, 6124.60f, 44.78f, 2.78f };
+// LegionCore's point above the temple, then on the same way (estimated, for the recording's nine seconds)
+std::vector<Position> const GryphonWay = { { -1157.28f, 6113.77f, 69.04f }, { -1108.0f, 6087.0f, 86.0f } };
+constexpr float GRYPHON_SPEED = 9.5f;
+
+bool HasDreadblades(Player const* player)
+{
+    return player->GetQuestObjectiveData(QUEST_THE_DREADBLADES, OBJECTIVE_DREADBLADES_OBTAINED) > 0;
+}
+
+class instance_dreadblades : public InstanceMapScript
+{
+public:
+    instance_dreadblades() : InstanceMapScript("instance_dreadblades", MAP_DREADBLADES) { }
+
+    struct instance_dreadblades_InstanceMapScript : public InstanceScript
+    {
+        instance_dreadblades_InstanceMapScript(InstanceMap* map) : InstanceScript(map), _credits(map)
+        {
+            SetHeaders("DRB");
+            SetEntranceLocation(SAFE_LOC_START);
+        }
+
+        void OnCreatureCreate(Creature* creature) override
+        {
+            switch (creature->GetEntry())
+            {
+                case NPC_BRINEBEARD:
+                case NPC_DEGAUZA_TEMPLE_GROUNDS:
+                case NPC_BLOODFLOOR:
+                    _creatures[creature->GetEntry()] = creature->GetGUID();
+                    break;
+                default:
+                    break;
+            }
+        }
+
+        void OnGameObjectCreate(GameObject* go) override
+        {
+            switch (go->GetEntry())
+            {
+                case GO_TEMPLE_DOOR:
+                    _templeDoor = go->GetGUID();
+                    // Nobody goes past the giant
+                    if (!_done[DATA_BRINEBEARD_DEFEATED])
+                        go->SetFlag(GO_FLAG_NOT_SELECTABLE);
+                    break;
+                case GO_SEA_WALL:
+                    _seaWall = go->GetGUID();
+                    if (_done[DATA_CURRENT_BROKEN])
+                        go->SetGoState(GO_STATE_ACTIVE);
+                    break;
+                default:
+                    break;
+            }
+        }
+
+        uint32 GetData(uint32 type) const override
+        {
+            return type < _done.size() && _done[type] ? 1 : 0;
+        }
+
+        void SetData(uint32 type, uint32 /*data*/) override
+        {
+            if (type >= _done.size() || _done[type])
+                return;
+            _done[type] = true;
+
+            switch (type)
+            {
+                case DATA_SHIP_COMMANDEERED:
+                    _credits.Credit(STEP_MARITIME_DIPLOMACY, { EVENT_SHIP_COMMANDEERED });
+                    SetTemporaryEntranceLocation(SAFE_LOC_STAGE_2);
+                    ShipIsOurs();
+                    break;
+                case DATA_ELIZA_FOUND:
+                    _credits.Credit(STEP_BLOOD_AND_PLUNDER, { EVENT_ELIZA_FOUND });
+                    SetTemporaryEntranceLocation(SAFE_LOC_STAGE_3_4);
+                    ReleaseTheGiant();
+                    break;
+                case DATA_BRINEBEARD_DEFEATED:
+                    _credits.Credit(STEP_ELIZAS_GAMBIT, { EVENT_BRINEBEARD_DEFEATED });
+                    if (GameObject* door = instance->GetGameObject(_templeDoor))
+                        door->RemoveFlag(GO_FLAG_NOT_SELECTABLE);
+                    _scheduler.Schedule(1s, [this](TaskContext) { RogueHears(CONVERSATION_INTO_THE_TEMPLE); });
+                    _scheduler.Schedule(7s, [this](TaskContext) { RogueHears(CONVERSATION_OUT_OF_CANNONBALLS); });
+                    break;
+                case DATA_CURRENT_BROKEN:
+                    if (GameObject* wall = instance->GetGameObject(_seaWall))
+                        wall->SetGoState(GO_STATE_ACTIVE);
+                    _scheduler.Schedule(4s, [this](TaskContext) { RogueHears(CONVERSATION_NO_EQUAL); });
+                    break;
+                case DATA_DEPTHS_REACHED:
+                    _credits.Credit(STEP_INTO_THE_DEPTHS, { EVENT_DEPTHS_REACHED });
+                    SetTemporaryEntranceLocation(SAFE_LOC_STAGE_5);
+                    if (Creature* bloodfloor = Get(NPC_BLOODFLOOR))
+                    {
+                        bloodfloor->CastSpell(bloodfloor, SPELL_BLOOD_INFUSION);
+                        bloodfloor->DespawnOrUnsummon(4s);
+                    }
+                    break;
+                case DATA_ELIZA_DEFEATED:
+                    _credits.Trigger(EVENT_ELIZA_DEFEATED);
+                    PlaceDreadblades();
+                    break;
+                case DATA_DREADBLADES_CLAIMED:
+                    _credits.Credit(STEP_CLAIMING_THE_PRIZE, { EVENT_ELIZA_DEFEATED, EVENT_DREADBLADES_CLAIMED });
+                    CallTheGryphon();
+                    break;
+                default:
+                    break;
+            }
+        }
+
+        void Update(uint32 diff) override
+        {
+            _scheduler.Update(diff);
+            _credits.Update(diff);
+        }
+
+    private:
+        // The Dread crew leaves its first mate's ship to the Bloodsail
+        void ShipIsOurs()
+        {
+            for (auto const& [spawnId, creature] : instance->GetCreatureBySpawnIdStore())
+            {
+                uint32 const entry = creature->GetEntry();
+                if ((entry != NPC_DREAD_SHARPSHOOTER && entry != NPC_DREAD_CREWMAN && entry != NPC_DREAD_HARPOONER) || !creature->IsAlive()
+                    || creature->GetExactDist(TethysOnTheShip) > 100.0f)
+                    continue;
+                creature->SetReactState(REACT_PASSIVE);
+                creature->CombatStop(true);
+                creature->SetUnitFlag(UNIT_FLAG_IMMUNE_TO_PC);
+                creature->SetWalk(false);
+                creature->GetMotionMaster()->Clear();
+                creature->GetMotionMaster()->MovePoint(0, CrewRunsTo);
+                creature->DespawnOrUnsummon(10s);
+            }
+            instance->SummonCreature(NPC_TETHYS_SHIP, TethysOnTheShip);
+            instance->SummonCreature(NPC_CORSAIR_DRINKING, CorsairOnTheRamp);
+            instance->SummonCreature(NPC_CORSAIR_SPYGLASS, CorsairOnTheShore);
+        }
+
+        // Counted from Eliza's first words, as in the recording: she sends for the giant after 8 s, it can be fought after 26 s
+        void ReleaseTheGiant()
+        {
+            _scheduler.Schedule(12s, [this](TaskContext) { DeGauzaTalks(SAY_DEGAUZA_WITH_PLEASURE); });
+            _scheduler.Schedule(15s, [this](TaskContext)
+            {
+                if (Creature* degauza = Get(NPC_DEGAUZA_TEMPLE_GROUNDS))
+                {
+                    degauza->RemoveAurasDueToSpell(SPELL_BRACKISH_CHANNEL);
+                    degauza->RemoveAurasDueToSpell(SPELL_CALL_OF_THE_DEEP);
+                    degauza->SetWalk(true);
+                    degauza->GetMotionMaster()->MovePoint(0, DeGauzaBesideTheGiant);
+                }
+                DeGauzaTalks(SAY_DEGAUZA_HALF_OUR_CREW);
+                Act(NPC_BRINEBEARD, ACTION_ELIZA_RELEASES_THE_GIANT);
+            });
+            _scheduler.Schedule(21s, [this](TaskContext) { DeGauzaTalks(SAY_DEGAUZA_LAST_WORDS); });
+            _scheduler.Schedule(23500ms, [this](TaskContext) { Act(NPC_BRINEBEARD, ACTION_STRIKE_DEGAUZA); });
+            _scheduler.Schedule(26s, [this](TaskContext) { Act(NPC_BRINEBEARD, ACTION_ATTACK); });
+        }
+
+        void PlaceDreadblades()
+        {
+            _scheduler.Schedule(2s, [this](TaskContext)
+            {
+                TempSummon* blades = instance->SummonCreature(NPC_THE_DREADBLADES, DreadbladesPlace);
+                if (!blades)
+                    return;
+                blades->SetDisplayId(DISPLAY_THE_DREADBLADES);
+                _blades = blades->GetGUID();
+                blades->SummonGameObject(GO_THE_DREADBLADES, DreadbladesPlace,
+                    QuaternionData::fromEulerAnglesZYX(DreadbladesPlace.GetOrientation(), 0.0f, 0.0f), 0s);
+            });
+        }
+
+        // The Dread Fleet's crew is gone from the way back, and the Bloodsail wait outside with a gryphon
+        void CallTheGryphon()
+        {
+            if (Creature* blades = instance->GetCreature(_blades))
+                blades->DespawnOrUnsummon();
+            for (auto const& [spawnId, creature] : instance->GetCreatureBySpawnIdStore())
+            {
+                switch (creature->GetEntry())
+                {
+                    case NPC_DREADHOUND:
+                    case NPC_DREAD_SHARPSHOOTER:
+                    case NPC_DREAD_CREWMAN:
+                    case NPC_DREAD_HARPOONER:
+                    case NPC_DREAD_LOOKOUT:
+                    case NPC_DREAD_SQUALLSHAPER:
+                    case NPC_DREADGUARD:
+                    case NPC_TALGATH:
+                        creature->DespawnOrUnsummon();
+                        break;
+                    default:
+                        break;
+                }
+            }
+            instance->SummonCreature(NPC_TETHYS_LEAVING, TethysLeaving);
+            instance->SummonCreature(NPC_CORSAIR_LEAVING_1, CorsairLeaving1);
+            instance->SummonCreature(NPC_CORSAIR_LEAVING_2, CorsairLeaving2);
+            instance->SummonCreature(NPC_BLOODSAIL_GRYPHON, GryphonPlace);
+            // Once the scene of the blades has played
+            _scheduler.Schedule(11s, [this](TaskContext) { RogueHears(CONVERSATION_GET_OUTTA_THERE); });
+        }
+
+        void RogueHears(uint32 conversationId) const
+        {
+            if (Player* rogue = FindScenarioPlayer(instance))
+                StartConversationFor(rogue, conversationId);
+        }
+
+        Creature* Get(uint32 entry) const
+        {
+            auto itr = _creatures.find(entry);
+            return itr != _creatures.end() ? instance->GetCreature(itr->second) : nullptr;
+        }
+
+        void DeGauzaTalks(uint8 text) const
+        {
+            if (Creature* degauza = Get(NPC_DEGAUZA_TEMPLE_GROUNDS))
+                degauza->AI()->Talk(text);
+        }
+
+        void Act(uint32 entry, int32 action) const
+        {
+            if (Creature* creature = Get(entry))
+                creature->AI()->DoAction(action);
+        }
+
+        StepCredits _credits;
+        TaskScheduler _scheduler;
+        std::array<bool, 8> _done = { };
+        std::unordered_map<uint32, ObjectGuid> _creatures;
+        ObjectGuid _templeDoor;
+        ObjectGuid _seaWall;
+        ObjectGuid _blades;
+    };
+
+    InstanceScript* GetInstanceScript(InstanceMap* map) const override
+    {
+        return new instance_dreadblades_InstanceMapScript(map);
+    }
+};
+
+// Something that happens once, when a rogue comes near, stealthed or not
+struct WaitingAI : public ScriptedAI
+{
+    WaitingAI(Creature* creature, float range) : ScriptedAI(creature), _range(range) { }
+
+    void UpdateAI(uint32 diff) override
+    {
+        _scheduler.Update(diff);
+        if (!_noticed && (_timer += diff) >= 500)
+        {
+            _timer = 0;
+            if (Player* player = me->SelectNearestPlayer(_range))
+                if (CanNotice(player))
+                {
+                    _noticed = true;
+                    Notice(player);
+                }
+        }
+        if (UpdateVictim() && !me->HasUnitState(UNIT_STATE_CASTING))
+            _fight.Update(diff);
+    }
+
+protected:
+    virtual bool CanNotice(Player* /*player*/) { return me->IsAlive(); }
+    virtual void Notice(Player* player) = 0;
+
+    void Report(uint32 data) const
+    {
+        if (InstanceScript* instance = me->GetInstanceScript())
+            instance->SetData(data, 1);
+    }
+
+    TaskScheduler _scheduler;
+    TaskScheduler _fight;
+
+private:
+    float _range;
+    uint32 _timer = 0;
+    bool _noticed = false;
+};
+
+// 102120 - Fleet Admiral Tethys, on the Crimson Veil in Booty Bay
+struct npc_tethys_booty_bay : public ScriptedAI
+{
+    using ScriptedAI::ScriptedAI;
+
+    void OnQuestAccept(Player* /*player*/, Quest const* quest) override
+    {
+        if (quest->GetQuestId() == QUEST_THE_DREADBLADES)
+            Talk(SAY_TETHYS_READY);
+    }
+
+    bool OnGossipSelect(Player* player, uint32 menuId, uint32 /*gossipListId*/) override
+    {
+        if (menuId != GOSSIP_MENU_TETHYS)
+            return false;
+
+        CloseGossipMenuFor(player);
+        if (player->GetQuestStatus(QUEST_THE_DREADBLADES) != QUEST_STATUS_INCOMPLETE || HasDreadblades(player) || player->HasAura(SPELL_SET_SAIL_SCENE))
+            return true;
+        Talk(SAY_TETHYS_SET_SAIL, player);
+        player->CastSpell(player, SPELL_SET_SAIL_SCENE, true);
+        return true;
+    }
+
+    // A Friendly Accord: whoever comes to the bay, and then aboard
+    void UpdateAI(uint32 diff) override
+    {
+        _timer += diff;
+        if (_timer < 1000)
+            return;
+        _timer = 0;
+
+        std::list<Player*> players;
+        me->GetPlayerListInGrid(players, 150.0f);
+        for (Player* player : players)
+        {
+            if (player->GetQuestStatus(QUEST_A_FRIENDLY_ACCORD) != QUEST_STATUS_INCOMPLETE)
+                continue;
+            player->KilledMonsterCredit(CREDIT_FLY_TO_BOOTY_BAY, me->GetGUID());
+            if (me->IsWithinDistInMap(player, 15.0f))
+                player->KilledMonsterCredit(CREDIT_BOARD_THE_CRIMSON_VEIL, me->GetGUID());
+        }
+    }
+
+private:
+    uint32 _timer = 0;
+};
+
+// 102179 - Fleet Admiral Tethys, beside the rowing boat with Crackers on the shoulder
+struct npc_tethys_beach : public WaitingAI
+{
+    npc_tethys_beach(Creature* creature) : WaitingAI(creature, 30.0f) { }
+
+protected:
+    void Notice(Player* player) override
+    {
+        ObjectGuid const rogue = player->GetGUID();
+        _scheduler.Schedule(2s, [this, rogue](TaskContext)
+        {
+            Unit* crackers = nullptr;
+            if (Vehicle* shoulder = me->GetVehicleKit())
+                crackers = shoulder->GetPassenger(0);
+            if (Player* listener = ObjectAccessor::GetPlayer(*me, rogue))
+                StartConversation(CONVERSATION_BEACH, listener, { { 0, me }, { 1, crackers } }, rogue);
+            me->SetStandState(UNIT_STAND_STATE_STAND);
+            me->SetWalk(true);
+            me->GetMotionMaster()->MovePoint(0, TethysAtTheRidge);
+        });
+    }
+};
+
+// 102212 - Fleet Admiral Tethys, once the Horizon's Edge is taken
+struct npc_tethys_ship : public ScriptedAI
+{
+    using ScriptedAI::ScriptedAI;
+
+    void JustAppeared() override
+    {
+        _scheduler.Schedule(3s, [this](TaskContext)
+        {
+            if (Player* rogue = FindScenarioPlayer(me->GetMap()))
+                StartConversation(CONVERSATION_SHIP_IS_OURS, rogue, { { 0, me } }, rogue->GetGUID());
+            me->SetWalk(true);
+            me->GetMotionMaster()->MovePoint(0, TethysAtTheHelm);
+        });
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        _scheduler.Update(diff);
+    }
+
+private:
+    TaskScheduler _scheduler;
+};
+
+// 102355 - Fleet Admiral Tethys, on a gryphon outside the temple
+struct npc_tethys_leaving : public WaitingAI
+{
+    npc_tethys_leaving(Creature* creature) : WaitingAI(creature, 30.0f) { }
+
+protected:
+    void Notice(Player* player) override
+    {
+        StartConversation(CONVERSATION_ONE_PIECE, player, { { 0, me } }, player->GetGUID());
+    }
+};
+
+// 102185 - First Mate DeGauza: Throw Bomb first after 5 s, then every 9-12 s; yields at 30% (LegionCore)
+struct npc_first_mate_degauza : public WaitingAI
+{
+    npc_first_mate_degauza(Creature* creature) : WaitingAI(creature, 30.0f) { }
+
+    void Reset() override
+    {
+        _fight.CancelAll();
+        _line = SAY_DEGAUZA_FLEET;
+    }
+
+    void JustEngagedWith(Unit* /*who*/) override
+    {
+        Talk(SAY_DEGAUZA_AGGRO);
+        _fight.Schedule(5s, [this](TaskContext context)
+        {
+            DoCastSelf(SPELL_THROW_BOMB);
+            context.Repeat(9s, 12s);
+        });
+    }
+
+    void DamageTaken(Unit* /*attacker*/, uint32& damage, DamageEffectType /*damageType*/, SpellInfo const* /*spellInfo*/) override
+    {
+        if (_yielded)
+        {
+            damage = 0;
+            return;
+        }
+        if (me->HealthBelowPctDamaged(30, damage))
+        {
+            damage = 0;
+            Yield();
+        }
+        else if (_line == SAY_DEGAUZA_FLEET && me->HealthBelowPctDamaged(90, damage))
+        {
+            _line = SAY_DEGAUZA_CONCOCTION;
+            Talk(SAY_DEGAUZA_FLEET);
+        }
+        else if (_line == SAY_DEGAUZA_CONCOCTION && me->HealthBelowPctDamaged(60, damage))
+        {
+            ++_line;
+            Talk(SAY_DEGAUZA_CONCOCTION);
+            DoCastSelf(SPELL_VOLATILE_CONCOCTION);
+        }
+    }
+
+    void EnterEvadeMode(EvadeReason why) override
+    {
+        if (!_yielded)
+            ScriptedAI::EnterEvadeMode(why);
+    }
+
+protected:
+    bool CanNotice(Player* /*player*/) override { return me->IsAlive() && !me->IsInCombat() && !_yielded; }
+    void Notice(Player* /*player*/) override { Talk(SAY_DEGAUZA_SWAB); }
+
+private:
+    void Yield()
+    {
+        _yielded = true;
+        _fight.CancelAll();
+        me->InterruptNonMeleeSpells(true);
+        me->RemoveAurasDueToSpell(SPELL_VOLATILE_CONCOCTION);
+        me->SetReactState(REACT_PASSIVE);
+        me->SetUnitFlag(UnitFlags(UNIT_FLAG_IMMUNE_TO_PC | UNIT_FLAG_IMMUNE_TO_NPC));
+        // Not from within the hit that made him yield
+        _scheduler.Schedule(1ms, [this](TaskContext)
+        {
+            me->CombatStop(true);
+            StartConversation(CONVERSATION_DEGAUZA_YIELDS, me, { { 0, me } });
+            me->SetWalk(false);
+            me->GetMotionMaster()->Clear();
+            me->GetMotionMaster()->MovePoint(0, CrewRunsTo);
+            me->DespawnOrUnsummon(10s);
+            Report(DATA_SHIP_COMMANDEERED);
+        });
+    }
+
+    uint8 _line = SAY_DEGAUZA_FLEET;
+    bool _yielded = false;
+};
+
+// 102191 Dreadhound, 102192 Dread Sharpshooter, 102194 Dread Crewman, 102227 Dread Harpooner, 102252 Dread Lookout, 102305 Dreadguard:
+// one in three has something to say about a rogue nearby (LegionCore), a lookout and a guard shout when they see one
+struct npc_dread_fleet_crew : public WaitingAI
+{
+    npc_dread_fleet_crew(Creature* creature) : WaitingAI(creature, 20.0f), _shouts(creature->GetEntry() == NPC_DREAD_LOOKOUT || creature->GetEntry() == NPC_DREADGUARD) { }
+
+    void JustEngagedWith(Unit* /*who*/) override
+    {
+        if (!_shouts)
+            return;
+        Talk(SAY_CREW);
+        me->CallForHelp(30.0f);
+    }
+
+protected:
+    bool CanNotice(Player* /*player*/) override { return !_shouts && me->IsAlive() && !me->IsInCombat() && !me->HasReactState(REACT_PASSIVE); }
+
+    void Notice(Player* /*player*/) override
+    {
+        if (roll_chance_i(33))
+            Talk(SAY_CREW);
+    }
+
+private:
+    bool _shouts;
+};
+
+// 102249 - Dread Admiral Eliza at the temple, before she goes down into it
+struct npc_eliza_temple_grounds : public WaitingAI
+{
+    npc_eliza_temple_grounds(Creature* creature) : WaitingAI(creature, 30.0f) { }
+
+protected:
+    // Not for a rogue who went past the ship
+    bool CanNotice(Player* /*player*/) override
+    {
+        InstanceScript* instance = me->GetInstanceScript();
+        return instance && instance->GetData(DATA_SHIP_COMMANDEERED);
+    }
+
+    void Notice(Player* player) override
+    {
+        me->SetFacingToObject(player);
+        Talk(SAY_ELIZA_MY_SHIP, player);
+        Report(DATA_ELIZA_FOUND);
+        _scheduler.Schedule(8s, [this](TaskContext)
+        {
+            if (Creature* degauza = me->FindNearestCreature(NPC_DEGAUZA_TEMPLE_GROUNDS, 50.0f))
+                me->SetFacingToObject(degauza);
+            Talk(SAY_ELIZA_RELEASE);
+            me->DespawnOrUnsummon(5s);
+        });
+    }
+};
+
+// 105017 - Bomb, thrown by First Mate DeGauza: lights its own fuse
+struct npc_degauza_bomb : public ScriptedAI
+{
+    using ScriptedAI::ScriptedAI;
+
+    void InitializeAI() override
+    {
+        me->SetReactState(REACT_PASSIVE);
+        ScriptedAI::InitializeAI();
+    }
+
+    void JustAppeared() override
+    {
+        DoCastSelf(SPELL_BOMB_FUSE, true);
+    }
+};
+
+// 102239 - Lord Brinebeard. The guns of the ship need him where they aim: Bloodsail Bombardment first after 15 s, then every 30 s,
+// 40 yards in front of him (LegionCore). At 30% they have him
+struct npc_lord_brinebeard : public ScriptedAI
+{
+    using ScriptedAI::ScriptedAI;
+
+    void InitializeAI() override
+    {
+        me->SetReactState(REACT_PASSIVE);
+        me->SetUnitFlag(UnitFlags(UNIT_FLAG_IMMUNE_TO_PC | UNIT_FLAG_IMMUNE_TO_NPC));
+        ScriptedAI::InitializeAI();
+    }
+
+    void Reset() override
+    {
+        _fight.CancelAll();
+        me->RemoveAurasDueToSpell(SPELL_TIDAL_MOMENTUM);
+    }
+
+    void DoAction(int32 action) override
+    {
+        switch (action)
+        {
+            case ACTION_ELIZA_RELEASES_THE_GIANT:
+                me->SetAIAnimKitId(0);
+                me->SetStandState(UNIT_STAND_STATE_STAND);
+                me->HandleEmoteCommand(EMOTE_ONESHOT_BATTLE_ROAR);
+                break;
+            case ACTION_STRIKE_DEGAUZA:
+                if (Creature* degauza = me->FindNearestCreature(NPC_DEGAUZA_TEMPLE_GROUNDS, 50.0f))
+                {
+                    me->SetFacingToObject(degauza);
+                    me->HandleEmoteCommand(EMOTE_ONESHOT_ATTACK_UNARMED);
+                    degauza->KillSelf();
+                }
+                break;
+            case ACTION_ATTACK:
+                me->RemoveUnitFlag(UnitFlags(UNIT_FLAG_IMMUNE_TO_PC | UNIT_FLAG_IMMUNE_TO_NPC));
+                me->SetReactState(REACT_AGGRESSIVE);
+                if (Player* player = me->SelectNearestPlayer(100.0f))
+                    AttackStart(player);
+                break;
+            default:
+                break;
+        }
+    }
+
+    void JustEngagedWith(Unit* /*who*/) override
+    {
+        if (!_warned)
+        {
+            _warned = true;
+            RogueHears(CONVERSATION_LINE_OF_FIRE);
+        }
+        _fight.Schedule(3s, [this](TaskContext context)
+        {
+            if (me->isMoving())
+                DoCastSelf(SPELL_TIDAL_MOMENTUM, true);
+            else
+                me->RemoveAuraFromStack(SPELL_TIDAL_MOMENTUM);
+            context.Repeat();
+        });
+        _fight.Schedule(15s, [this](TaskContext context)
+        {
+            if (Creature* guns = me->FindNearestCreature(NPC_CRIMSON_VEIL_GUNS, 150.0f))
+                guns->CastSpell(me->GetNearPosition(40.0f, 0.0f), SPELL_BLOODSAIL_BOMBARDMENT);
+            context.Repeat(30s);
+        });
+    }
+
+    void DamageTaken(Unit* attacker, uint32& damage, DamageEffectType /*damageType*/, SpellInfo const* /*spellInfo*/) override
+    {
+        if (attacker == me)
+            return;
+        if (_inTheirSights)
+        {
+            damage = 0;
+            return;
+        }
+        if (!me->HealthBelowPctDamaged(30, damage))
+            return;
+
+        damage = 0;
+        _inTheirSights = true;
+        _fight.CancelAll();
+        _scheduler.Schedule(1ms, [this](TaskContext)
+        {
+            RogueHears(CONVERSATION_FIRE_ALL_CANNONS);
+            if (Creature* guns = me->FindNearestCreature(NPC_CRIMSON_VEIL_GUNS, 150.0f))
+                guns->CastSpell(me->GetPosition(), SPELL_DREAD_BOMBARDMENT, true);
+        });
+        _scheduler.Schedule(4s, [this](TaskContext) { me->KillSelf(); });
+    }
+
+    void EnterEvadeMode(EvadeReason why) override
+    {
+        if (!_inTheirSights)
+            ScriptedAI::EnterEvadeMode(why);
+    }
+
+    void JustDied(Unit* /*killer*/) override
+    {
+        if (InstanceScript* instance = me->GetInstanceScript())
+            instance->SetData(DATA_BRINEBEARD_DEFEATED, 1);
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        _scheduler.Update(diff);
+        if (UpdateVictim() && !me->HasUnitState(UNIT_STATE_CASTING))
+            _fight.Update(diff);
+    }
+
+private:
+    void RogueHears(uint32 conversationId) const
+    {
+        if (Player* rogue = FindScenarioPlayer(me->GetMap()))
+            StartConversationFor(rogue, conversationId);
+    }
+
+    TaskScheduler _scheduler;
+    TaskScheduler _fight;
+    bool _warned = false;
+    bool _inTheirSights = false;
+};
+
+// 102300 - Raging Current: turns once in 20 s with its Torrent (LegionCore) and lasts as long as one of the three Squallshapers
+struct npc_raging_current : public ScriptedAI
+{
+    using ScriptedAI::ScriptedAI;
+
+    void InitializeAI() override
+    {
+        me->SetReactState(REACT_PASSIVE);
+        ScriptedAI::InitializeAI();
+    }
+
+    void JustAppeared() override
+    {
+        DoCastSelf(SPELL_TORRENT, true);
+        _scheduler.Schedule(1s, [this](TaskContext context)
+        {
+            me->GetMotionMaster()->MoveRotate(0, ROTATE_DIRECTION_RIGHT, 20s);
+            context.Repeat(20s);
+        });
+        _scheduler.Schedule(5s, [this](TaskContext context)
+        {
+            if (me->FindNearestCreature(NPC_DREAD_SQUALLSHAPER, 60.0f))
+                context.Repeat(1s);
+            else
+                me->KillSelf();
+        });
+    }
+
+    void EnterEvadeMode(EvadeReason /*why*/) override { }
+
+    void JustDied(Unit* /*killer*/) override
+    {
+        if (InstanceScript* instance = me->GetInstanceScript())
+            instance->SetData(DATA_CURRENT_BROKEN, 1);
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        if (me->IsAlive())
+            _scheduler.Update(diff);
+    }
+
+private:
+    TaskScheduler _scheduler;
+};
+
+// 102298 - Dread Squallshaper: Water Bolt first after 3 s, then every 5-6 s (LegionCore)
+struct npc_dread_squallshaper : public ScriptedAI
+{
+    using ScriptedAI::ScriptedAI;
+
+    void Reset() override
+    {
+        _scheduler.CancelAll();
+    }
+
+    void JustEngagedWith(Unit* /*who*/) override
+    {
+        Talk(SAY_CREW);
+        _scheduler.Schedule(3s, [this](TaskContext context)
+        {
+            DoCastVictim(SPELL_WATER_BOLT);
+            context.Repeat(5s, 6s);
+        });
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        if (UpdateVictim() && !me->HasUnitState(UNIT_STATE_CASTING))
+            _scheduler.Update(diff);
+    }
+
+private:
+    TaskScheduler _scheduler;
+};
+
+// 102293 - Dread Admiral Eliza. Musket Barrage after 6 s and the curse right behind it are the recording's (there 5 s later, so the
+// 8 s barrage was cut short), the barrage's 25 s, what follows the curse and the last 30% LegionCore's; the curse comes again after
+// 45 s (estimated)
+struct npc_dread_admiral_eliza : public WaitingAI
+{
+    npc_dread_admiral_eliza(Creature* creature) : WaitingAI(creature, 50.0f) { }
+
+    void Reset() override
+    {
+        _fight.CancelAll();
+        _enough = false;
+        me->RemoveAurasDueToSpell(SPELL_ADRENALINE_RUSH);
+    }
+
+    void JustEngagedWith(Unit* /*who*/) override
+    {
+        me->RemoveAurasDueToSpell(SPELL_BLOOD_RITUAL);
+        me->LoadEquipment(EQUIPMENT_THE_DREADBLADES, true);
+        Report(DATA_DEPTHS_REACHED);
+        Talk(SAY_ELIZA_AGGRO);
+        _fight.Schedule(6s, [this](TaskContext context)
+        {
+            DoCastVictim(SPELL_MUSKET_BARRAGE);
+            // She has her say over the first one, Tethys over the second
+            if (context.GetRepeatCounter() == 1)
+            {
+                if (Player* rogue = FindScenarioPlayer(me->GetMap()))
+                    StartConversationFor(rogue, CONVERSATION_FLEET_BOMBARDS);
+            }
+            else if (context.GetRepeatCounter() == 0)
+            {
+                Talk(SAY_ELIZA_DESTINY);
+                // Her timers stand still while she fires (8 s), so this comes as soon as the barrage ends or is broken off
+                _fight.Schedule(1ms, [this](TaskContext curse) { Curse(curse); });
+            }
+            context.Repeat(25s);
+        });
+    }
+
+    void DamageTaken(Unit* /*attacker*/, uint32& damage, DamageEffectType /*damageType*/, SpellInfo const* /*spellInfo*/) override
+    {
+        if (_enough || damage >= me->GetHealth() || !me->HealthBelowPctDamaged(30, damage))
+            return;
+        _enough = true;
+        Talk(SAY_ELIZA_ENOUGH);
+        DoCastSelf(SPELL_ADRENALINE_RUSH, true);
+    }
+
+    void JustDied(Unit* /*killer*/) override
+    {
+        Talk(SAY_ELIZA_DEATH);
+        Report(DATA_ELIZA_DEFEATED);
+    }
+
+protected:
+    void Notice(Player* player) override
+    {
+        Report(DATA_DEPTHS_REACHED);
+        me->RemoveAurasDueToSpell(SPELL_BLOOD_RITUAL);
+        Creature* talgath = me->FindNearestCreature(NPC_TALGATH, 50.0f);
+        StartConversation(CONVERSATION_DESTROY_THEM, player, { { 0, talgath } }, player->GetGUID());
+    }
+
+private:
+    void Curse(TaskContext context)
+    {
+        Talk(SAY_ELIZA_SCOURGE);
+        DoCastSelf(SPELL_CURSE_OF_THE_DREADBLADES);
+        _fight.Schedule(3s, [this](TaskContext) { DoCastSelf(SPELL_ROLL_THE_BONES); });
+        _fight.Schedule(5s, [this](TaskContext runThrough)
+        {
+            bool const cursed = me->HasAura(SPELL_CURSE_OF_THE_DREADBLADES);
+            DoCastVictim(cursed ? SPELL_RUN_THROUGH_CURSED : SPELL_RUN_THROUGH);
+            if (cursed)
+                runThrough.Repeat(4s);
+            else if (runThrough.GetRepeatCounter() < 5)
+                runThrough.Repeat(12s, 15s);
+        });
+        context.Repeat(45s);
+    }
+
+    bool _enough = false;
+};
+
+// 254087 - The Dreadblades
+struct go_the_dreadblades : public GameObjectAI
+{
+    using GameObjectAI::GameObjectAI;
+
+    bool OnGossipHello(Player* player) override
+    {
+        if (_taken)
+            return true;
+        if (!player->HasItemCount(ITEM_THE_DREADBLADES, 1, true) && !player->AddItem(ITEM_THE_DREADBLADES, 1))
+            return true;
+
+        _taken = true;
+        player->CastSpell(player, SPELL_THE_DREADBLADES, true);
+        if (InstanceScript* instance = me->GetInstanceScript())
+            instance->SetData(DATA_DREADBLADES_CLAIMED, 1);
+        me->DespawnOrUnsummon();
+        return true;
+    }
+
+private:
+    bool _taken = false;
+};
+
+// 102354 - Bloodsail Gryphon, the one the click summons
+struct npc_bloodsail_gryphon_ridden : public ScriptedAI
+{
+    using ScriptedAI::ScriptedAI;
+
+    void InitializeAI() override
+    {
+        me->SetReactState(REACT_PASSIVE);
+        me->SetDisableGravity(true);
+    }
+
+    void IsSummonedBy(WorldObject* summoner) override
+    {
+        _rider = summoner->GetGUID();
+        _scheduler.Schedule(200ms, [this](TaskContext)
+        {
+            Player* rider = ObjectAccessor::GetPlayer(*me, _rider);
+            if (rider && rider->IsAlive() && me->GetVehicleKit())
+                rider->CastSpell(me, VEHICLE_SPELL_RIDE_HARDCODED, true);
+            else
+                me->DespawnOrUnsummon();
+        });
+    }
+
+    void PassengerBoarded(Unit* passenger, int8 /*seatId*/, bool apply) override
+    {
+        if (passenger->GetGUID() != _rider)
+            return;
+
+        if (apply)
+        {
+            _scheduler.Schedule(1s, [this](TaskContext)
+            {
+                if (Player* rider = ObjectAccessor::GetPlayer(*me, _rider))
+                    StartConversationFor(rider, CONVERSATION_SAIL_TO_DALARAN);
+                me->GetMotionMaster()->LaunchMoveSpline([this](Movement::MoveSplineInit& init)
+                {
+                    Movement::PointsArray path;
+                    path.emplace_back(me->GetPositionX(), me->GetPositionY(), me->GetPositionZ());
+                    for (Position const& position : GryphonWay)
+                        path.emplace_back(position.GetPositionX(), position.GetPositionY(), position.GetPositionZ());
+                    init.MovebyPath(path);
+                    init.SetFly();
+                    init.SetSmooth();
+                    init.SetUncompressed();
+                    init.SetVelocity(GRYPHON_SPEED);
+                }, 0);
+            });
+            return;
+        }
+
+        // The seat gives back the gravity it found
+        passenger->SetDisableGravity(false);
+        passenger->RemoveAurasDueToSpell(SPELL_FLY_TO_DALARAN_CLICK);
+        if (_arrived)
+            return;
+        // Off before the end of the way: back to where the other gryphon waits
+        _scheduler.CancelAll();
+        if (Player* rider = passenger->ToPlayer())
+            if (rider->IsAlive() && !rider->IsBeingTeleported())
+                rider->NearTeleportTo(GryphonPlace);
+        me->DespawnOrUnsummon();
+    }
+
+    void MovementInform(uint32 type, uint32 /*id*/) override
+    {
+        if (type != EFFECT_MOTION_TYPE || _arrived)
+            return;
+
+        _arrived = true;
+        if (Player* rider = ObjectAccessor::GetPlayer(*me, _rider))
+            rider->CastSpell(rider, SPELL_FLY_TO_DALARAN, true);
+        me->DespawnOrUnsummon(500ms);
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        _scheduler.Update(diff);
+    }
+
+private:
+    TaskScheduler _scheduler;
+    ObjectGuid _rider;
+    bool _arrived = false;
+};
+
+// 258721 - Portal to Karazhan, in the Chamber of the Guardian. The quest asks for 246009, which takes no click on this client
+struct go_portal_to_karazhan : public GameObjectAI
+{
+    using GameObjectAI::GameObjectAI;
+
+    bool OnGossipHello(Player* player) override
+    {
+        if (player->GetQuestStatus(QUEST_A_FRIENDLY_ACCORD) == QUEST_STATUS_INCOMPLETE)
+        {
+            player->KilledMonsterCredit(CREDIT_KARAZHAN_CHAMBER, player->GetGUID());
+            player->KillCreditGO(GO_PORTAL_TO_KARAZHAN_CREDIT, me->GetGUID());
+        }
+        return false;
+    }
+};
+
+// 202180 - Set Sail: the scene of the ship that leaves. However it ends, the way goes on
+class spell_rogue_set_sail_scene : public AuraScript
+{
+    void HandleRemove(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/)
+    {
+        Player* player = GetTarget()->ToPlayer();
+        if (!player || GetTargetApplication()->GetRemoveMode() == AURA_REMOVE_BY_DEATH)
+            return;
+
+        player->m_Events.AddEventAtOffset([player]()
+        {
+            if (player->IsInWorld() && player->IsAlive() && player->GetMapId() == MAP_EASTERN_KINGDOMS
+                && player->GetQuestStatus(QUEST_THE_DREADBLADES) == QUEST_STATUS_INCOMPLETE)
+                player->CastSpell(player, SPELL_SET_SAIL, true);
+        }, 100ms);
+    }
+
+    void Register() override
+    {
+        AfterEffectRemove += AuraEffectRemoveFn(spell_rogue_set_sail_scene::HandleRemove, EFFECT_1, SPELL_AURA_PLAY_SCENE, AURA_EFFECT_HANDLE_REAL);
+    }
+};
+
+// 201475 - Set Sail. Its effect takes the player into a dungeon of the dungeon finder, which the core does not do: the place is the one
+// the spell has in `spell_target_position`
+class spell_rogue_set_sail : public SpellScript
+{
+    void HandleTeleport(SpellEffIndex effIndex)
+    {
+        if (Player* player = GetHitPlayer())
+            if (SpellTargetPosition const* destination = sSpellMgr->GetSpellTargetPosition(GetSpellInfo()->Id, effIndex))
+                player->TeleportTo(*destination);
+    }
+
+    void Register() override
+    {
+        OnEffectHitTarget += SpellEffectFn(spell_rogue_set_sail::HandleTeleport, EFFECT_0, SPELL_EFFECT_TELEPORT_TO_LFG_DUNGEON);
+    }
+};
+
+// 208004 - Bomb!: DeGauza's bomb goes off after 4 s
+class spell_degauza_bomb : public AuraScript
+{
+    void HandlePeriodic(AuraEffect const* /*aurEff*/)
+    {
+        Unit* bomb = GetTarget();
+        bomb->CastSpell(bomb, SPELL_BOMB_EXPLOSION, true);
+        if (Creature* creature = bomb->ToCreature())
+            creature->DespawnOrUnsummon(1s);
+    }
+
+    void Register() override
+    {
+        OnEffectPeriodic += AuraEffectPeriodicFn(spell_degauza_bomb::HandlePeriodic, EFFECT_0, SPELL_AURA_PERIODIC_DUMMY);
+    }
+};
+
+// 208226 - Musket Barrage: "Selected for Musket Barrage, hide!" The data has no spell for its ticks; a pillar between them stops the shots
+class spell_eliza_musket_barrage : public AuraScript
+{
+    void HandlePeriodic(AuraEffect const* /*aurEff*/)
+    {
+        PreventDefaultAction();
+        Unit* eliza = GetCaster();
+        if (eliza && eliza->IsAlive() && eliza->IsWithinLOSInMap(GetTarget()))
+            eliza->CastSpell(GetTarget(), SPELL_MUSKET_BARRAGE_SHOT, true);
+    }
+
+    void Register() override
+    {
+        OnEffectPeriodic += AuraEffectPeriodicFn(spell_eliza_musket_barrage::HandlePeriodic, EFFECT_0, SPELL_AURA_PERIODIC_TRIGGER_SPELL);
+    }
+};
+
+// 202182 - The Dreadblades. SPELL_EFFECT_FORCE_EQUIP_ITEM does nothing in the core; the second blade follows the first
+class spell_rogue_wield_the_dreadblades : public SpellScript
+{
+    void HandleEquip(SpellEffIndex /*effIndex*/)
+    {
+        Player* player = GetHitPlayer();
+        if (!player)
+            return;
+
+        Item* item = player->GetItemByEntry(ITEM_THE_DREADBLADES);
+        if (!item || item->IsEquipped())
+            return;
+
+        uint8 const bag = item->GetBagSlot();
+        uint8 const slot = item->GetSlot();
+        player->SwapItem(item->GetPos(), (INVENTORY_SLOT_BAG_0 << 8) | EQUIPMENT_SLOT_MAINHAND);
+        // SwapItem leaves the second blade behind when the main hand was empty
+        if (item->IsEquipped())
+            player->EquipChildItem(bag, slot, item);
+    }
+
+    void Register() override
+    {
+        OnEffectHitTarget += SpellEffectFn(spell_rogue_wield_the_dreadblades::HandleEquip, EFFECT_0, SPELL_EFFECT_FORCE_EQUIP_ITEM);
+    }
+};
+
+// 40849 - The Dreadblades: whoever gives it up inside is put ashore
+class quest_the_dreadblades : public QuestScript
+{
+public:
+    quest_the_dreadblades() : QuestScript("quest_the_dreadblades") { }
+
+    void OnQuestStatusChange(Player* player, Quest const* /*quest*/, QuestStatus /*oldStatus*/, QuestStatus newStatus) override
+    {
+        if (newStatus != QUEST_STATUS_NONE || player->GetMapId() != MAP_DREADBLADES)
+            return;
+        if (WorldSafeLocsEntry const* exit = sWorldSafeLocsStore.LookupEntry(SAFE_LOC_EXIT))
+            player->TeleportTo(exit->MapID, exit->Loc.X, exit->Loc.Y, exit->Loc.Z, exit->Facing * float(M_PI) / 180.0f);
+    }
+};
+
+// "Fly to Dalaran" counts in Dalaran, by the gryphon or by any other way out of the temple
+class player_rogue_dreadblades : public PlayerScript
+{
+public:
+    player_rogue_dreadblades() : PlayerScript("player_rogue_dreadblades") { }
+
+    void OnUpdateZone(Player* player, uint32 newZone, uint32 /*newArea*/) override
+    {
+        if (newZone == ZONE_LEGION_DALARAN && player->GetQuestStatus(QUEST_THE_DREADBLADES) == QUEST_STATUS_INCOMPLETE && HasDreadblades(player))
+            player->KilledMonsterCredit(CREDIT_FLY_TO_DALARAN, player->GetGUID());
+    }
+};
+}
+
+void AddSC_instance_dreadblades()
+{
+    using namespace Dreadblades;
+    new instance_dreadblades();
+    RegisterCreatureAI(npc_tethys_booty_bay);
+    RegisterCreatureAI(npc_tethys_beach);
+    RegisterCreatureAI(npc_tethys_ship);
+    RegisterCreatureAI(npc_tethys_leaving);
+    RegisterCreatureAI(npc_first_mate_degauza);
+    RegisterCreatureAI(npc_degauza_bomb);
+    RegisterCreatureAI(npc_dread_fleet_crew);
+    RegisterCreatureAI(npc_eliza_temple_grounds);
+    RegisterCreatureAI(npc_lord_brinebeard);
+    RegisterCreatureAI(npc_raging_current);
+    RegisterCreatureAI(npc_dread_squallshaper);
+    RegisterCreatureAI(npc_dread_admiral_eliza);
+    RegisterCreatureAI(npc_bloodsail_gryphon_ridden);
+    RegisterGameObjectAI(go_the_dreadblades);
+    RegisterGameObjectAI(go_portal_to_karazhan);
+    RegisterSpellScript(spell_rogue_set_sail_scene);
+    RegisterSpellScript(spell_rogue_set_sail);
+    RegisterSpellScript(spell_degauza_bomb);
+    RegisterSpellScript(spell_eliza_musket_barrage);
+    RegisterSpellScript(spell_rogue_wield_the_dreadblades);
+    new quest_the_dreadblades();
+    new player_rogue_dreadblades();
+}
