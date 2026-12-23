@@ -84,6 +84,14 @@ enum TheFinalShadow
     SPELL_LEAVE_THE_CHAIR                   = 210530
 };
 
+// The chair can be used while the quest is under way and nobody sits yet (PlayerCondition 39629). The core tells the client of a
+// change only for objects that name a quest themselves
+static void UpdateChair(WorldObject const* rogue)
+{
+    if (GameObject* chair = rogue->FindNearestGameObject(GO_CHAIR, 50.0f))
+        chair->ForceValuesUpdateAtIndex(OBJECT_DYNAMIC_FLAGS);
+}
+
 // 40839 - The Final Shadow
 class quest_the_final_shadow : public QuestScript
 {
@@ -104,6 +112,8 @@ public:
             player->CastSpell(player, SPELL_LEAVE_THE_CHAIR, true);
             Conversation::CreateConversation(CONVERSATION_ONE_OF_US, player, *player, player->GetGUID());
         }
+
+        UpdateChair(player);
     }
 };
 
@@ -129,8 +139,15 @@ class spell_rogue_sit_in_chair_aura : public AuraScript
 {
     static constexpr float ChairRange = 10.0f;
 
+    void HandleApply(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/)
+    {
+        UpdateChair(GetTarget());
+    }
+
     void HandleRemove(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/)
     {
+        UpdateChair(GetTarget());
+
         if (GetTargetApplication()->GetRemoveMode() != AURA_REMOVE_BY_EXPIRE)
             return;
 
@@ -145,13 +162,24 @@ class spell_rogue_sit_in_chair_aura : public AuraScript
 
     void Register() override
     {
+        AfterEffectApply += AuraEffectApplyFn(spell_rogue_sit_in_chair_aura::HandleApply, EFFECT_4, SPELL_AURA_DUMMY, AURA_EFFECT_HANDLE_REAL);
         AfterEffectRemove += AuraEffectRemoveFn(spell_rogue_sit_in_chair_aura::HandleRemove, EFFECT_4, SPELL_AURA_DUMMY, AURA_EFFECT_HANDLE_REAL);
     }
 };
 
-// 210518 - Sit in Chair (inducted). The seat has no time limit of its own
+// 210518 - Sit in Chair (inducted). It has no time limit of its own: the rogue gets up when Taoshi, the last to speak, is done.
+// The client offers no talk with Jorach from the chair, so the quest cannot be handed in before that
 class spell_rogue_sit_in_chair_inducted : public AuraScript
 {
+    // Conversation 1192 begins a second after the rogue sits down (225255) and lasts 87; the first seat took 72 of them
+    static constexpr Milliseconds RestOfConversation = 16s;
+
+    void HandleApply(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/)
+    {
+        SetMaxDuration(RestOfConversation.count());
+        SetDuration(RestOfConversation.count());
+    }
+
     void HandleRemove(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/)
     {
         if (Creature* seat = GetTarget()->GetVehicleCreatureBase())
@@ -161,6 +189,7 @@ class spell_rogue_sit_in_chair_inducted : public AuraScript
 
     void Register() override
     {
+        AfterEffectApply += AuraEffectApplyFn(spell_rogue_sit_in_chair_inducted::HandleApply, EFFECT_2, SPELL_AURA_DUMMY, AURA_EFFECT_HANDLE_REAL);
         AfterEffectRemove += AuraEffectRemoveFn(spell_rogue_sit_in_chair_inducted::HandleRemove, EFFECT_2, SPELL_AURA_DUMMY, AURA_EFFECT_HANDLE_REAL);
     }
 };
