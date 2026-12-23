@@ -447,6 +447,8 @@ struct npc_lord_jorach_ravenholdt_toast : public ScriptedAI
                     _stage = Stage::Glass;
                     CouncilTalk(NPC_TAOSHI, SAY_TAOSHI_WELL_DONE, player);
                 }
+                else if (_offered && !player->HasAura(SPELL_ABLE_TO_RAISE_GLASS)) // logged out in between: Jorach starts anew
+                    End(player);
                 break;
             case Stage::Glass:
                 CheckGlass(player);
@@ -506,8 +508,6 @@ private:
 
     void ProposeToast(Player* player)
     {
-        // a logout does not take the button away yet, and what is left of it cannot be cast
-        player->RemoveAurasDueToSpell(SPELL_ABLE_TO_RAISE_GLASS);
         JorachSays(4s, SAY_JORACH_TOAST);
         JorachSays(8s, SAY_JORACH_DREADBLADES);
         JorachSays(19s, SAY_JORACH_RAISE_A_GLASS);
@@ -518,6 +518,7 @@ private:
                 return;
             player->KilledMonsterCredit(NPC_KILL_CREDIT_TABLE_REACHED);
             player->CastSpell(player, SPELL_ABLE_TO_RAISE_GLASS, true);
+            _offered = true;
         });
     }
 
@@ -618,6 +619,19 @@ private:
     uint32 _soberFor = 0;
     uint32 _rewardedFor = 0;
     bool _poisoned = false;
+    bool _offered = false;
+};
+
+// 210531 - Able to Raise Glass ends with a disconnect by its data, which the core does not do yet: the button came back dead
+class player_rogue_toast : public PlayerScript
+{
+public:
+    player_rogue_toast() : PlayerScript("player_rogue_toast") { }
+
+    void OnLogin(Player* player, bool /*firstLogin*/) override
+    {
+        player->RemoveAurasDueToSpell(SPELL_ABLE_TO_RAISE_GLASS);
+    }
 };
 
 class npc_lord_jorach_ravenholdt : public CreatureScript
@@ -922,6 +936,7 @@ void AddSC_orderhall_rogue()
 
     // Creatures
     new npc_lord_jorach_ravenholdt();
+    new player_rogue_toast();
     RegisterCreatureAI(npc_vanessa_vancleef_uncrowned);
     RegisterCreatureAI(npc_marin_noggenfogger);
     RegisterCreatureAI(npc_nikki_the_gossip);
