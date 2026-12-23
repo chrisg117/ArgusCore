@@ -78,6 +78,7 @@ enum Misc
     CREDIT_DREADBLADES                  = 114513,
     GO_PORTAL_TO_KARAZHAN_CREDIT        = 246009,
 
+    NPC_TETHYS_BOOTY_BAY                = 102120,
     NPC_TETHYS_BEACH                    = 102179,
     NPC_CORSAIR_SPYGLASS                = 102180,
     NPC_CORSAIR_DRINKING                = 102181,
@@ -179,6 +180,8 @@ enum Texts
 {
     SAY_TETHYS_READY                    = 0,
     SAY_TETHYS_SET_SAIL                 = 1,
+    SAY_TETHYS_RAISE_A_MUG              = 2,
+    SAY_CORSAIR_EVERYBODY_BACK          = 0,
 
     SAY_DEGAUZA_SWAB                    = 0,
     SAY_DEGAUZA_AGGRO                   = 1,
@@ -532,12 +535,11 @@ struct npc_tethys_booty_bay : public ScriptedAI
         CloseGossipMenuFor(player);
         if (player->GetQuestStatus(QUEST_THE_DREADBLADES) != QUEST_STATUS_INCOMPLETE || HasDreadblades(player) || player->HasAura(SPELL_SET_SAIL_SCENE))
             return true;
-        Talk(SAY_TETHYS_SET_SAIL, player);
         player->CastSpell(player, SPELL_SET_SAIL_SCENE, true);
         return true;
     }
 
-    // A Friendly Accord: whoever comes to the bay, and then aboard
+    // A Friendly Accord: whoever comes to the bay, then aboard, and then up to the captain, who yells for a toast
     void UpdateAI(uint32 diff) override
     {
         _timer += diff;
@@ -549,16 +551,51 @@ struct npc_tethys_booty_bay : public ScriptedAI
         me->GetPlayerListInGrid(players, 150.0f);
         for (Player* player : players)
         {
-            if (player->GetQuestStatus(QUEST_A_FRIENDLY_ACCORD) != QUEST_STATUS_INCOMPLETE)
-                continue;
-            player->KilledMonsterCredit(CREDIT_FLY_TO_BOOTY_BAY, me->GetGUID());
-            if (me->IsWithinDistInMap(player, 15.0f))
-                player->KilledMonsterCredit(CREDIT_BOARD_THE_CRIMSON_VEIL, me->GetGUID());
+            QuestStatus const status = player->GetQuestStatus(QUEST_A_FRIENDLY_ACCORD);
+            if (status == QUEST_STATUS_INCOMPLETE)
+            {
+                player->KilledMonsterCredit(CREDIT_FLY_TO_BOOTY_BAY, me->GetGUID());
+                if (me->IsWithinDistInMap(player, AboardRange))
+                    player->KilledMonsterCredit(CREDIT_BOARD_THE_CRIMSON_VEIL, me->GetGUID());
+            }
+
+            if ((status == QUEST_STATUS_INCOMPLETE || status == QUEST_STATUS_COMPLETE) && me->IsWithinDistInMap(player, WelcomeRange)
+                && _welcomed.insert(player->GetGUID()).second)
+                Talk(SAY_TETHYS_RAISE_A_MUG, player);
         }
     }
 
 private:
+    // Wowhead's recording: the credit comes on the deck at the gangway, some 31 yards from him, the toast as the rogue climbs to the helm
+    static constexpr float AboardRange = 31.0f;
+    static constexpr float WelcomeRange = 10.0f;
+
+    GuidSet _welcomed;
     uint32 _timer = 0;
+};
+
+// 102134 - Bloodsail Corsair at the foot of the gangway: clears the way for a rogue who comes for A Friendly Accord
+struct npc_corsair_gangway : public ScriptedAI
+{
+    using ScriptedAI::ScriptedAI;
+
+    void UpdateAI(uint32 diff) override
+    {
+        _timer += diff;
+        if (_timer < 1000)
+            return;
+        _timer = 0;
+
+        std::list<Player*> players;
+        me->GetPlayerListInGrid(players, 20.0f);
+        for (Player* player : players)
+            if (player->GetQuestStatus(QUEST_A_FRIENDLY_ACCORD) == QUEST_STATUS_INCOMPLETE && _greeted.insert(player->GetGUID()).second)
+                Talk(SAY_CORSAIR_EVERYBODY_BACK, player);
+    }
+
+private:
+    uint32 _timer = 0;
+    GuidSet _greeted;
 };
 
 // 102179 - Fleet Admiral Tethys, beside the rowing boat with Crackers on the shoulder
@@ -731,6 +768,8 @@ protected:
             Talk(SAY_CREW);
     }
 
+    bool IsHound() const { return me->GetEntry() == NPC_DREADHOUND; }
+
 private:
     bool _shouts;
 };
@@ -767,8 +806,6 @@ protected:
 struct npc_degauza_bomb : public ScriptedAI
 {
     using ScriptedAI::ScriptedAI;
-
-    bool IsHound() const { return me->GetEntry() == NPC_DREADHOUND; }
 
     void InitializeAI() override
     {
@@ -1194,6 +1231,24 @@ struct go_portal_to_karazhan : public GameObjectAI
     }
 };
 
+// 1190 - the ship leaves. The scene brings its own ship and the captain's voice, and says "Fade" as that ship starts to move:
+// the moored one, which conditions hide under the scene's aura, goes then
+class scene_rogue_set_sail : public SceneScript
+{
+public:
+    scene_rogue_set_sail() : SceneScript("scene_rogue_set_sail") { }
+
+    void OnSceneTriggerEvent(Player* player, uint32 /*sceneInstanceID*/, SceneTemplate const* /*sceneTemplate*/, std::string const& triggerName) override
+    {
+        if (triggerName != "Fade")
+            return;
+
+        if (Creature* tethys = player->FindNearestCreature(NPC_TETHYS_BOOTY_BAY, 100.0f))
+            tethys->AI()->Talk(SAY_TETHYS_SET_SAIL, player);
+        player->UpdateObjectVisibility(true);
+    }
+};
+
 // 202180 - Set Sail: the scene of the ship that leaves. However it ends, the way goes on
 class spell_rogue_set_sail_scene : public AuraScript
 {
@@ -1329,6 +1384,8 @@ void AddSC_instance_dreadblades()
     using namespace Dreadblades;
     new instance_dreadblades();
     RegisterCreatureAI(npc_tethys_booty_bay);
+    RegisterCreatureAI(npc_corsair_gangway);
+    new scene_rogue_set_sail();
     RegisterCreatureAI(npc_tethys_beach);
     RegisterCreatureAI(npc_tethys_ship);
     RegisterCreatureAI(npc_tethys_leaving);
