@@ -704,7 +704,8 @@ private:
 };
 
 // 102191 Dreadhound, 102192 Dread Sharpshooter, 102194 Dread Crewman, 102227 Dread Harpooner, 102252 Dread Lookout, 102305 Dreadguard:
-// one in three has something to say about a rogue nearby (LegionCore), a lookout and a guard shout when they see one
+// one hound in three sniffs a rogue nearby (LegionCore), a guard speaks when something stealthed has just caught their attention (in the
+// Wowhead recording a rogue passes some fifteen of them in silence), a lookout and a dreadguard shout when they see one
 struct npc_dread_fleet_crew : public WaitingAI
 {
     npc_dread_fleet_crew(Creature* creature) : WaitingAI(creature, 20.0f), _shouts(creature->GetEntry() == NPC_DREAD_LOOKOUT || creature->GetEntry() == NPC_DREADGUARD) { }
@@ -718,11 +719,15 @@ struct npc_dread_fleet_crew : public WaitingAI
     }
 
 protected:
-    bool CanNotice(Player* /*player*/) override { return !_shouts && me->IsAlive() && !me->IsInCombat() && !me->HasReactState(REACT_PASSIVE); }
+    bool CanNotice(Player* /*player*/) override
+    {
+        return !_shouts && me->IsAlive() && !me->IsInCombat() && !me->HasReactState(REACT_PASSIVE)
+            && (IsHound() || me->HasUnitState(UNIT_STATE_DISTRACTED));
+    }
 
     void Notice(Player* /*player*/) override
     {
-        if (roll_chance_i(33))
+        if (!IsHound() || roll_chance_i(33))
             Talk(SAY_CREW);
     }
 
@@ -762,6 +767,8 @@ protected:
 struct npc_degauza_bomb : public ScriptedAI
 {
     using ScriptedAI::ScriptedAI;
+
+    bool IsHound() const { return me->GetEntry() == NPC_DREADHOUND; }
 
     void InitializeAI() override
     {
