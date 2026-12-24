@@ -2131,6 +2131,11 @@ bool Creature::CanStartAttack(Unit const* who, bool force) const
     if (who->GetTypeId() == TYPEID_UNIT && who->GetCreatureType() == CREATURE_TYPE_NON_COMBAT_PET)
         return false;
 
+    // A player on the way to another place of this map stands at the old one until his client is ready: one who releases
+    // his spirit where that revives him would wake up among those who killed him
+    if (Player const* player = who->ToPlayer(); player && player->IsBeingTeleportedNear())
+        return false;
+
     if (!CanFly() && (GetDistanceZ(who) > CREATURE_Z_ATTACK_RANGE + m_CombatDistance))
         //|| who->IsControlledByPlayer() && who->IsFlying()))
         // we cannot check flying for other creatures, too much map/vmap calculation
