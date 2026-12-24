@@ -257,10 +257,10 @@ enum TheFallenLionData
 
     NPC_HEAR_LEADERS_MOURNING_CREDIT        = 100454,
 
+    ITEM_LETTER_TO_ANDUIN                   = 132251,
+
     // 120 s; marks a player who has heard the court mourn, so entering again does not start it over
     SPELL_PLAYER_HEARD_LEADERS_MOURNING     = 200102,
-    // Takes the letter (132251) and marks the player with SPELL_PLAYER_LISTENING_TO_LEADERS
-    SPELL_LEADERS_CONVERSATION              = 197794,
     SPELL_PLAYER_LISTENING_TO_LEADERS       = 202552,
     // Counts the letter and removes SPELL_PLAYER_LISTENING_TO_LEADERS
     SPELL_LISTEN_TO_KING_ANDUIN_CREDIT      = 198244,
@@ -966,12 +966,10 @@ struct npc_the_fallen_lion_anduin : public ScriptedAI
         if (!IsListeningToKingAnduin(player) || player->HasAura(SPELL_PLAYER_LISTENING_TO_LEADERS))
             return true;
 
-        player->CastSpell(player, SPELL_LEADERS_CONVERSATION, true);
-        if (Aura* listening = player->GetAura(SPELL_PLAYER_LISTENING_TO_LEADERS))
-        {
-            listening->SetMaxDuration(LeadersCouncilMarkDuration.count());
-            listening->SetDuration(LeadersCouncilMarkDuration.count());
-        }
+        // What retail's spell for it (197794) does, but for the mark, which it would leave on for good
+        player->DestroyItemCount(ITEM_LETTER_TO_ANDUIN, 1, true);
+        player->CastSpell(player, SPELL_PLAYER_LISTENING_TO_LEADERS, CastSpellExtraArgs(TRIGGERED_FULL_MASK)
+            .AddSpellMod(SPELLVALUE_DURATION, LeadersCouncilMarkDuration.count()));
 
         player->m_Events.AddEventAtOffset([player]
         {
