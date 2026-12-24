@@ -13624,6 +13624,11 @@ void Player::OnGossipSelect(WorldObject* source, uint32 gossipListId, uint32 men
 //            else
 //                Guild::SendCommandResult(GetSession(), GUILD_COMMAND_VIEW_TAB, ERR_GUILD_PLAYER_NOT_IN_GUILD);
 //            break;
+        case GossipOptionNpc::AdventureMap:
+            PlayerTalkClass->SendCloseGossip();
+            if (_classHall && source->IsCreature() && source->ToCreature()->HasNpcFlag2(UNIT_NPC_FLAG_2_GARRISON_MISSION_NPC))
+                _classHall->GetMissions().OpenNpc(guid);
+            break;
         case GossipOptionNpc::SpellClick:
             if (Unit* sourceUnit = source->ToUnit())
                 sourceUnit->HandleSpellClick(this);
