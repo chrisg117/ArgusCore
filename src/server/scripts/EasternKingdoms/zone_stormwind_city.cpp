@@ -209,20 +209,20 @@ enum DemonsAmongUsData
 
     OBJECTIVE_LEARN_WHAT_JACE_KNOWS         = 285798,
 
-    NPC_ANDUIN_WRYNN_USUAL                  = 107574,
+    NPC_JACE_DARKWEAVER_STANDING            = 100675,
 
     // The Fallen Lion's reward: the aura lasts as long as the Jace it summons
     SPELL_SUMMON_JACE_DARKWEAVER            = 200891,
 
-    SAY_JACE_URGENT_NEWS                    = 0,
     SAY_JACE_SAY_THE_WORD                   = 1,
     SAY_JACE_THE_ENEMY_IS_AMONG_US          = 2,
-    SAY_ANDUIN_HEAR_THE_DEMON_HUNTER        = 0,
 
-    EVENT_JACE_URGENT_NEWS                  = 1,
-    EVENT_ANDUIN_HEARS_THE_DEMON_HUNTER,
-    EVENT_JACE_ARRIVAL_ENDS
+    CONVERSATION_ILLIDARI_AMONG_US          = 3053,
+
+    EVENT_JACE_ARRIVAL_ENDS                 = 1
 };
+
+static constexpr Position JaceInFrontOfTheThrone = { -8369.80f, 240.32f, 155.39f, 5.39f };
 
 static bool HasObjectiveDoneInLog(Player const* player, uint32 questId, uint32 objectiveId)
 {
@@ -258,6 +258,14 @@ enum TheFallenLionData
 
     NPC_HEAR_LEADERS_MOURNING_CREDIT        = 100454,
 
+    NPC_JAINA_PROUDMOORE_COURT              = 100428,
+    NPC_ANDUIN_WRYNN_COURT                  = 100429,
+    NPC_MURADIN_BRONZEBEARD_COURT           = 100454,
+    NPC_MALFURION_STORMRAGE_COURT           = 100457,
+    NPC_TYRANDE_WHISPERWIND_COURT           = 100458,
+    NPC_PROPHET_VELEN_COURT                 = 100460,
+    NPC_GELBIN_MEKKATORQUE_COURT            = 100471,
+
     ITEM_LETTER_TO_ANDUIN                   = 132251,
 
     // 120 s; marks a player who has heard the court mourn, so entering again does not start it over
@@ -265,6 +273,10 @@ enum TheFallenLionData
     SPELL_PLAYER_LISTENING_TO_LEADERS       = 202552,
     // Counts the letter and removes SPELL_PLAYER_LISTENING_TO_LEADERS
     SPELL_LISTEN_TO_KING_ANDUIN_CREDIT      = 198244,
+
+    // Jaina's leave
+    SPELL_COSMETIC_TELEPORT                 = 199497,
+    SPELL_INVISIBLE_MAN_TRANSFORM           = 187027,
 
     CONVERSATION_GENN_SEND_OFF              = 782,
     CONVERSATION_LEADERS_COUNCIL            = 787,
@@ -298,6 +310,30 @@ static bool IsListeningToKingAnduin(Player const* player)
 {
     return player->GetQuestStatus(QUEST_THE_FALLEN_LION) == QUEST_STATUS_INCOMPLETE
         && !player->IsQuestObjectiveComplete(QUEST_THE_FALLEN_LION, OBJECTIVE_LISTEN_TO_KING_ANDUIN);
+}
+
+static constexpr float CourtSearchRange = 60.0f;
+
+// The one everybody sees, or the player's own
+static Creature* FindInCourt(Player const* player, uint32 entry, bool personal)
+{
+    FindCreatureOptions options;
+    options.CreatureId = entry;
+    if (personal)
+        options.PrivateObjectOwnerGuid = player->GetGUID();
+    else
+        options.IgnorePrivateObjects = true;
+    return player->FindNearestCreatureWithOptions(CourtSearchRange, options);
+}
+
+// Only this player sees the leader move: a copy of their own takes the place of the one everybody sees
+static Creature* SummonPersonalLeader(Player* player, uint32 entry, Milliseconds duration)
+{
+    if (Creature* previous = FindInCourt(player, entry, true))
+        previous->DespawnOrUnsummon();
+
+    Creature* leader = FindInCourt(player, entry, false);
+    return leader ? leader->SummonPersonalClone(leader->GetPosition(), TEMPSUMMON_TIMED_DESPAWN, duration, 0, 0, player) : nullptr;
 }
 
 static void StartFallenLionCourt(Player* player)
@@ -413,9 +449,9 @@ private:
     Milliseconds _lookTimer;
 };
 
-// 101858, 100675 - Jace Darkweaver (Demons Among Us): the first is the one The Fallen Lion's reward summons, who tells
-// Anduin why he came; the second stands in his place when he is gone, for the player who has not yet taken the quest or
-// given the word. Either offers the quest, and the player's word reveals the enemy.
+// 101858, 100675 - Jace Darkweaver (Demons Among Us): the first is the one The Fallen Lion's reward summons, who runs up
+// to the throne; the second then stands in his place, for the player who has not yet taken the quest or given the word.
+// Either offers the quest, and the player's word reveals the enemy.
 struct npc_demons_among_us_jace : public ScriptedAI
 {
     npc_demons_among_us_jace(Creature* creature) : ScriptedAI(creature) { }
@@ -427,9 +463,9 @@ struct npc_demons_among_us_jace : public ScriptedAI
             return;
 
         _summonerGuid = player->GetGUID();
-        _events.ScheduleEvent(EVENT_JACE_URGENT_NEWS, 1s);
-        _events.ScheduleEvent(EVENT_ANDUIN_HEARS_THE_DEMON_HUNTER, 4s);
-        _events.ScheduleEvent(EVENT_JACE_ARRIVAL_ENDS, 17s);
+        me->GetMotionMaster()->MovePoint(0, JaceInFrontOfTheThrone, true, JaceInFrontOfTheThrone.GetOrientation(), {},
+            MovementWalkRunSpeedSelectionMode::ForceRun);
+        _events.ScheduleEvent(EVENT_JACE_ARRIVAL_ENDS, 3700ms);
     }
 
     void OnQuestAccept(Player* player, Quest const* quest) override
@@ -458,19 +494,13 @@ struct npc_demons_among_us_jace : public ScriptedAI
         {
             switch (eventId)
             {
-                case EVENT_JACE_URGENT_NEWS:
-                    Talk(SAY_JACE_URGENT_NEWS, ObjectAccessor::GetPlayer(*me, _summonerGuid));
-                    break;
-                case EVENT_ANDUIN_HEARS_THE_DEMON_HUNTER:
-                    if (Creature* anduin = me->FindNearestCreature(NPC_ANDUIN_WRYNN_USUAL, 60.0f))
-                        anduin->AI()->Talk(SAY_ANDUIN_HEAR_THE_DEMON_HUNTER, ObjectAccessor::GetPlayer(*me, _summonerGuid));
-                    break;
                 case EVENT_JACE_ARRIVAL_ENDS:
                     // The standing Jace waits for the aura to end, and the player would not see him until they next moved
                     if (Player* player = ObjectAccessor::GetPlayer(*me, _summonerGuid))
                     {
                         player->RemoveAurasDueToSpell(SPELL_SUMMON_JACE_DARKWEAVER);
                         player->UpdateObjectVisibility(false);
+                        ReceiveJace(player);
                     }
                     me->DespawnOrUnsummon();
                     break;
@@ -481,6 +511,41 @@ struct npc_demons_among_us_jace : public ScriptedAI
     }
 
 private:
+    // Malfurion and Tyrande turn to him; then the two speak, he gives his news and Anduin answers
+    static void ReceiveJace(Player* player)
+    {
+        for (uint32 entry : { NPC_MALFURION_STORMRAGE_COURT, NPC_TYRANDE_WHISPERWIND_COURT })
+        {
+            if (Creature* leader = SummonPersonalLeader(player, entry, 30s))
+            {
+                leader->m_Events.AddEventAtOffset([leader]
+                {
+                    leader->SetFacingTo(leader->GetAbsoluteAngle(JaceInFrontOfTheThrone));
+                }, 1900ms);
+            }
+        }
+
+        player->m_Events.AddEventAtOffset([player]
+        {
+            Creature* malfurion = FindInCourt(player, NPC_MALFURION_STORMRAGE_COURT, true);
+            Creature* tyrande = FindInCourt(player, NPC_TYRANDE_WHISPERWIND_COURT, true);
+            Creature* jace = FindInCourt(player, NPC_JACE_DARKWEAVER_STANDING, false);
+            Creature* anduin = FindInCourt(player, NPC_ANDUIN_WRYNN_COURT, false);
+            if (!malfurion || !tyrande || !jace || !anduin)
+                return;
+
+            Conversation* conversation = Conversation::CreateConversation(CONVERSATION_ILLIDARI_AMONG_US, player, *player, player->GetGUID(), nullptr, false);
+            if (!conversation)
+                return;
+
+            conversation->AddActor(0, 0, malfurion->GetGUID());
+            conversation->AddActor(0, 1, tyrande->GetGUID());
+            conversation->AddActor(0, 2, jace->GetGUID());
+            conversation->AddActor(0, 3, anduin->GetGUID());
+            conversation->Start();
+        }, 2400ms);
+    }
+
     EventMap _events;
     ObjectGuid _summonerGuid;
 };
@@ -1008,6 +1073,96 @@ private:
     ObjectGuid _riderGuid;
 };
 
+// The leaders who come up to the throne for the council and go back to their places after it, each at their own time from
+// the letter on
+struct CouncilWalk
+{
+    uint32 Entry;
+    Milliseconds ComeDelay;
+    std::vector<Position> Come;
+    Milliseconds GoDelay;
+    std::vector<Position> Go;
+};
+
+static std::array<CouncilWalk, 5> const CouncilWalks =
+{{
+    { NPC_MURADIN_BRONZEBEARD_COURT, 100ms,
+        { { -8366.08f, 246.88f, 155.35f }, { -8363.65f, 243.80f, 155.34f }, { -8362.45f, 240.85f, 155.79f }, { -8361.26f, 238.44f, 156.19f, 4.54f } },
+        89700ms,
+        { { -8361.56f, 239.38f, 156.29f }, { -8363.31f, 241.88f, 155.79f }, { -8366.56f, 246.88f, 155.39f }, { -8367.85f, 248.81f, 155.39f, 3.40f } } },
+    { NPC_MALFURION_STORMRAGE_COURT, 100ms,
+        { { -8377.92f, 237.40f, 155.35f }, { -8376.52f, 235.33f, 155.34f }, { -8373.96f, 233.00f, 155.33f }, { -8371.34f, 231.40f, 155.98f }, { -8369.73f, 230.90f, 156.22f, 0.12f } },
+        91s,
+        { { -8371.76f, 233.29f, 156.06f }, { -8372.76f, 234.54f, 155.81f }, { -8374.26f, 236.04f, 155.39f }, { -8377.78f, 239.68f, 155.39f, 1.08f } } },
+    { NPC_GELBIN_MEKKATORQUE_COURT, 100ms,
+        { { -8375.64f, 240.37f, 155.39f }, { -8373.12f, 239.75f, 155.39f }, { -8369.44f, 240.91f, 155.39f }, { -8366.19f, 240.40f, 156.03f }, { -8364.19f, 238.90f, 156.28f }, { -8363.94f, 238.38f, 156.17f, 4.73f } },
+        93400ms,
+        { { -8364.16f, 238.79f, 156.28f }, { -8369.16f, 240.04f, 155.60f }, { -8379.39f, 242.20f, 155.39f, 0.62f } } },
+    { NPC_TYRANDE_WHISPERWIND_COURT, 1600ms,
+        { { -8373.45f, 237.04f, 155.39f }, { -8371.62f, 236.10f, 155.78f }, { -8370.62f, 235.60f, 156.03f }, { -8368.80f, 234.17f, 156.17f, 5.73f } },
+        89700ms,
+        { { -8371.12f, 236.62f, 156.03f }, { -8372.12f, 237.12f, 155.78f }, { -8374.95f, 239.58f, 155.39f, 1.54f } } },
+    { NPC_PROPHET_VELEN_COURT, 2800ms,
+        { { -8366.13f, 244.35f, 155.43f }, { -8364.13f, 241.85f, 155.75f }, { -8362.63f, 239.85f, 156.25f }, { -8360.88f, 237.60f, 156.75f }, { -8360.70f, 234.33f, 156.99f, 2.86f } },
+        94600ms,
+        { { -8361.54f, 235.69f, 157.00f }, { -8362.30f, 236.90f, 156.76f }, { -8363.08f, 238.16f, 156.20f }, { -8364.57f, 240.55f, 155.91f }, { -8365.11f, 241.42f, 155.43f }, { -8367.56f, 245.36f, 155.39f, 2.90f } } }
+}};
+
+static constexpr Milliseconds CouncilCopiesDuration = 105s;
+static constexpr Milliseconds JainaTeleportDelay = 89700ms;
+static constexpr Milliseconds JainaGoneDelay = 92200ms;
+
+static void WalkPath(Creature* creature, std::vector<Position> const& points)
+{
+    creature->GetMotionMaster()->LaunchMoveSpline([creature, &points](Movement::MoveSplineInit& init)
+    {
+        Movement::PointsArray path;
+        path.emplace_back(creature->GetPositionX(), creature->GetPositionY(), creature->GetPositionZ());
+        for (Position const& point : points)
+            path.emplace_back(point.GetPositionX(), point.GetPositionY(), point.GetPositionZ());
+        init.MovebyPath(path);
+        init.SetWalk(true);
+        init.SetFacing(points.back().GetOrientation());
+    });
+}
+
+static void GatherCouncil(Player* player)
+{
+    for (CouncilWalk const& walk : CouncilWalks)
+    {
+        Creature* leader = SummonPersonalLeader(player, walk.Entry, CouncilCopiesDuration);
+        if (!leader)
+            continue;
+
+        leader->m_Events.AddEventAtOffset([leader, &walk] { WalkPath(leader, walk.Come); }, walk.ComeDelay);
+        leader->m_Events.AddEventAtOffset([leader, &walk] { WalkPath(leader, walk.Go); }, walk.GoDelay);
+    }
+
+    // The one everybody sees is hidden from the player once the council has counted
+    if (Creature* jaina = SummonPersonalLeader(player, NPC_JAINA_PROUDMOORE_COURT, CouncilCopiesDuration))
+    {
+        jaina->m_Events.AddEventAtOffset([jaina] { jaina->CastSpell(jaina, SPELL_COSMETIC_TELEPORT, false); }, JainaTeleportDelay);
+        jaina->m_Events.AddEventAtOffset([jaina] { jaina->CastSpell(jaina, SPELL_INVISIBLE_MAN_TRANSFORM, true); }, JainaGoneDelay);
+    }
+}
+
+static void StartCouncil(Player* player)
+{
+    Conversation* conversation = Conversation::CreateConversation(CONVERSATION_LEADERS_COUNCIL, player, *player, player->GetGUID(), nullptr, false);
+    if (!conversation)
+        return;
+
+    // Those who speak are the player's own
+    uint32 actorIdx = 1;
+    for (uint32 entry : { NPC_PROPHET_VELEN_COURT, NPC_TYRANDE_WHISPERWIND_COURT, NPC_JAINA_PROUDMOORE_COURT })
+    {
+        if (Creature* leader = FindInCourt(player, entry, true))
+            conversation->AddActor(0, actorIdx, leader->GetGUID());
+        ++actorIdx;
+    }
+    conversation->Start();
+}
+
 // 100429 - Anduin Wrynn (The Fallen Lion): giving him Varian's letter starts the council
 struct npc_the_fallen_lion_anduin : public ScriptedAI
 {
@@ -1027,10 +1182,11 @@ struct npc_the_fallen_lion_anduin : public ScriptedAI
         player->CastSpell(player, SPELL_PLAYER_LISTENING_TO_LEADERS, CastSpellExtraArgs(TRIGGERED_FULL_MASK)
             .AddSpellMod(SPELLVALUE_DURATION, LeadersCouncilMarkDuration.count()));
 
+        GatherCouncil(player);
         player->m_Events.AddEventAtOffset([player]
         {
             if (IsListeningToKingAnduin(player))
-                Conversation::CreateConversation(CONVERSATION_LEADERS_COUNCIL, player, *player, player->GetGUID());
+                StartCouncil(player);
         }, LeadersCouncilDelay);
         return true;
     }
