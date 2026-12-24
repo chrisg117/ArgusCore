@@ -40,6 +40,7 @@
 #include "ObjectAccessor.h"
 #include "QuestDef.h"
 #include "ScriptMgr.h"
+#include "SceneMgr.h"
 #include "ScriptedCreature.h"
 #include "ScriptedGossip.h"
 #include "SpellAuraEffects.h"
@@ -154,6 +155,16 @@ enum Misc
     SPELL_BLOODSAIL_BOMBARDMENT         = 201856,
     SPELL_BLOODSAIL_BOMBARDMENT_LAST    = 201907, // a shot at the giant each half second
     SPELL_SPOTTED                       = 201935,
+    SPELL_EARTHQUAKE                    = 202113, // the temple shakes under the guns
+    SPELL_FALLING_DEBRIS                = 202066,
+
+    SOUND_CURRENT_SINKS                 = 38548,
+    ANIM_KIT_CURRENT_SINKS              = 7503,
+
+    SUMMON_GROUP_FALLING_DEBRIS         = 0,
+    SUMMON_GROUP_EARTHQUAKE             = 1,
+
+    SCENE_THE_DREADBLADES               = 1189,
     SPELL_BRACKISH_CHANNEL              = 201893,
     SPELL_CALL_OF_THE_DEEP              = 201896,
     SPELL_TORRENT                       = 201992,
@@ -234,10 +245,11 @@ Position const CorsairOnTheRamp     = { -1200.68f, 5822.54f, 10.81f, 1.85f };
 Position const CorsairOnTheShore    = { -1193.33f, 5828.64f, 5.50f, 1.41f };
 Position const DeGauzaBesideTheGiant = { -1141.28f, 6110.18f, 43.83f };
 Position const DreadbladesPlace     = { -1353.04f, 6307.06f, 8.60f, 1.99f };
-Position const TethysLeaving        = { -1169.81f, 6130.16f, 49.72f, 3.01f };
-Position const CorsairLeaving1      = { -1167.68f, 6112.83f, 50.97f, 2.59f };
-Position const CorsairLeaving2      = { -1162.16f, 6124.12f, 53.38f, 2.87f };
-Position const GryphonPlace         = { -1177.02f, 6124.60f, 44.78f, 2.78f };
+Position const DreadbladesScenePlace = { -1353.6f, 6309.25f, 8.61f, 5.17106f };
+Position const TethysLeaving        = { -1169.82f, 6130.16f, 48.73f, 3.01f };
+Position const CorsairLeaving1      = { -1167.69f, 6112.84f, 49.97f, 2.59f };
+Position const CorsairLeaving2      = { -1162.15f, 6124.12f, 52.39f, 2.87f };
+Position const GryphonPlace         = { -1177.02f, 6124.61f, 43.78f, 2.78f };
 
 // The ways of the gryphons, retail's
 std::vector<Position> const GryphonWay =
@@ -366,6 +378,7 @@ public:
                     if (GameObject* wall = instance->GetGameObject(_seaWall))
                         wall->SetGoState(GO_STATE_ACTIVE);
                     _scheduler.Schedule(4s, [this](TaskContext) { RogueHears(CONVERSATION_NO_EQUAL); });
+                    ShellTheTemple();
                     break;
                 case DATA_DEPTHS_REACHED:
                     _credits.Credit(STEP_INTO_THE_DEPTHS, { EVENT_DEPTHS_REACHED });
@@ -381,8 +394,13 @@ public:
                     PlaceDreadblades();
                     break;
                 case DATA_DREADBLADES_CLAIMED:
-                    _credits.Credit(STEP_CLAIMING_THE_PRIZE, { EVENT_ELIZA_DEFEATED, EVENT_DREADBLADES_CLAIMED });
-                    CallTheGryphon();
+                    // Once the scene of the blades has played
+                    _scheduler.Schedule(9200ms, [this](TaskContext)
+                    {
+                        _credits.Credit(STEP_CLAIMING_THE_PRIZE, { EVENT_ELIZA_DEFEATED, EVENT_DREADBLADES_CLAIMED });
+                        CallTheGryphon();
+                        RogueHears(CONVERSATION_GET_OUTTA_THERE);
+                    });
                     break;
                 case DATA_MINE_HIT:
                     RogueHears(CONVERSATION_LAND_MINES);
@@ -445,6 +463,32 @@ public:
             _scheduler.Schedule(26s, [this](TaskContext) { Act(NPC_BRINEBEARD, ACTION_ATTACK); });
         }
 
+        // From here to the end the ship's guns shake the temple, and its ceiling comes down in 74 places, in each every 12 to 17 s
+        void ShellTheTemple()
+        {
+            std::list<TempSummon*> quakes;
+            instance->SummonCreatureGroup(SUMMON_GROUP_EARTHQUAKE, &quakes);
+            for (TempSummon* quake : quakes)
+                CastAgainAndAgain(quake, SPELL_EARTHQUAKE, 500ms, 15800ms, 15800ms);
+
+            std::list<TempSummon*> debris;
+            instance->SummonCreatureGroup(SUMMON_GROUP_FALLING_DEBRIS, &debris);
+            for (TempSummon* stone : debris)
+                CastAgainAndAgain(stone, SPELL_FALLING_DEBRIS, randtime(5700ms, 20s), 12100ms, 17s);
+        }
+
+        void CastAgainAndAgain(Creature const* caster, uint32 spell, Milliseconds first, Milliseconds min, Milliseconds max)
+        {
+            _scheduler.Schedule(first, [this, guid = caster->GetGUID(), spell, min, max](TaskContext context)
+            {
+                Creature* creature = instance->GetCreature(guid);
+                if (!creature)
+                    return;
+                creature->CastSpell(creature, spell);
+                context.Repeat(min, max);
+            });
+        }
+
         void PlaceDreadblades()
         {
             _scheduler.Schedule(2s, [this](TaskContext)
@@ -486,8 +530,6 @@ public:
             instance->SummonCreature(NPC_CORSAIR_LEAVING_1, CorsairLeaving1);
             instance->SummonCreature(NPC_CORSAIR_LEAVING_2, CorsairLeaving2);
             instance->SummonCreature(NPC_BLOODSAIL_GRYPHON, GryphonPlace);
-            // Once the scene of the blades has played
-            _scheduler.Schedule(9s, [this](TaskContext) { RogueHears(CONVERSATION_GET_OUTTA_THERE); });
         }
 
         void RogueHears(uint32 conversationId) const
@@ -709,6 +751,12 @@ struct npc_tethys_leaving : public WaitingAI
 {
     npc_tethys_leaving(Creature* creature) : WaitingAI(creature, 30.0f) { }
 
+    void InitializeAI() override
+    {
+        me->SetDisableGravity(true);
+        WaitingAI::InitializeAI();
+    }
+
     void DoAction(int32 action) override
     {
         if (action != ACTION_FLY_AWAY)
@@ -728,6 +776,12 @@ protected:
 struct npc_corsair_leaving : public ScriptedAI
 {
     using ScriptedAI::ScriptedAI;
+
+    void InitializeAI() override
+    {
+        me->SetDisableGravity(true);
+        ScriptedAI::InitializeAI();
+    }
 
     void DoAction(int32 action) override
     {
@@ -1069,7 +1123,7 @@ private:
     bool _inTheirSights = false;
 };
 
-// 102300 - Raging Current: turns once in 20 s with its Torrent (LegionCore) and lasts as long as one of the three Squallshapers
+// 102300 - Raging Current: turns once in 40 s with its Torrent, and sinks away once the last of the three Squallshapers is dead (retail)
 struct npc_raging_current : public ScriptedAI
 {
     using ScriptedAI::ScriptedAI;
@@ -1083,35 +1137,38 @@ struct npc_raging_current : public ScriptedAI
     void JustAppeared() override
     {
         DoCastSelf(SPELL_TORRENT, true);
-        _scheduler.Schedule(1s, [this](TaskContext context)
+        _scheduler.Schedule(1s, [this](TaskContext)
         {
-            me->GetMotionMaster()->MoveRotate(0, ROTATE_DIRECTION_RIGHT, 20s);
-            context.Repeat(20s);
+            me->GetMotionMaster()->MoveRotate(0, ROTATE_DIRECTION_RIGHT, {}, float(2 * M_PI) / 40.0f);
         });
         _scheduler.Schedule(5s, [this](TaskContext context)
         {
             if (me->FindNearestCreature(NPC_DREAD_SQUALLSHAPER, 60.0f))
                 context.Repeat(1s);
             else
-                me->KillSelf();
+                Sink();
         });
     }
 
     void EnterEvadeMode(EvadeReason /*why*/) override { }
 
-    void JustDied(Unit* /*killer*/) override
+    void UpdateAI(uint32 diff) override
     {
+        _scheduler.Update(diff);
+    }
+
+private:
+    void Sink()
+    {
+        me->GetMotionMaster()->Clear();
+        me->RemoveAllAuras();
+        me->PlayDirectSound(SOUND_CURRENT_SINKS);
+        me->SetAIAnimKitId(ANIM_KIT_CURRENT_SINKS);
+        me->DespawnOrUnsummon(6500ms);
         if (InstanceScript* instance = me->GetInstanceScript())
             instance->SetData(DATA_CURRENT_BROKEN, 1);
     }
 
-    void UpdateAI(uint32 diff) override
-    {
-        if (me->IsAlive())
-            _scheduler.Update(diff);
-    }
-
-private:
     TaskScheduler _scheduler;
 };
 
@@ -1257,15 +1314,55 @@ struct go_the_dreadblades : public GameObjectAI
             return true;
 
         _taken = true;
+        // What 232684 does on retail. The scene plays round this one place
+        player->NearTeleportTo(DreadbladesScenePlace);
         player->CastSpell(player, SPELL_THE_DREADBLADES, true);
         if (InstanceScript* instance = me->GetInstanceScript())
             instance->SetData(DATA_DREADBLADES_CLAIMED, 1);
-        me->DespawnOrUnsummon();
+        me->DespawnOrUnsummon(9200ms);
         return true;
     }
 
 private:
     bool _taken = false;
+};
+
+// 202040 - The Dreadblades. By itself the scene would play where the core still has the player, who is only just being moved
+class spell_rogue_the_dreadblades_scene : public AuraScript
+{
+    void HandleApply(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/)
+    {
+        PreventDefaultAction();
+
+        if (Player* player = GetTarget()->ToPlayer())
+        {
+            player->SetControlled(true, UNIT_STATE_ROOT);
+            player->GetSceneMgr().PlayScene(SCENE_THE_DREADBLADES, &DreadbladesScenePlace);
+        }
+    }
+
+    void HandleRemove(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/)
+    {
+        GetTarget()->SetControlled(false, UNIT_STATE_ROOT);
+    }
+
+    void Register() override
+    {
+        OnEffectApply += AuraEffectApplyFn(spell_rogue_the_dreadblades_scene::HandleApply, EFFECT_0, SPELL_AURA_PLAY_SCENE, AURA_EFFECT_HANDLE_REAL);
+        AfterEffectRemove += AuraEffectRemoveFn(spell_rogue_the_dreadblades_scene::HandleRemove, EFFECT_0, SPELL_AURA_PLAY_SCENE, AURA_EFFECT_HANDLE_REAL);
+    }
+};
+
+// 102352 - Bloodsail Gryphon, the one to click. A condition hides it from its rider
+struct npc_bloodsail_gryphon : public ScriptedAI
+{
+    using ScriptedAI::ScriptedAI;
+
+    void InitializeAI() override
+    {
+        me->SetReactState(REACT_PASSIVE);
+        me->SetDisableGravity(true);
+    }
 };
 
 // 102354 - Bloodsail Gryphon, the one the click summons
@@ -1286,7 +1383,10 @@ struct npc_bloodsail_gryphon_ridden : public ScriptedAI
         {
             Player* rider = ObjectAccessor::GetPlayer(*me, _rider);
             if (rider && rider->IsAlive() && me->GetVehicleKit())
+            {
+                rider->UpdateObjectVisibility(true);
                 rider->CastSpell(me, VEHICLE_SPELL_RIDE_HARDCODED, true);
+            }
             else
                 me->DespawnOrUnsummon();
         });
@@ -1320,7 +1420,10 @@ struct npc_bloodsail_gryphon_ridden : public ScriptedAI
         _scheduler.CancelAll();
         if (Player* rider = passenger->ToPlayer())
             if (rider->IsAlive() && !rider->IsBeingTeleported())
+            {
+                rider->UpdateObjectVisibility(true);
                 rider->NearTeleportTo(GryphonPlace);
+            }
         me->DespawnOrUnsummon();
     }
 
@@ -1569,10 +1672,12 @@ void AddSC_instance_dreadblades()
     RegisterCreatureAI(npc_raging_current);
     RegisterCreatureAI(npc_dread_squallshaper);
     RegisterCreatureAI(npc_dread_admiral_eliza);
+    RegisterCreatureAI(npc_bloodsail_gryphon);
     RegisterCreatureAI(npc_bloodsail_gryphon_ridden);
     RegisterGameObjectAI(go_the_dreadblades);
     RegisterGameObjectAI(go_portal_to_karazhan);
     RegisterSpellScript(spell_rogue_set_sail_scene);
+    RegisterSpellScript(spell_rogue_the_dreadblades_scene);
     RegisterSpellScript(spell_rogue_set_sail);
     RegisterSpellScript(spell_degauza_bomb);
     RegisterSpellScript(spell_dreadblades_land_mine);
