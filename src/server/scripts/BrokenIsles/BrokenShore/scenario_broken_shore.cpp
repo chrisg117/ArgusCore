@@ -190,6 +190,9 @@ static constexpr float VarianConfrontDistance = 15.0f;
 static constexpr uint32 VarianConfrontWait = 20;
 static constexpr float GuldanForcesSpacing = 3.5f;
 
+// Where Gul'dan is spawned, over the pool
+Position const GuldanPoolPosition = { 1537.4f, 1743.3f, 53.0f, 2.7f };
+
 // Where Gul'dan stands before the tomb, and how far from it he may be without being put there
 Position const GuldanTombPosition = { 1660.2f, 1655.8f, 79.3f, 2.2f };
 static constexpr float GuldanTombDistance = 60.0f;
@@ -1444,6 +1447,7 @@ public:
         {
             // Gul'dan is on his way here from the pool unless something held him up
             instance->LoadGrid(GuldanTombPosition.GetPositionX(), GuldanTombPosition.GetPositionY());
+            instance->LoadGrid(GuldanPoolPosition.GetPositionX(), GuldanPoolPosition.GetPositionY());
             instance->SpawnGroupSpawn(SPAWN_GROUP_STOP_GULDAN, true);
             if (Creature* guldan = GetCreature(DATA_GULDAN))
                 if (guldan->GetExactDist2d(GuldanTombPosition) > GuldanTombDistance)
@@ -1818,9 +1822,9 @@ struct npc_captain_angelica_broken_shore : public ScriptedAI
         if (player->GetQuestStatus(QUEST_THE_BATTLE_FOR_BROKEN_SHORE) != QUEST_STATUS_INCOMPLETE)
             return true;
 
-        // TODO: the ship ride to the Broken Shore; for now players are placed on the beach.
-        player->KilledMonsterCredit(NPC_CAPTAIN_ANGELICA);
-        player->TeleportTo(sWorldSafeLocsStore.AssertEntry(WORLD_SAFE_LOC_ALLIANCE_BEACH));
+        // TODO: the ship ride to the Broken Shore. For now players see the movie that ends it, and are then on the
+        // beach.
+        player->SendMovieStart(MOVIE_BROKEN_SHORE_ALLIANCE_LANDING);
         return true;
     }
 };
@@ -2207,22 +2211,28 @@ private:
 
 // When the cinematic that ends the scenario is over for a player, or the player has skipped it, they are
 // taken out of the scenario to the gunship over Stormwind Harbor
-class player_broken_shore_finale : public PlayerScript
+class player_broken_shore_movies : public PlayerScript
 {
 public:
-    player_broken_shore_finale() : PlayerScript("player_broken_shore_finale") { }
+    player_broken_shore_movies() : PlayerScript("player_broken_shore_movies") { }
 
     void OnMovieComplete(Player* player, uint32 movieId) override
     {
         if (movieId == MOVIE_BROKEN_SHORE_ALLIANCE && player->GetMapId() == MAP_BROKEN_SHORE_SCENARIO)
             TakeToTheGunship(player);
+
+        if (movieId == MOVIE_BROKEN_SHORE_ALLIANCE_LANDING && player->GetQuestStatus(QUEST_THE_BATTLE_FOR_BROKEN_SHORE) == QUEST_STATUS_INCOMPLETE)
+        {
+            player->KilledMonsterCredit(NPC_CAPTAIN_ANGELICA);
+            player->TeleportTo(sWorldSafeLocsStore.AssertEntry(WORLD_SAFE_LOC_ALLIANCE_BEACH));
+        }
     }
 };
 
 void AddSC_scenario_broken_shore()
 {
     new instance_broken_shore_scenario();
-    new player_broken_shore_finale();
+    new player_broken_shore_movies();
     new scene_broken_shore_alliance_stage_2();
     new scene_broken_shore_alliance_stage_3();
     RegisterCreatureAI(npc_captain_angelica_broken_shore);

@@ -347,6 +347,7 @@ enum BrokenShoreConversations
 // Movie.db2
 enum BrokenShoreMovies
 {
+    MOVIE_BROKEN_SHORE_ALLIANCE_LANDING = 486, // the ship reaches the beach
     MOVIE_BROKEN_SHORE_ALLIANCE         = 487 // what "Broken Shore Complete" plays
 };
 
