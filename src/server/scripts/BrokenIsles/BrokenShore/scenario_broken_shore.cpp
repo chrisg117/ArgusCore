@@ -71,6 +71,9 @@ static constexpr Milliseconds HellfireCannonsDelay = 2s;
 static constexpr Milliseconds HilltopTalkDelay = 5s;
 static constexpr Milliseconds LeadersGoOnDelay = 9s;
 
+// Where the Command Ship that fires the Hellfire Cannons is spawned
+Position const CommandShipPosition = { 1075.8f, 2291.6f, 150.1f, 0.0f };
+
 // A leader who is farther than this from where the others are by then has been held up and is put there
 static constexpr float LeaderLostDistance = 40.0f;
 
@@ -160,7 +163,7 @@ static constexpr Milliseconds LegionByeTime = 2s;
 // The Mo'arg Painbringers come out of the portal one after the other: where, how long one lies dead, and how long
 // after that the next comes
 Position const PainbringerPosition = { 1254.5f, 2438.9f, 47.1f, 2.95f };
-static constexpr Milliseconds PainbringerCorpseTime = 4s;
+static constexpr Seconds PainbringerCorpseTime = 4s;
 static constexpr Milliseconds PainbringerNextDelay = 1500ms;
 
 // How close to Gul'dan a player dies
@@ -1038,6 +1041,8 @@ public:
 
                 _scheduler.Schedule(HellfireCannonsDelay, TASK_GROUP_FIND_VARIAN, [this](TaskContext /*context*/)
                 {
+                    // It is seen from the hilltop, from where nothing has loaded the place it is at
+                    instance->LoadGrid(CommandShipPosition.GetPositionX(), CommandShipPosition.GetPositionY());
                     instance->SpawnGroupSpawn(SPAWN_GROUP_COMMAND_SHIP, true);
                 });
                 StartConversationLater(HilltopTalkDelay, TASK_GROUP_FIND_VARIAN, CONVERSATION_ON_THE_HILLTOP);
@@ -1066,8 +1071,7 @@ public:
             instance->LoadGrid(PainbringerPosition.GetPositionX(), PainbringerPosition.GetPositionY());
             if (TempSummon* painbringer = instance->SummonCreature(NPC_MOARG_PAINBRINGER_PORTAL, PainbringerPosition))
             {
-                painbringer->SetTempSummonType(TEMPSUMMON_CORPSE_TIMED_DESPAWN);
-                painbringer->SetCorpseDelay(uint32(PainbringerCorpseTime.count()));
+                painbringer->SetCorpseDelay(uint32(PainbringerCorpseTime.count()), true);
                 painbringer->setActive(true);
                 painbringer->CastSpell(painbringer, SPELL_PORTAL_SPAWNED_DEMON_VISUAL, true);
                 painbringer->SetWalk(false);
