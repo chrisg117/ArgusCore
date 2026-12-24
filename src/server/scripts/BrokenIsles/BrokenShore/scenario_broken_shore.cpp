@@ -71,6 +71,9 @@ static constexpr Milliseconds HellfireCannonsDelay = 2s;
 static constexpr Milliseconds HilltopTalkDelay = 5s;
 static constexpr Milliseconds LeadersGoOnDelay = 9s;
 
+// Where players are when the ship has landed: on its wreck, at the south end of the beach
+Position const LandingPosition = { 441.2f, 2023.75f, 4.44f, 0.46f };
+
 // Where the Command Ship that fires the Hellfire Cannons is spawned
 Position const CommandShipPosition = { 1075.8f, 2291.6f, 150.1f, 0.0f };
 
@@ -2231,7 +2234,7 @@ public:
         if (movieId == MOVIE_BROKEN_SHORE_ALLIANCE_LANDING && player->GetQuestStatus(QUEST_THE_BATTLE_FOR_BROKEN_SHORE) == QUEST_STATUS_INCOMPLETE)
         {
             player->KilledMonsterCredit(NPC_CAPTAIN_ANGELICA);
-            player->TeleportTo(sWorldSafeLocsStore.AssertEntry(WORLD_SAFE_LOC_ALLIANCE_BEACH));
+            player->TeleportTo(WorldLocation(MAP_BROKEN_SHORE_SCENARIO, LandingPosition));
         }
     }
 };
