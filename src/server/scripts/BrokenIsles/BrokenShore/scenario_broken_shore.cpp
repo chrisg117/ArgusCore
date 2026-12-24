@@ -143,6 +143,9 @@ static constexpr Milliseconds GuldanLeavesDelay = 3600ms;
 // How far from a Legion Cage the Argent Dawnbringer inside it is at most
 static constexpr float LegionCageDistance = 3.0f;
 
+// How far from the cage the freed Argent Dawnbringer goes first, towards the player who opened it
+static constexpr float LegionCageExitDistance = 5.0f;
+
 // How near to where the forces gather before the gate of the Black City Varian has to be for the talk
 // there to start
 static constexpr float VarianAtTheGateDistance = 14.0f;
@@ -2097,7 +2100,7 @@ struct go_broken_shore_legion_cage : public GameObjectAI
 {
     go_broken_shore_legion_cage(GameObject* go) : GameObjectAI(go) { }
 
-    bool OnGossipHello(Player* /*player*/) override
+    bool OnGossipHello(Player* player) override
     {
         std::vector<Creature*> dawnbringers;
         me->GetCreatureListWithEntryInGrid(dawnbringers, NPC_ARGENT_DAWNBRINGER_1, LegionCageDistance);
@@ -2110,6 +2113,13 @@ struct go_broken_shore_legion_cage : public GameObjectAI
                 continue;
 
             dawnbringer->AI()->DoAction(ACTION_DAWNBRINGER_FREED);
+
+            float angle = me->GetAbsoluteAngle(player);
+            float x = me->GetPositionX() + LegionCageExitDistance * std::cos(angle);
+            float y = me->GetPositionY() + LegionCageExitDistance * std::sin(angle);
+            dawnbringer->SetWalk(false);
+            dawnbringer->GetMotionMaster()->MovePoint(0, x, y, dawnbringer->GetMapHeight(x, y, player->GetPositionZ() + 3.0f), false);
+
             me->SetFlag(GO_FLAG_NOT_SELECTABLE);
             if (InstanceScript* instance = me->GetInstanceScript())
                 instance->SetData(DATA_DAWNBRINGER_FREED, 1);

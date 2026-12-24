@@ -741,12 +741,15 @@ private:
     uint32 _yellTimer;
 };
 
+// How long an Argent Dawnbringer who has been freed takes to get out of the cage
+static constexpr uint32 LeaveCageTime = 1500;
+
 // 94223, 97502 - Argent Dawnbringer
 // Caged in the Black City. One that a player frees joins the Alliance's forces and fights the city's demons with
 // them.
 struct npc_broken_shore_argent_dawnbringer : public npc_broken_shore_alliance_soldier
 {
-    npc_broken_shore_argent_dawnbringer(Creature* creature) : npc_broken_shore_alliance_soldier(creature), _freed(false) { }
+    npc_broken_shore_argent_dawnbringer(Creature* creature) : npc_broken_shore_alliance_soldier(creature), _freed(false), _leaveCageTimer(0) { }
 
     void DoAction(int32 action) override
     {
@@ -754,18 +757,29 @@ struct npc_broken_shore_argent_dawnbringer : public npc_broken_shore_alliance_so
             return;
 
         _freed = true;
+        _leaveCageTimer = LeaveCageTime;
         me->SetImmuneToAll(false);
         DoCastSelf(SPELL_CHARM_RESCUE, true);
     }
 
+    // There is no way out of the cage that the core can find, so nothing keeps the prisoner from the straight one
+    void AttackStart(Unit* who) override
+    {
+        if (!_leaveCageTimer)
+            npc_broken_shore_alliance_soldier::AttackStart(who);
+    }
+
     void UpdateAI(uint32 diff) override
     {
-        if (_freed)
+        _leaveCageTimer -= std::min(_leaveCageTimer, diff);
+
+        if (_freed && !_leaveCageTimer)
             npc_broken_shore_alliance_soldier::UpdateAI(diff);
     }
 
 private:
     bool _freed;
+    uint32 _leaveCageTimer;
 };
 
 void AddSC_broken_shore_alliance_forces()
