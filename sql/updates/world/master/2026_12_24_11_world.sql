@@ -192,7 +192,7 @@ INSERT INTO `waypoint_path_node` (`PathId`, `NodeId`, `PositionX`, `PositionY`, 
 (14600408, 2, 1124.0, 2471.1, 36.6, NULL, 0);
 
 -- The demons' portal, a little higher than it was, and the Shielded Anchors
-UPDATE `gameobject` SET `position_x`=1241.1, `position_y`=2442.2, `position_z`=56.2, `orientation`=3.0015, `rotation2`=0.998, `rotation3`=0.07 WHERE `guid`=14600409;
+UPDATE `gameobject` SET `position_x`=1241.1, `position_y`=2442.2, `position_z`=56.2, `orientation`=3.0015, `rotation2`=0.997549, `rotation3`=0.069969 WHERE `guid`=14600409;
 UPDATE `creature` SET `position_x`=1241.1, `position_y`=2442.2, `position_z`=56.2 WHERE `guid`=14600409;
 
 -- What the Mo'arg Painbringers and Dread Commander Arganoth's Felblaze Infernal do in a fight

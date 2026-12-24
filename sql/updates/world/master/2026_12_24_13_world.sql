@@ -19,7 +19,7 @@ INSERT INTO `conversation_actors` (`ConversationId`, `ConversationActorId`, `Con
 (1788, 48139, 14601400, 1, 0, 0, 0, 0, 0), -- Lady Sylvanas Windrunner
 (1788, 48365, 14600600, 2, 0, 0, 0, 0, 0), -- Highlord Tirion Fordring
 (1788, 52369, 14600601, 3, 0, 0, 0, 0, 0), -- Gul'dan
-(1794, 48116, 0, 0, 0, 0, 0, 0, 0), -- 
+(1794, 48116, 14601401, 0, 0, 0, 0, 0, 0), -- Thrall
 (1794, 47538, 14601100, 1, 0, 0, 0, 0, 0), -- Lady Jaina Proudmoore
 (1794, 52369, 14600601, 2, 0, 0, 0, 0, 0), -- Gul'dan
 (3581, 47730, 14600300, 0, 0, 0, 0, 0, 0), -- King Varian Wrynn
@@ -470,5 +470,5 @@ INSERT INTO `spawn_group` (`groupId`, `spawnType`, `spawnId`) VALUES
 (14607, 0, 14600701);
 
 -- Jaina's bridges of ice
-UPDATE `gameobject` SET `position_x`=1420.85, `position_y`=2107.47, `position_z`=21.66, `orientation`=1.8736, `rotation2`=0.8039, `rotation3`=0.5948 WHERE `guid` IN (14600600, 14600601);
-UPDATE `gameobject` SET `position_x`=1536.26, `position_y`=1776.98, `position_z`=37.26, `orientation`=2.0332, `rotation2`=0.8504, `rotation3`=0.5262 WHERE `guid` IN (14600800, 14600801);
+UPDATE `gameobject` SET `position_x`=1420.85, `position_y`=2107.47, `position_z`=21.66, `orientation`=1.8736, `rotation2`=0.803883, `rotation3`=0.594787 WHERE `guid` IN (14600600, 14600601);
+UPDATE `gameobject` SET `position_x`=1536.26, `position_y`=1776.98, `position_z`=37.26, `orientation`=2.0332, `rotation2`=0.850372, `rotation3`=0.526182 WHERE `guid` IN (14600800, 14600801);

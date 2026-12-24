@@ -259,9 +259,9 @@ INSERT INTO `spawn_group` (`groupId`, `spawnType`, `spawnId`) VALUES
 (14601, 0, 14600150);
 
 -- The spires themselves
-UPDATE `gameobject` SET `position_x`=504.8, `position_y`=2156.3, `position_z`=4.3, `orientation`=4.4, `rotation2`=-0.815, `rotation3`=0.579 WHERE `guid`=14600140;
-UPDATE `gameobject` SET `position_x`=558.2, `position_y`=2117.9, `position_z`=5.8, `orientation`=3.7, `rotation2`=-0.961, `rotation3`=0.275 WHERE `guid`=14600141;
-UPDATE `gameobject` SET `position_x`=581.1, `position_y`=2052.9, `position_z`=5.0, `orientation`=3.1335, `rotation2`=-1, `rotation3`=0.004 WHERE `guid`=14600142;
+UPDATE `gameobject` SET `position_x`=504.8, `position_y`=2156.3, `position_z`=4.3, `orientation`=4.4, `rotation2`=-0.815218, `rotation3`=0.579155 WHERE `guid`=14600140;
+UPDATE `gameobject` SET `position_x`=558.2, `position_y`=2117.9, `position_z`=5.8, `orientation`=3.7, `rotation2`=-0.961411, `rotation3`=0.275118 WHERE `guid`=14600141;
+UPDATE `gameobject` SET `position_x`=581.1, `position_y`=2052.9, `position_z`=5.0, `orientation`=3.1335, `rotation2`=-0.999992, `rotation3`=0.004 WHERE `guid`=14600142;
 
 -- What the Felstalker Dreadhounds and the Fel Lords do in a fight. The sniff has one cast of each lord, so how
 -- often they cast is taken from the lords of the Black City.
@@ -490,12 +490,12 @@ INSERT INTO `smart_scripts` (`entryorguid`, `source_type`, `id`, `link`, `Diffic
 DELETE FROM `gameobject` WHERE `guid` BETWEEN 14600160 AND 14600165;
 DELETE FROM `spawn_group` WHERE `spawnType`=1 AND `spawnId` BETWEEN 14600160 AND 14600165;
 INSERT INTO `gameobject` (`guid`, `id`, `map`, `zoneId`, `areaId`, `spawnDifficulties`, `position_x`, `position_y`, `position_z`, `orientation`, `rotation0`, `rotation1`, `rotation2`, `rotation3`, `spawntimesecs`, `animprogress`, `state`, `VerifiedBuild`) VALUES
-(14600160, 251604, 1460, 7534, 8290, '12', 440.5, 2024.9, -0.8, 5.185, 0, 0, -0.522, 0.853, 7200, 255, 1, 0), -- Alliance Battleship
-(14600161, 251426, 1460, 7534, 8290, '12', 430.8, 2039.1, 10.6, 0, 0.017, 0.009, 0, 1, 7200, 255, 1, 0), -- Fel Fire
-(14600162, 251426, 1460, 7534, 8290, '12', 435.4, 2040.3, 4.8, 0, 0.017, 0.009, 0, 1, 7200, 255, 1, 0), -- Fel Fire
-(14600163, 251426, 1460, 7534, 8290, '12', 445.4, 2011.1, 6.5, 0, 0.017, 0.009, 0, 1, 7200, 255, 1, 0), -- Fel Fire
-(14600164, 251426, 1460, 7534, 8290, '12', 455.5, 1994.8, 10.4, 0, 0.017, 0.009, 0, 1, 7200, 255, 1, 0), -- Fel Fire
-(14600165, 251426, 1460, 7534, 8290, '12', 457.7, 2012.8, 5, 0, 0.017, 0.009, 0, 1, 7200, 255, 1, 0); -- Fel Fire
+(14600160, 251604, 1460, 7534, 8290, '12', 440.5, 2024.9, -0.8, 5.185, 0.0, 0.0, -0.521976, 0.85296, 7200, 255, 1, 0), -- Alliance Battleship
+(14600161, 251426, 1460, 7534, 8290, '12', 430.8, 2039.1, 10.6, 0, 0.016997, 0.008998, 0.0, 0.999815, 7200, 255, 1, 0), -- Fel Fire
+(14600162, 251426, 1460, 7534, 8290, '12', 435.4, 2040.3, 4.8, 0, 0.016997, 0.008998, 0.0, 0.999815, 7200, 255, 1, 0), -- Fel Fire
+(14600163, 251426, 1460, 7534, 8290, '12', 445.4, 2011.1, 6.5, 0, 0.016997, 0.008998, 0.0, 0.999815, 7200, 255, 1, 0), -- Fel Fire
+(14600164, 251426, 1460, 7534, 8290, '12', 455.5, 1994.8, 10.4, 0, 0.016997, 0.008998, 0.0, 0.999815, 7200, 255, 1, 0), -- Fel Fire
+(14600165, 251426, 1460, 7534, 8290, '12', 457.7, 2012.8, 5, 0, 0.016997, 0.008998, 0.0, 0.999815, 7200, 255, 1, 0); -- Fel Fire
 
 INSERT INTO `spawn_group` (`groupId`, `spawnType`, `spawnId`) VALUES
 (14618, 1, 14600160),
