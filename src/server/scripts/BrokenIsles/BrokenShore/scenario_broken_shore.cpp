@@ -316,17 +316,17 @@ static constexpr Milliseconds GuldanChargeDelay = 28s;
 // starts while it is on its way
 static constexpr float LegionAdvanceDistance = 12.0f;
 
-// Where a player is taken when the cinematic is over: the deck of the Skyfire over Stormwind Harbor. The
+// Where a player is taken when the cinematic is over: the deck of the gunship over Stormwind Harbor. The
 // place is where the spell after "Broken Shore Complete" (208514) teleports to. The client has that spell's
 // effect and not the spell itself, so the core does not know it and the script does what it would.
-WorldLocation const SkyfireDeckLocation(0, -8400.18f, 1383.11f, 135.12f, 2.36f);
+WorldLocation const GunshipDeckLocation(0, -8400.18f, 1383.11f, 135.12f, 4.68f);
 
 // How long after a player has come back into a scenario that has ended they are taken there
-static constexpr Seconds SkyfireReturnDelay = 2s;
+static constexpr Seconds GunshipReturnDelay = 2s;
 
-static void TakeToTheSkyfire(Player* player)
+static void TakeToTheGunship(Player* player)
 {
-    player->TeleportTo(SkyfireDeckLocation);
+    player->TeleportTo(GunshipDeckLocation);
 }
 
 // Which row of Gul'dan's demons is being fought
@@ -2075,7 +2075,7 @@ public:
 
         // The scenario ends for each player as Blizzard's spell for it has it end: with the credit for the
         // quest and the cinematic of Varian's fall, which can be skipped. When the cinematic is over for a
-        // player, they are taken to the Skyfire (player_broken_shore_finale). The spell does nothing for the
+        // player, they are taken to the gunship (player_broken_shore_finale). The spell does nothing for the
         // dead, so they are raised first.
         void CompleteScenario()
         {
@@ -2094,16 +2094,16 @@ public:
         }
 
         // A player who comes back when the scenario has ended, as one does who left the game during the
-        // cinematic, is taken to the Skyfire as well
+        // cinematic, is taken to the gunship as well
         void OnPlayerEnter(Player* player) override
         {
             if (!_scenarioCompleted)
                 return;
 
-            _scheduler.Schedule(SkyfireReturnDelay, [this, guid = player->GetGUID()](TaskContext /*context*/)
+            _scheduler.Schedule(GunshipReturnDelay, [this, guid = player->GetGUID()](TaskContext /*context*/)
             {
                 if (Player* returned = ObjectAccessor::GetPlayer(instance, guid))
-                    TakeToTheSkyfire(returned);
+                    TakeToTheGunship(returned);
             });
         }
 
@@ -2546,7 +2546,7 @@ private:
 };
 
 // When the cinematic that ends the scenario is over for a player, or the player has skipped it, they are
-// taken out of the scenario to the Skyfire over Stormwind Harbor
+// taken out of the scenario to the gunship over Stormwind Harbor
 class player_broken_shore_finale : public PlayerScript
 {
 public:
@@ -2555,7 +2555,7 @@ public:
     void OnMovieComplete(Player* player, uint32 movieId) override
     {
         if (movieId == MOVIE_BROKEN_SHORE_ALLIANCE && player->GetMapId() == MAP_BROKEN_SHORE_SCENARIO)
-            TakeToTheSkyfire(player);
+            TakeToTheGunship(player);
     }
 };
 
