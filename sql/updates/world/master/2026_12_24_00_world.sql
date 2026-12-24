@@ -1,0 +1,23 @@
+-- The recruits' tent on Stormwind's docks (phase 6666): Matthew Deyling stood there silent. As in a retail sniff (12.1.7.71586),
+-- Bloodrose and Esmund Brightshield conjure one demon illusion after another and he tells the recruits about each
+-- (npc_matthew_deyling). The lines are the client's (7.3.5 broadcast_text); every one of the ten demons has its own.
+UPDATE `creature_template` SET `ScriptName` = 'npc_matthew_deyling' WHERE `entry` = 108203;
+
+DELETE FROM `creature_text` WHERE `CreatureID` = 108203;
+INSERT INTO `creature_text` (`CreatureID`, `GroupID`, `ID`, `Text`, `Type`, `Language`, `Probability`, `Emote`, `Duration`, `Sound`, `SoundPlayType`, `BroadcastTextId`, `TextRange`, `comment`) VALUES
+(108203, 0, 0, 'The felguard, front-line forces of the Legion. Almost always seen with heavy, two-handed weaponry. They are slow to strike, but hit quite hard, and are more agile than they look.', 12, 0, 100, 603, 0, 0, 0, 113781, 0, 'Matthew Deyling - Felguard'),
+(108203, 1, 0, 'The wrathguard, elite warriors of the Legion''s front lines. Often seen wielding two weapons with equal measure, avoid letting them get the upper hand in swordplay, lest you face a rain of blows from which you will not emerge.', 12, 0, 100, 603, 0, 0, 0, 113765, 0, 'Matthew Deyling - Wrathguard'),
+(108203, 2, 0, 'We have only recently learned of this variant of the felhound, which we are calling the "felstalker." Faster and more coordinated than their brethren, they are often seen hunting in packs and utilizing a crude form of pack communication. Avoid their bites, as they are laced with all sorts of foul magics.', 12, 0, 100, 603, 0, 0, 0, 113763, 0, 'Matthew Deyling - Felstalker'),
+(108203, 3, 0, 'The felhound, a quick, wiry beast often seen in large packs. Each hound has two tendrils, ending in a sucker of sorts. Should they latch on to you, they will drain your power and, eventually, your life. Hit them before they hit you.', 12, 0, 100, 603, 0, 0, 0, 113762, 0, 'Matthew Deyling - Felhound'),
+(108203, 4, 0, 'The doomguard, commanders of the front-line forces. An excellent target of opportunity that will cripple the enemy''s line. Be wary of fire magics and dark curses, as well as their capable strikes in melee.', 12, 0, 100, 603, 0, 0, 0, 113714, 0, 'Matthew Deyling - Doomguard'),
+(108203, 5, 0, 'The pit lord is a massive, terrifying behemoth, don''t expect to face one with much less than an army and come out alive. Capable of rending a man in two with a single glaive swing, and burning half of a squad to a crisp with fel energy, they are a threat at any distance.', 12, 0, 100, 603, 0, 0, 0, 113674, 0, 'Matthew Deyling - Pit Lord'),
+(108203, 6, 0, 'The dreadlord, perhaps most insidious of all of the Legion forces. Capable of bending minds to their will, they will turn half of your army against you before you''ve even seen one. Take note of their shadowy magics and control over carrion insects, and steel yourself against their frightening illusions.', 12, 0, 100, 603, 0, 0, 0, 113672, 0, 'Matthew Deyling - Dreadlord'),
+(108203, 7, 0, 'The dreaded infernal, siege weapon of the Legion. Expect these brutes to be hammering down your defenses with blazing fists made of fel fire and stone. They will often arrive on the battlefield as meteors launched from afar, then unfurl themselves to cause further devastation.', 12, 0, 100, 603, 0, 0, 0, 113671, 0, 'Matthew Deyling - Infernal'),
+(108203, 8, 0, 'We don''t yet know much about this new breed of demon that we have taken to calling the "imp mother." Limited reports indicate that her stomach may operate as a kind of portal from which imps emerge. Use caution, we''re not sure what you''re up against here.', 12, 0, 100, 603, 0, 0, 0, 113670, 0, 'Matthew Deyling - Imp Mother'),
+(108203, 9, 0, 'A new breed of felguard, the fel lord towers over his lesser minions and often wields a massive, yet slow, weapon. Should you find yourself facing one alone, I would suggest a tactical retreat.', 12, 0, 100, 603, 0, 0, 0, 113669, 0, 'Matthew Deyling - Fel Lord'),
+(108203, 10, 0, 'Next illusion, please.', 12, 0, 100, 603, 0, 0, 0, 113814, 0, 'Matthew Deyling - calls for the next demon'),
+(108203, 10, 1, 'Show them the next demon.', 12, 0, 100, 603, 0, 0, 0, 113815, 0, 'Matthew Deyling - calls for the next demon'),
+(108203, 10, 2, 'Next demon.', 12, 0, 100, 603, 0, 0, 0, 113816, 0, 'Matthew Deyling - calls for the next demon');
+
+-- The illusions look hostile and nobody can fight them, as the Doomguard's and the Dreadlord's templates already had it
+UPDATE `creature_template` SET `faction` = 16, `unit_flags` = 768, `unit_flags2` = 2048, `unit_flags3` = 16777216 WHERE `entry` IN (108241, 108292, 108294, 108295, 108296, 108297, 108298, 108299, 108300, 108301);

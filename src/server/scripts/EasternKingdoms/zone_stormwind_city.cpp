@@ -20,6 +20,7 @@
 #include "Conversation.h"
 #include "ConversationAI.h"
 #include "CreatureAIImpl.h"
+#include "GameTime.h"
 #include "MotionMaster.h"
 #include "MoveSplineInit.h"
 #include "ObjectAccessor.h"
@@ -30,6 +31,7 @@
 #include "ScriptedGossip.h"
 #include "Spell.h"
 #include "SpellScript.h"
+#include "TaskScheduler.h"
 #include "TemporarySummon.h"
 #include "Vehicle.h"
 
@@ -207,20 +209,20 @@ enum DemonsAmongUsData
 
     OBJECTIVE_LEARN_WHAT_JACE_KNOWS         = 285798,
 
-    NPC_ANDUIN_WRYNN_USUAL                  = 107574,
+    NPC_JACE_DARKWEAVER_STANDING            = 100675,
 
     // The Fallen Lion's reward: the aura lasts as long as the Jace it summons
     SPELL_SUMMON_JACE_DARKWEAVER            = 200891,
 
-    SAY_JACE_URGENT_NEWS                    = 0,
     SAY_JACE_SAY_THE_WORD                   = 1,
     SAY_JACE_THE_ENEMY_IS_AMONG_US          = 2,
-    SAY_ANDUIN_HEAR_THE_DEMON_HUNTER        = 0,
 
-    EVENT_JACE_URGENT_NEWS                  = 1,
-    EVENT_ANDUIN_HEARS_THE_DEMON_HUNTER,
-    EVENT_JACE_ARRIVAL_ENDS
+    CONVERSATION_ILLIDARI_AMONG_US          = 3053,
+
+    EVENT_JACE_ARRIVAL_ENDS                 = 1
 };
+
+static constexpr Position JaceInFrontOfTheThrone = { -8369.80f, 240.32f, 155.39f, 5.39f };
 
 static bool HasObjectiveDoneInLog(Player const* player, uint32 questId, uint32 objectiveId)
 {
@@ -245,8 +247,9 @@ static void RevealFelbladeAssassins(Creature* revealer, Player* player)
     }
 }
 
-// The Fallen Lion, after the Broken Shore: Genn sends the player off from the Skybreaker; in the throne room the court
-// mourns Varian, then holds council, and listening to its end delivers Varian's letter
+// The Fallen Lion, after the Broken Shore: Genn sends the player off from the gunship; in the throne room the court
+// mourns Varian, and when the player gives Anduin the letter it holds council. The conversations, their timing and the
+// flight are those of a retail sniff (12.1.7.71586), checked against the 7.3.5 client data.
 enum TheFallenLionData
 {
     QUEST_THE_FALLEN_LION                   = 40517,
@@ -255,18 +258,34 @@ enum TheFallenLionData
 
     NPC_HEAR_LEADERS_MOURNING_CREDIT        = 100454,
 
+    NPC_JAINA_PROUDMOORE_COURT              = 100428,
+    NPC_ANDUIN_WRYNN_COURT                  = 100429,
+    NPC_MURADIN_BRONZEBEARD_COURT           = 100454,
+    NPC_MALFURION_STORMRAGE_COURT           = 100457,
+    NPC_TYRANDE_WHISPERWIND_COURT           = 100458,
+    NPC_PROPHET_VELEN_COURT                 = 100460,
+    NPC_GELBIN_MEKKATORQUE_COURT            = 100471,
+
     ITEM_LETTER_TO_ANDUIN                   = 132251,
 
-    // 120 s; marks a player whose court scene is playing, so entering again does not start it twice
-    SPELL_PLAYER_LISTENING_TO_LEADERS       = 200102,
+    // 120 s; marks a player who has heard the court mourn, so entering again does not start it over
+    SPELL_PLAYER_HEARD_LEADERS_MOURNING     = 200102,
+    SPELL_PLAYER_LISTENING_TO_LEADERS       = 202552,
+    // Counts the letter and removes SPELL_PLAYER_LISTENING_TO_LEADERS
     SPELL_LISTEN_TO_KING_ANDUIN_CREDIT      = 198244,
 
+    // Jaina's leave
+    SPELL_COSMETIC_TELEPORT                 = 199497,
+    SPELL_INVISIBLE_MAN_TRANSFORM           = 187027,
+
+    CONVERSATION_GENN_SEND_OFF              = 782,
+    CONVERSATION_LEADERS_COUNCIL            = 787,
     CONVERSATION_LEADERS_MOURNING           = 926,
-    // Custom ids: no spell names the retail ones
-    CONVERSATION_LEADERS_COUNCIL            = 1519001,
-    CONVERSATION_GENN_SEND_OFF              = 1519002,
-    CONVERSATION_TESS_AND_CROWLEY_RAGE      = 1519003,
-    CONVERSATION_TESS_AND_CROWLEY_THE_KEEP  = 1519004,
+    CONVERSATION_TESS_AND_CROWLEY_RAGE      = 1076,
+    CONVERSATION_TESS_AND_CROWLEY_THE_KEEP  = 1077,
+    CONVERSATION_TESS_AND_CROWLEY_VENGEANCE = 3042,
+
+    GOSSIP_MENU_LETTER_TO_ANDUIN            = 19075,
 
     // The optional-looking "Ride a gryphon to Stormwind Keep" has no optional flag, and the letter's objective is
     // sequenced after it: the ride is part of the quest
@@ -278,13 +297,14 @@ enum TheFallenLionData
 
     POINT_GILNEAN_GRYPHON_THE_KEEP          = 1,
 
-    EVENT_GILNEAN_GRYPHON_TAKE_OFF          = 1,
-    EVENT_TESS_AND_CROWLEY_RAGE,
-    EVENT_TESS_AND_CROWLEY_THE_KEEP
+    EVENT_GILNEAN_GRYPHON_TAKE_OFF          = 1
 };
 
-// The council begins as Falstad, the last of the mourners, speaks (the retail chat log has both in the same second)
-static constexpr Milliseconds LeadersCouncilDelay = 13s;
+// From the letter to the first line of the council, and from there to the credit
+static constexpr Milliseconds LeadersCouncilDelay = 3230ms;
+static constexpr Milliseconds LeadersCouncilCreditDelay = 91400ms;
+// The mark has no duration of its own: one left behind by a player who logs out during the council must run out
+static constexpr Milliseconds LeadersCouncilMarkDuration = 100s;
 
 static bool IsListeningToKingAnduin(Player const* player)
 {
@@ -292,12 +312,38 @@ static bool IsListeningToKingAnduin(Player const* player)
         && !player->IsQuestObjectiveComplete(QUEST_THE_FALLEN_LION, OBJECTIVE_LISTEN_TO_KING_ANDUIN);
 }
 
+static constexpr float CourtSearchRange = 60.0f;
+
+// The one everybody sees, or the player's own
+static Creature* FindInCourt(Player const* player, uint32 entry, bool personal)
+{
+    FindCreatureOptions options;
+    options.CreatureId = entry;
+    if (personal)
+        options.PrivateObjectOwnerGuid = player->GetGUID();
+    else
+        options.IgnorePrivateObjects = true;
+    return player->FindNearestCreatureWithOptions(CourtSearchRange, options);
+}
+
+// Only this player sees the leader move: a copy of their own takes the place of the one everybody sees
+static Creature* SummonPersonalLeader(Player* player, uint32 entry, Milliseconds duration)
+{
+    if (Creature* previous = FindInCourt(player, entry, true))
+        previous->DespawnOrUnsummon();
+
+    Creature* leader = FindInCourt(player, entry, false);
+    return leader ? leader->SummonPersonalClone(leader->GetPosition(), TEMPSUMMON_TIMED_DESPAWN, duration, 0, 0, player) : nullptr;
+}
+
 static void StartFallenLionCourt(Player* player)
 {
-    if (!IsListeningToKingAnduin(player) || player->HasAura(SPELL_PLAYER_LISTENING_TO_LEADERS))
+    if (!IsListeningToKingAnduin(player) || player->HasAura(SPELL_PLAYER_HEARD_LEADERS_MOURNING)
+        || player->HasAura(SPELL_PLAYER_LISTENING_TO_LEADERS))
         return;
 
-    player->CastSpell(player, SPELL_PLAYER_LISTENING_TO_LEADERS, true);
+    // Retail's spell for it (199400) would let everyone nearby hear it
+    player->CastSpell(player, SPELL_PLAYER_HEARD_LEADERS_MOURNING, true);
     Conversation::CreateConversation(CONVERSATION_LEADERS_MOURNING, player, *player, player->GetGUID());
 }
 
@@ -403,9 +449,9 @@ private:
     Milliseconds _lookTimer;
 };
 
-// 101858, 100675 - Jace Darkweaver (Demons Among Us): the first is the one The Fallen Lion's reward summons, who tells
-// Anduin why he came; the second stands in his place when he is gone, for the player who has not yet taken the quest or
-// given the word. Either offers the quest, and the player's word reveals the enemy.
+// 101858, 100675 - Jace Darkweaver (Demons Among Us): the first is the one The Fallen Lion's reward summons, who runs up
+// to the throne; the second then stands in his place, for the player who has not yet taken the quest or given the word.
+// Either offers the quest, and the player's word reveals the enemy.
 struct npc_demons_among_us_jace : public ScriptedAI
 {
     npc_demons_among_us_jace(Creature* creature) : ScriptedAI(creature) { }
@@ -417,9 +463,9 @@ struct npc_demons_among_us_jace : public ScriptedAI
             return;
 
         _summonerGuid = player->GetGUID();
-        _events.ScheduleEvent(EVENT_JACE_URGENT_NEWS, 1s);
-        _events.ScheduleEvent(EVENT_ANDUIN_HEARS_THE_DEMON_HUNTER, 4s);
-        _events.ScheduleEvent(EVENT_JACE_ARRIVAL_ENDS, 17s);
+        me->GetMotionMaster()->MovePoint(0, JaceInFrontOfTheThrone, true, JaceInFrontOfTheThrone.GetOrientation(), {},
+            MovementWalkRunSpeedSelectionMode::ForceRun);
+        _events.ScheduleEvent(EVENT_JACE_ARRIVAL_ENDS, 3700ms);
     }
 
     void OnQuestAccept(Player* player, Quest const* quest) override
@@ -448,19 +494,13 @@ struct npc_demons_among_us_jace : public ScriptedAI
         {
             switch (eventId)
             {
-                case EVENT_JACE_URGENT_NEWS:
-                    Talk(SAY_JACE_URGENT_NEWS, ObjectAccessor::GetPlayer(*me, _summonerGuid));
-                    break;
-                case EVENT_ANDUIN_HEARS_THE_DEMON_HUNTER:
-                    if (Creature* anduin = me->FindNearestCreature(NPC_ANDUIN_WRYNN_USUAL, 60.0f))
-                        anduin->AI()->Talk(SAY_ANDUIN_HEAR_THE_DEMON_HUNTER, ObjectAccessor::GetPlayer(*me, _summonerGuid));
-                    break;
                 case EVENT_JACE_ARRIVAL_ENDS:
                     // The standing Jace waits for the aura to end, and the player would not see him until they next moved
                     if (Player* player = ObjectAccessor::GetPlayer(*me, _summonerGuid))
                     {
                         player->RemoveAurasDueToSpell(SPELL_SUMMON_JACE_DARKWEAVER);
                         player->UpdateObjectVisibility(false);
+                        ReceiveJace(player);
                     }
                     me->DespawnOrUnsummon();
                     break;
@@ -471,6 +511,41 @@ struct npc_demons_among_us_jace : public ScriptedAI
     }
 
 private:
+    // Malfurion and Tyrande turn to him; then the two speak, he gives his news and Anduin answers
+    static void ReceiveJace(Player* player)
+    {
+        for (uint32 entry : { NPC_MALFURION_STORMRAGE_COURT, NPC_TYRANDE_WHISPERWIND_COURT })
+        {
+            if (Creature* leader = SummonPersonalLeader(player, entry, 30s))
+            {
+                leader->m_Events.AddEventAtOffset([leader]
+                {
+                    leader->SetFacingTo(leader->GetAbsoluteAngle(JaceInFrontOfTheThrone));
+                }, 1900ms);
+            }
+        }
+
+        player->m_Events.AddEventAtOffset([player]
+        {
+            Creature* malfurion = FindInCourt(player, NPC_MALFURION_STORMRAGE_COURT, true);
+            Creature* tyrande = FindInCourt(player, NPC_TYRANDE_WHISPERWIND_COURT, true);
+            Creature* jace = FindInCourt(player, NPC_JACE_DARKWEAVER_STANDING, false);
+            Creature* anduin = FindInCourt(player, NPC_ANDUIN_WRYNN_COURT, false);
+            if (!malfurion || !tyrande || !jace || !anduin)
+                return;
+
+            Conversation* conversation = Conversation::CreateConversation(CONVERSATION_ILLIDARI_AMONG_US, player, *player, player->GetGUID(), nullptr, false);
+            if (!conversation)
+                return;
+
+            conversation->AddActor(0, 0, malfurion->GetGUID());
+            conversation->AddActor(0, 1, tyrande->GetGUID());
+            conversation->AddActor(0, 2, jace->GetGUID());
+            conversation->AddActor(0, 3, anduin->GetGUID());
+            conversation->Start();
+        }, 2400ms);
+    }
+
     EventMap _events;
     ObjectGuid _summonerGuid;
 };
@@ -582,7 +657,162 @@ private:
     Milliseconds _countdown;
 };
 
-// 40517 - The Fallen Lion: Genn's send-off when the player takes it on the Skybreaker
+struct HarborSendOff
+{
+    uint32 Entry;
+    uint32 ConversationId;
+    float Range;
+};
+
+static constexpr std::array<HarborSendOff, 4> HarborSendOffs =
+{{
+    {  36799, 2482, 25.0f }, // Recruiter Burns
+    {  29712, 2552, 24.0f }, // Harbor Guard
+    { 108896, 2554, 17.0f }, // Commander Sharp
+    { 108916, 2553, 21.0f }  // Knight Dameron
+}};
+
+static constexpr Seconds HarborSendOffCooldown = 5min;
+
+// 36799, 29712, 108896, 108916 - the soldiers along the way to Knight Dameron's ship: each has a word for a player who is
+// done with To Be Prepared and walks by. The ranges are where the player was in a retail sniff (12.1.7.71586); that a
+// soldier does not repeat it for some minutes is a guess.
+struct npc_stormwind_harbor_send_off : public ScriptedAI
+{
+    npc_stormwind_harbor_send_off(Creature* creature) : ScriptedAI(creature) { }
+
+    void MoveInLineOfSight(Unit* who) override
+    {
+        if (Player* player = who->ToPlayer())
+            SendOff(player);
+
+        ScriptedAI::MoveInLineOfSight(who);
+    }
+
+private:
+    void SendOff(Player* player)
+    {
+        auto sendOff = std::find_if(HarborSendOffs.begin(), HarborSendOffs.end(), [this](HarborSendOff const& candidate) { return candidate.Entry == me->GetEntry(); });
+        if (sendOff == HarborSendOffs.end() || !me->IsWithinDist2d(player, sendOff->Range)
+            || player->GetQuestStatus(QUEST_TO_BE_PREPARED) != QUEST_STATUS_COMPLETE)
+            return;
+
+        TimePoint now = GameTime::Now();
+        std::erase_if(_sentOff, [now](auto const& entry) { return entry.second <= now; });
+        if (!_sentOff.try_emplace(player->GetGUID(), now + HarborSendOffCooldown).second)
+            return;
+
+        if (Conversation* conversation = Conversation::CreateConversation(sendOff->ConversationId, player, *player, player->GetGUID(), nullptr, false))
+        {
+            conversation->AddActor(0, 0, me->GetGUID());
+            conversation->Start();
+        }
+    }
+
+    std::unordered_map<ObjectGuid, TimePoint> _sentOff;
+};
+
+enum MatthewDeylingData
+{
+    NPC_ESMUND_BRIGHTSHIELD                 = 108204,
+    NPC_BLOODROSE                           = 108205,
+
+    SPELL_ARCANE_CHANNELING                 = 182938,
+    SPELL_DEMON_ILLUSION_SPAWN_COSMETIC     = 215026,
+    SPELL_ARCANE_CAST_OMNI                  = 215046,
+
+    // Groups 0 to 9 describe the demons of DemonIllusions, in its order
+    SAY_NEXT_DEMON                          = 10
+};
+
+static constexpr std::array<uint32, 10> DemonIllusions =
+{
+    108241, // Felguard
+    108292, // Wrathguard
+    108294, // Felstalker
+    108295, // Felhound
+    108296, // Doomguard
+    108297, // Pit Lord
+    108298, // Dreadlord
+    108299, // Infernal
+    108300, // Imp Mother
+    108301  // Fel Lord
+};
+
+static constexpr Position DemonIllusionPosition = { -8243.41f, 1236.58f, 5.31f, 3.15f };
+
+// 108203 - Matthew Deyling: tells the recruits in the harbor's tent about the Legion's demons. Bloodrose and Esmund
+// Brightshield conjure one illusion after another, in no order (the same demon can come twice running); he describes it
+// and calls for the next. The rhythm is a retail sniff's (12.1.7.71586).
+struct npc_matthew_deyling : public ScriptedAI
+{
+    npc_matthew_deyling(Creature* creature) : ScriptedAI(creature) { }
+
+    void JustAppeared() override
+    {
+        _scheduler.CancelAll();
+        _scheduler.Schedule(1s, [this](TaskContext /*context*/) { ShowDemon(); });
+        _scheduler.Schedule(1s, [this](TaskContext context)
+        {
+            // The illusion's change interrupts it
+            ForEachMage([](Creature* mage)
+            {
+                if (!mage->HasAura(SPELL_ARCANE_CHANNELING))
+                    mage->CastSpell(mage, SPELL_ARCANE_CHANNELING, false);
+            });
+            context.Repeat(2s);
+        });
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        _scheduler.Update(diff);
+    }
+
+private:
+    template <typename Action>
+    void ForEachMage(Action const& action)
+    {
+        for (uint32 entry : { NPC_ESMUND_BRIGHTSHIELD, NPC_BLOODROSE })
+            if (Creature* mage = me->FindNearestCreature(entry, 30.0f))
+                action(mage);
+    }
+
+    void ShowDemon()
+    {
+        uint32 demon = urand(0, DemonIllusions.size() - 1);
+        if (Creature* illusion = me->SummonCreature(DemonIllusions[demon], DemonIllusionPosition, TEMPSUMMON_TIMED_DESPAWN, 1min))
+        {
+            _illusionGuid = illusion->GetGUID();
+            illusion->SetReactState(REACT_PASSIVE);
+            illusion->CastSpell(illusion, SPELL_DEMON_ILLUSION_SPAWN_COSMETIC, true);
+        }
+        Talk(demon);
+
+        _scheduler.Schedule(20500ms, 21200ms, [this](TaskContext /*context*/)
+        {
+            Talk(SAY_NEXT_DEMON);
+            _scheduler.Schedule(3600ms, 4200ms, [this](TaskContext /*context*/) { HideDemon(); });
+        });
+    }
+
+    void HideDemon()
+    {
+        ForEachMage([](Creature* mage) { mage->CastSpell(mage, SPELL_ARCANE_CAST_OMNI, true); });
+        if (Creature* illusion = ObjectAccessor::GetCreature(*me, _illusionGuid))
+        {
+            illusion->CastSpell(illusion, SPELL_DEMON_ILLUSION_SPAWN_COSMETIC, true);
+            illusion->DespawnOrUnsummon(1500ms);
+        }
+
+        _scheduler.Schedule(2500ms, 6s, [this](TaskContext /*context*/) { ShowDemon(); });
+    }
+
+    TaskScheduler _scheduler;
+    ObjectGuid _illusionGuid;
+};
+
+// 40517 - The Fallen Lion: Genn's send-off when the player takes it on the gunship
 class quest_the_fallen_lion : public QuestScript
 {
 public:
@@ -595,131 +825,125 @@ public:
     }
 };
 
-// The ride from the Skyfire to Stormwind Keep: Wowhead's pins of the flying gryphon (101677), 22 yards over what lies
-// under each pin and the two after it (measured), from the deck down to the Keep's gate. Tess and Crowley fly 7 yards
-// to either side and land where Wowhead pins their gryphons at the Keep (101816, 101819).
-static constexpr std::array<Position, 32> GilneanGryphonFlightToTheKeep =
+// The ride from the gunship to Stormwind Keep, as sniffed: the three gryphons start from the same spot on the deck and
+// fly side by side; the player's lands at the Keep's gate, Tess and Crowley wait in the air and fly off to the northeast
+static constexpr std::array<Position, 19> GilneanGryphonFlightToTheKeep =
 {{
-    { -8382.7f, 1354.6f, 138.0f },
-    { -8387.3f, 1344.1f, 129.0f },
-    { -8387.3f, 1312.9f, 123.0f },
-    { -8387.3f, 1274.6f, 117.0f },
-    { -8389.7f, 1253.8f, 111.0f },
-    { -8396.6f, 1226.0f, 105.0f },
-    { -8405.9f, 1208.6f, 99.0f },
-    { -8417.5f, 1180.8f, 93.0f },
-    { -8426.7f, 1149.5f, 87.0f },
-    { -8433.7f, 1118.3f, 81.0f },
-    { -8438.3f, 1097.4f, 75.0f },
-    { -8449.9f, 1059.2f, 69.0f },
-    { -8456.8f, 1045.3f, 63.0f },
-    { -8500.9f, 993.2f, 103.1f },
-    { -8528.7f, 954.9f, 121.3f },
-    { -8542.6f, 934.1f, 121.3f },
-    { -8561.1f, 913.2f, 121.3f },
-    { -8593.5f, 868.1f, 118.9f },
-    { -8607.4f, 850.7f, 119.1f },
-    { -8626.0f, 826.4f, 119.1f },
-    { -8649.1f, 760.3f, 119.1f },
-    { -8658.4f, 746.4f, 118.8f },
-    { -8688.5f, 715.2f, 121.9f },
-    { -8697.8f, 652.6f, 121.9f },
-    { -8700.1f, 617.9f, 121.9f },
-    { -8693.1f, 586.6f, 115.4f },
-    { -8670.0f, 569.2f, 115.4f },
-    { -8619.0f, 537.9f, 115.4f },
-    { -8593.5f, 520.6f, 114.6f },
-    { -8570.4f, 496.2f, 114.6f },
-    { -8552.3f, 475.4f, 110.8f },
-    { -8540.2f, 461.5f, 104.8f }
+    { -8386.27f, 1354.74f, 136.42f },
+    { -8387.71f, 1331.25f, 136.95f },
+    { -8388.00f, 1276.64f, 136.95f },
+    { -8394.79f, 1234.05f, 136.95f },
+    { -8422.32f, 1168.42f, 136.95f },
+    { -8454.29f, 1049.01f, 136.95f },
+    { -8507.18f, 983.80f, 136.95f },
+    { -8544.52f, 931.61f, 142.36f },
+    { -8573.88f, 895.20f, 136.95f },
+    { -8601.33f, 858.68f, 136.95f },
+    { -8630.59f, 817.84f, 136.95f },
+    { -8634.53f, 789.68f, 136.95f },
+    { -8653.88f, 752.20f, 140.63f },
+    { -8689.17f, 716.83f, 142.88f },
+    { -8697.11f, 660.43f, 136.95f },
+    { -8696.37f, 587.01f, 136.95f },
+    { -8640.24f, 551.76f, 136.95f },
+    { -8583.79f, 509.37f, 123.23f },
+    { -8541.48f, 459.24f, 104.58f }
 }};
-static constexpr std::array<Position, 31> TessFlightToTheKeep =
+static constexpr std::array<Position, 19> TessFlightToTheKeep =
 {{
-    { -8376.3f, 1351.8f, 140.0f },
-    { -8380.4f, 1343.4f, 131.0f },
-    { -8380.3f, 1312.9f, 125.0f },
-    { -8380.4f, 1274.4f, 119.0f },
-    { -8382.8f, 1252.5f, 113.0f },
-    { -8390.0f, 1223.6f, 107.0f },
-    { -8399.5f, 1205.7f, 101.0f },
-    { -8410.9f, 1178.5f, 95.0f },
-    { -8420.0f, 1147.8f, 89.0f },
-    { -8426.8f, 1116.8f, 83.0f },
-    { -8431.6f, 1095.6f, 77.0f },
-    { -8443.3f, 1056.8f, 71.0f },
-    { -8451.3f, 1041.0f, 65.0f },
-    { -8495.4f, 988.8f, 105.1f },
-    { -8522.9f, 950.9f, 123.3f },
-    { -8537.0f, 929.8f, 123.3f },
-    { -8555.6f, 909.0f, 123.3f },
-    { -8587.9f, 863.9f, 120.9f },
-    { -8601.9f, 846.4f, 121.1f },
-    { -8619.6f, 823.4f, 121.1f },
-    { -8642.6f, 757.7f, 121.1f },
-    { -8653.1f, 741.8f, 120.8f },
-    { -8682.1f, 712.5f, 123.9f },
-    { -8690.8f, 651.8f, 123.9f },
-    { -8693.1f, 618.4f, 123.9f },
-    { -8687.2f, 590.3f, 117.4f },
-    { -8666.1f, 575.1f, 117.4f },
-    { -8615.3f, 543.9f, 117.4f },
-    { -8589.0f, 525.9f, 116.6f },
-    { -8565.2f, 501.0f, 116.6f },
-    { -8519.4f, 430.2f, 106.0f }
+    { -8386.27f, 1354.74f, 136.42f },
+    { -8390.52f, 1333.14f, 136.95f },
+    { -8392.00f, 1276.72f, 136.95f },
+    { -8398.31f, 1234.85f, 136.95f },
+    { -8425.30f, 1168.54f, 136.95f },
+    { -8458.55f, 1050.75f, 136.95f },
+    { -8509.94f, 985.30f, 136.95f },
+    { -8546.74f, 933.58f, 145.54f },
+    { -8577.05f, 897.10f, 136.95f },
+    { -8605.12f, 861.48f, 136.95f },
+    { -8634.89f, 818.16f, 136.95f },
+    { -8641.06f, 790.92f, 136.95f },
+    { -8658.23f, 754.65f, 140.63f },
+    { -8692.91f, 718.82f, 142.88f },
+    { -8700.53f, 659.56f, 136.95f },
+    { -8699.75f, 581.80f, 136.95f },
+    { -8641.69f, 550.06f, 136.95f },
+    { -8587.94f, 505.26f, 123.23f },
+    { -8551.22f, 463.23f, 120.73f }
 }};
-static constexpr std::array<Position, 31> CrowleyFlightToTheKeep =
+static constexpr std::array<Position, 19> CrowleyFlightToTheKeep =
 {{
-    { -8389.1f, 1357.4f, 140.0f },
-    { -8394.3f, 1344.9f, 131.0f },
-    { -8394.3f, 1312.9f, 125.0f },
-    { -8394.3f, 1274.9f, 119.0f },
-    { -8396.5f, 1255.1f, 113.0f },
-    { -8403.2f, 1228.4f, 107.0f },
-    { -8412.2f, 1211.6f, 101.0f },
-    { -8424.1f, 1183.1f, 95.0f },
-    { -8433.5f, 1151.3f, 89.0f },
-    { -8440.5f, 1119.8f, 83.0f },
-    { -8445.1f, 1099.3f, 77.0f },
-    { -8456.5f, 1061.5f, 71.0f },
-    { -8462.4f, 1049.6f, 65.0f },
-    { -8506.3f, 997.5f, 105.1f },
-    { -8534.4f, 959.0f, 123.3f },
-    { -8548.1f, 938.4f, 123.3f },
-    { -8566.6f, 917.5f, 123.3f },
-    { -8599.2f, 872.2f, 120.9f },
-    { -8613.0f, 855.0f, 121.1f },
-    { -8632.3f, 829.3f, 121.1f },
-    { -8655.6f, 763.0f, 121.1f },
-    { -8663.7f, 751.0f, 120.8f },
-    { -8695.0f, 717.9f, 123.9f },
-    { -8704.7f, 653.4f, 123.9f },
-    { -8707.1f, 617.4f, 123.9f },
-    { -8699.1f, 582.9f, 117.4f },
-    { -8673.8f, 563.4f, 117.4f },
-    { -8622.8f, 532.0f, 117.4f },
-    { -8598.1f, 515.3f, 116.6f },
-    { -8575.5f, 491.5f, 116.6f },
-    { -8514.8f, 424.0f, 106.0f }
+    { -8386.27f, 1354.74f, 136.42f },
+    { -8382.96f, 1331.17f, 136.95f },
+    { -8382.72f, 1275.90f, 136.95f },
+    { -8389.63f, 1232.01f, 136.95f },
+    { -8418.02f, 1166.63f, 136.95f },
+    { -8451.56f, 1047.26f, 136.95f },
+    { -8504.19f, 980.16f, 136.95f },
+    { -8538.91f, 927.58f, 142.36f },
+    { -8571.28f, 890.85f, 136.95f },
+    { -8597.97f, 854.78f, 136.95f },
+    { -8624.93f, 815.10f, 144.34f },
+    { -8629.95f, 785.77f, 136.95f },
+    { -8650.03f, 747.86f, 140.63f },
+    { -8683.29f, 713.56f, 142.88f },
+    { -8691.96f, 659.81f, 136.95f },
+    { -8689.60f, 589.01f, 141.93f },
+    { -8635.81f, 556.25f, 136.95f },
+    { -8579.15f, 512.94f, 123.23f },
+    { -8541.67f, 468.25f, 116.21f }
+}};
+static constexpr std::array<Position, 8> TessFlightFromTheKeep =
+{{
+    { -8551.22f, 463.23f, 120.73f },
+    { -8532.36f, 443.34f, 113.24f },
+    { -8524.85f, 432.14f, 118.14f },
+    { -8515.49f, 419.37f, 126.89f },
+    { -8499.39f, 402.63f, 139.54f },
+    { -8461.75f, 408.29f, 163.71f },
+    { -8434.13f, 427.47f, 191.46f },
+    { -8356.77f, 479.63f, 191.46f }
+}};
+static constexpr std::array<Position, 8> CrowleyFlightFromTheKeep =
+{{
+    { -8541.67f, 468.25f, 116.21f },
+    { -8527.30f, 446.57f, 114.22f },
+    { -8519.90f, 435.51f, 118.86f },
+    { -8510.10f, 424.15f, 126.89f },
+    { -8493.79f, 416.01f, 139.54f },
+    { -8469.84f, 411.23f, 163.71f },
+    { -8441.43f, 463.88f, 191.46f },
+    { -8358.92f, 485.55f, 191.46f }
 }};
 
-static constexpr float GilneanGryphonSpeed = 28.0f;
-static constexpr Milliseconds TessAndCrowleyDespawn = 55s;
+static constexpr float GilneanGryphonSpeedToTheKeep = 40.0f;
+static constexpr float GilneanGryphonSpeedFromTheKeep = 24.0f;
+
+// All from the moment the player is aboard
+static constexpr Milliseconds GilneanGryphonTakeOffDelay = 540ms;
+static constexpr Milliseconds TessAndCrowleyVengeanceDelay = 18s;
+static constexpr Milliseconds TessAndCrowleyTheKeepDelay = 32330ms;
+static constexpr Milliseconds TessAndCrowleyFlyOffDelay = 33100ms;
+static constexpr Milliseconds TessAndCrowleyDespawn = 40s;
 
 template <size_t N>
-static void FlyPath(Unit* unit, std::array<Position, N> const& points, uint32 pointId)
+static void FlyPath(Unit* unit, std::array<Position, N> const& points, float speed, uint32 pointId = 0)
 {
-    unit->GetMotionMaster()->LaunchMoveSpline([&points](Movement::MoveSplineInit& init)
+    unit->GetMotionMaster()->LaunchMoveSpline([&points, speed](Movement::MoveSplineInit& init)
     {
         Movement::PointsArray path;
         for (Position const& point : points)
             path.emplace_back(point.GetPositionX(), point.GetPositionY(), point.GetPositionZ());
         init.MovebyPath(path);
         init.SetFly();
-        init.SetVelocity(GilneanGryphonSpeed);
+        init.SetSmooth();
+        // The way is longer than the packed form of a path can hold
+        init.SetUncompressed();
+        init.SetVelocity(speed);
     }, pointId);
 }
 
-// 100696 - Gilnean Gryphon (The Fallen Lion): the one on the Skyfire's deck summons the player's own (198209, spell
+// 100696 - Gilnean Gryphon (The Fallen Lion): the one on the gunship's deck summons the player's own (198209, spell
 // click), which takes the player aboard and flies them to Stormwind Keep with Tess and Crowley alongside; landing counts
 struct npc_the_fallen_lion_gilnean_gryphon : public ScriptedAI
 {
@@ -736,7 +960,7 @@ struct npc_the_fallen_lion_gilnean_gryphon : public ScriptedAI
         if (!player)
             return;
 
-        // The spell brings it to the ground under the player, which on the Skyfire is the harbor below. And it takes the
+        // The spell brings it to the ground under the player, which on the gunship is the harbor below. And it takes the
         // ship's phase, which the player leaves with the harbor: the rider would lose sight of their own gryphon.
         PhasingHandler::SetAlwaysVisible(me, true, true);
         me->NearTeleportTo(player->GetPosition());
@@ -752,13 +976,8 @@ struct npc_the_fallen_lion_gilnean_gryphon : public ScriptedAI
         _riderGuid = rider->GetGUID();
         me->SetDisableGravity(true);
 
-        // Tess and Crowley lead the way
-        _tessGuid = SummonEscort(rider, NPC_TESS_GREYMANE_FLYING, TessFlightToTheKeep);
-        _crowleyGuid = SummonEscort(rider, NPC_LORNA_CROWLEY_FLYING, CrowleyFlightToTheKeep);
-
-        _events.ScheduleEvent(EVENT_GILNEAN_GRYPHON_TAKE_OFF, 1500ms);
-        _events.ScheduleEvent(EVENT_TESS_AND_CROWLEY_RAGE, 3s);
-        _events.ScheduleEvent(EVENT_TESS_AND_CROWLEY_THE_KEEP, 33s);
+        SummonEscorts(rider);
+        _events.ScheduleEvent(EVENT_GILNEAN_GRYPHON_TAKE_OFF, GilneanGryphonTakeOffDelay);
     }
 
     void MovementInform(uint32 type, uint32 id) override
@@ -783,13 +1002,7 @@ struct npc_the_fallen_lion_gilnean_gryphon : public ScriptedAI
             switch (eventId)
             {
                 case EVENT_GILNEAN_GRYPHON_TAKE_OFF:
-                    FlyPath(me, GilneanGryphonFlightToTheKeep, POINT_GILNEAN_GRYPHON_THE_KEEP);
-                    break;
-                case EVENT_TESS_AND_CROWLEY_RAGE:
-                    StartEscortConversation(CONVERSATION_TESS_AND_CROWLEY_RAGE);
-                    break;
-                case EVENT_TESS_AND_CROWLEY_THE_KEEP:
-                    StartEscortConversation(CONVERSATION_TESS_AND_CROWLEY_THE_KEEP);
+                    FlyPath(me, GilneanGryphonFlightToTheKeep, GilneanGryphonSpeedToTheKeep, POINT_GILNEAN_GRYPHON_THE_KEEP);
                     break;
                 default:
                     break;
@@ -798,35 +1011,59 @@ struct npc_the_fallen_lion_gilnean_gryphon : public ScriptedAI
     }
 
 private:
-    template <size_t N>
-    static ObjectGuid SummonEscort(Player* rider, uint32 entry, std::array<Position, N> const& points)
+    template <size_t N, size_t M>
+    static Creature* SummonEscort(Player* rider, uint32 entry, std::array<Position, N> const& toTheKeep, std::array<Position, M> const& fromTheKeep)
     {
-        TempSummon* escort = rider->SummonCreature(entry, points.front(), TEMPSUMMON_TIMED_DESPAWN, TessAndCrowleyDespawn, 0, 0, rider->GetGUID());
+        TempSummon* escort = rider->SummonCreature(entry, toTheKeep.front(), TEMPSUMMON_TIMED_DESPAWN, TessAndCrowleyDespawn, 0, 0, rider->GetGUID());
         if (!escort)
-            return ObjectGuid::Empty;
+            return nullptr;
 
         PhasingHandler::SetAlwaysVisible(escort, true, true);
         escort->Mount(DISPLAY_GILNEAN_ARMORED_GRYPHON);
         escort->SetDisableGravity(true);
-        FlyPath(escort, points, 0);
-        return escort->GetGUID();
+        escort->m_Events.AddEventAtOffset([escort, &toTheKeep]
+        {
+            FlyPath(escort, toTheKeep, GilneanGryphonSpeedToTheKeep);
+        }, GilneanGryphonTakeOffDelay);
+        escort->m_Events.AddEventAtOffset([escort, &fromTheKeep]
+        {
+            FlyPath(escort, fromTheKeep, GilneanGryphonSpeedFromTheKeep);
+        }, TessAndCrowleyFlyOffDelay);
+        return escort;
     }
 
-    // Tess is the first actor of both, Crowley the second
-    void StartEscortConversation(uint32 conversationId)
+    // Tess and Crowley lead the way. What they say hangs on Tess: she outlasts the player's gryphon.
+    static void SummonEscorts(Player* rider)
     {
-        Player* rider = ObjectAccessor::GetPlayer(*me, _riderGuid);
-        Creature* tess = ObjectAccessor::GetCreature(*me, _tessGuid);
-        Creature* crowley = ObjectAccessor::GetCreature(*me, _crowleyGuid);
-        if (!rider || !tess || !crowley)
+        Creature* tess = SummonEscort(rider, NPC_TESS_GREYMANE_FLYING, TessFlightToTheKeep, TessFlightFromTheKeep);
+        Creature* crowley = SummonEscort(rider, NPC_LORNA_CROWLEY_FLYING, CrowleyFlightToTheKeep, CrowleyFlightFromTheKeep);
+        if (!tess || !crowley)
+            return;
+
+        StartEscortConversation(tess, rider->GetGUID(), CONVERSATION_TESS_AND_CROWLEY_RAGE, tess->GetGUID(), crowley->GetGUID());
+
+        tess->m_Events.AddEventAtOffset([tess, riderGuid = rider->GetGUID(), crowleyGuid = crowley->GetGUID()]
+        {
+            StartEscortConversation(tess, riderGuid, CONVERSATION_TESS_AND_CROWLEY_VENGEANCE, crowleyGuid, tess->GetGUID());
+        }, TessAndCrowleyVengeanceDelay);
+        tess->m_Events.AddEventAtOffset([tess, riderGuid = rider->GetGUID(), crowleyGuid = crowley->GetGUID()]
+        {
+            StartEscortConversation(tess, riderGuid, CONVERSATION_TESS_AND_CROWLEY_THE_KEEP, tess->GetGUID(), crowleyGuid);
+        }, TessAndCrowleyTheKeepDelay);
+    }
+
+    static void StartEscortConversation(Creature const* tess, ObjectGuid riderGuid, uint32 conversationId, ObjectGuid firstActor, ObjectGuid secondActor)
+    {
+        Player* rider = ObjectAccessor::GetPlayer(*tess, riderGuid);
+        if (!rider)
             return;
 
         Conversation* conversation = Conversation::CreateConversation(conversationId, rider, *rider, rider->GetGUID(), nullptr, false);
         if (!conversation)
             return;
 
-        conversation->AddActor(0, 0, tess->GetGUID());
-        conversation->AddActor(0, 1, crowley->GetGUID());
+        conversation->AddActor(0, 0, firstActor);
+        conversation->AddActor(0, 1, secondActor);
         // It stays where it began, which the rider leaves behind at the gryphon's speed long before its last line
         conversation->SetVisibilityDistanceOverride(VisibilityDistanceType::Infinite);
         conversation->Start();
@@ -834,12 +1071,129 @@ private:
 
     EventMap _events;
     ObjectGuid _riderGuid;
-    ObjectGuid _tessGuid;
-    ObjectGuid _crowleyGuid;
 };
 
-// 926 - Conversation (the court mourns Varian): the council follows, and Varian's letter is handed over as it begins
-class conversation_the_fallen_lion_mourning : public ConversationAI
+// The leaders who come up to the throne for the council and go back to their places after it, each at their own time from
+// the letter on
+struct CouncilWalk
+{
+    uint32 Entry;
+    Milliseconds ComeDelay;
+    std::vector<Position> Come;
+    Milliseconds GoDelay;
+    std::vector<Position> Go;
+};
+
+static std::array<CouncilWalk, 5> const CouncilWalks =
+{{
+    { NPC_MURADIN_BRONZEBEARD_COURT, 100ms,
+        { { -8366.08f, 246.88f, 155.35f }, { -8363.65f, 243.80f, 155.34f }, { -8362.45f, 240.85f, 155.79f }, { -8361.26f, 238.44f, 156.19f, 4.54f } },
+        89700ms,
+        { { -8361.56f, 239.38f, 156.29f }, { -8363.31f, 241.88f, 155.79f }, { -8366.56f, 246.88f, 155.39f }, { -8367.85f, 248.81f, 155.39f, 3.40f } } },
+    { NPC_MALFURION_STORMRAGE_COURT, 100ms,
+        { { -8377.92f, 237.40f, 155.35f }, { -8376.52f, 235.33f, 155.34f }, { -8373.96f, 233.00f, 155.33f }, { -8371.34f, 231.40f, 155.98f }, { -8369.73f, 230.90f, 156.22f, 0.12f } },
+        91s,
+        { { -8371.76f, 233.29f, 156.06f }, { -8372.76f, 234.54f, 155.81f }, { -8374.26f, 236.04f, 155.39f }, { -8377.78f, 239.68f, 155.39f, 1.08f } } },
+    { NPC_GELBIN_MEKKATORQUE_COURT, 100ms,
+        { { -8375.64f, 240.37f, 155.39f }, { -8373.12f, 239.75f, 155.39f }, { -8369.44f, 240.91f, 155.39f }, { -8366.19f, 240.40f, 156.03f }, { -8364.19f, 238.90f, 156.28f }, { -8363.94f, 238.38f, 156.17f, 4.73f } },
+        93400ms,
+        { { -8364.16f, 238.79f, 156.28f }, { -8369.16f, 240.04f, 155.60f }, { -8379.39f, 242.20f, 155.39f, 0.62f } } },
+    { NPC_TYRANDE_WHISPERWIND_COURT, 1600ms,
+        { { -8373.45f, 237.04f, 155.39f }, { -8371.62f, 236.10f, 155.78f }, { -8370.62f, 235.60f, 156.03f }, { -8368.80f, 234.17f, 156.17f, 5.73f } },
+        89700ms,
+        { { -8371.12f, 236.62f, 156.03f }, { -8372.12f, 237.12f, 155.78f }, { -8374.95f, 239.58f, 155.39f, 1.54f } } },
+    { NPC_PROPHET_VELEN_COURT, 2800ms,
+        { { -8366.13f, 244.35f, 155.43f }, { -8364.13f, 241.85f, 155.75f }, { -8362.63f, 239.85f, 156.25f }, { -8360.88f, 237.60f, 156.75f }, { -8360.70f, 234.33f, 156.99f, 2.86f } },
+        94600ms,
+        { { -8361.54f, 235.69f, 157.00f }, { -8362.30f, 236.90f, 156.76f }, { -8363.08f, 238.16f, 156.20f }, { -8364.57f, 240.55f, 155.91f }, { -8365.11f, 241.42f, 155.43f }, { -8367.56f, 245.36f, 155.39f, 2.90f } } }
+}};
+
+static constexpr Milliseconds CouncilCopiesDuration = 105s;
+static constexpr Milliseconds JainaTeleportDelay = 89700ms;
+static constexpr Milliseconds JainaGoneDelay = 92200ms;
+
+static void WalkPath(Creature* creature, std::vector<Position> const& points)
+{
+    creature->GetMotionMaster()->LaunchMoveSpline([creature, &points](Movement::MoveSplineInit& init)
+    {
+        Movement::PointsArray path;
+        path.emplace_back(creature->GetPositionX(), creature->GetPositionY(), creature->GetPositionZ());
+        for (Position const& point : points)
+            path.emplace_back(point.GetPositionX(), point.GetPositionY(), point.GetPositionZ());
+        init.MovebyPath(path);
+        init.SetWalk(true);
+        init.SetFacing(points.back().GetOrientation());
+    });
+}
+
+static void GatherCouncil(Player* player)
+{
+    for (CouncilWalk const& walk : CouncilWalks)
+    {
+        Creature* leader = SummonPersonalLeader(player, walk.Entry, CouncilCopiesDuration);
+        if (!leader)
+            continue;
+
+        leader->m_Events.AddEventAtOffset([leader, &walk] { WalkPath(leader, walk.Come); }, walk.ComeDelay);
+        leader->m_Events.AddEventAtOffset([leader, &walk] { WalkPath(leader, walk.Go); }, walk.GoDelay);
+    }
+
+    // The one everybody sees is hidden from the player once the council has counted
+    if (Creature* jaina = SummonPersonalLeader(player, NPC_JAINA_PROUDMOORE_COURT, CouncilCopiesDuration))
+    {
+        jaina->m_Events.AddEventAtOffset([jaina] { jaina->CastSpell(jaina, SPELL_COSMETIC_TELEPORT, false); }, JainaTeleportDelay);
+        jaina->m_Events.AddEventAtOffset([jaina] { jaina->CastSpell(jaina, SPELL_INVISIBLE_MAN_TRANSFORM, true); }, JainaGoneDelay);
+    }
+}
+
+static void StartCouncil(Player* player)
+{
+    Conversation* conversation = Conversation::CreateConversation(CONVERSATION_LEADERS_COUNCIL, player, *player, player->GetGUID(), nullptr, false);
+    if (!conversation)
+        return;
+
+    // Those who speak are the player's own
+    uint32 actorIdx = 1;
+    for (uint32 entry : { NPC_PROPHET_VELEN_COURT, NPC_TYRANDE_WHISPERWIND_COURT, NPC_JAINA_PROUDMOORE_COURT })
+    {
+        if (Creature* leader = FindInCourt(player, entry, true))
+            conversation->AddActor(0, actorIdx, leader->GetGUID());
+        ++actorIdx;
+    }
+    conversation->Start();
+}
+
+// 100429 - Anduin Wrynn (The Fallen Lion): giving him Varian's letter starts the council
+struct npc_the_fallen_lion_anduin : public ScriptedAI
+{
+    npc_the_fallen_lion_anduin(Creature* creature) : ScriptedAI(creature) { }
+
+    bool OnGossipSelect(Player* player, uint32 menuId, uint32 /*gossipListId*/) override
+    {
+        if (menuId != GOSSIP_MENU_LETTER_TO_ANDUIN)
+            return false;
+
+        CloseGossipMenuFor(player);
+        if (!IsListeningToKingAnduin(player) || player->HasAura(SPELL_PLAYER_LISTENING_TO_LEADERS))
+            return true;
+
+        // What retail's spell for it (197794) does, but for the mark, which it would leave on for good
+        player->DestroyItemCount(ITEM_LETTER_TO_ANDUIN, 1, true);
+        player->CastSpell(player, SPELL_PLAYER_LISTENING_TO_LEADERS, CastSpellExtraArgs(TRIGGERED_FULL_MASK)
+            .AddSpellMod(SPELLVALUE_DURATION, LeadersCouncilMarkDuration.count()));
+
+        GatherCouncil(player);
+        player->m_Events.AddEventAtOffset([player]
+        {
+            if (IsListeningToKingAnduin(player))
+                StartCouncil(player);
+        }, LeadersCouncilDelay);
+        return true;
+    }
+};
+
+// 787 - Conversation (the council): listening to its end delivers the letter
+class conversation_the_fallen_lion_council : public ConversationAI
 {
 public:
     using ConversationAI::ConversationAI;
@@ -852,34 +1206,10 @@ public:
             if (!player || !IsListeningToKingAnduin(player))
                 return;
 
-            player->DestroyItemCount(ITEM_LETTER_TO_ANDUIN, 1, true);
-            Conversation::CreateConversation(CONVERSATION_LEADERS_COUNCIL, player, *player, player->GetGUID());
-        }, LeadersCouncilDelay);
-    }
-};
-
-// 1519001 - Conversation (the council, custom id): listening to its end delivers the letter
-class conversation_the_fallen_lion_council : public ConversationAI
-{
-public:
-    using ConversationAI::ConversationAI;
-
-    void OnStart() override
-    {
-        conversation->m_Events.AddEvent([conversation = conversation]()
-        {
-            Player* player = ObjectAccessor::GetPlayer(*conversation, conversation->GetPrivateObjectOwner());
-            if (!player)
-                return;
-
-            player->RemoveAurasDueToSpell(SPELL_PLAYER_LISTENING_TO_LEADERS);
-            if (!IsListeningToKingAnduin(player))
-                return;
-
             player->CastSpell(player, SPELL_LISTEN_TO_KING_ANDUIN_CREDIT, true);
             // "Hear Leaders Mourning" (hidden, optional) only counts once the sequenced letter objective is done
             player->KilledMonsterCredit(NPC_HEAR_LEADERS_MOURNING_CREDIT);
-        }, conversation->GetLastLineEndTime(conversation->GetPrivateObjectOwnerLocale()));
+        }, LeadersCouncilCreditDelay);
     }
 };
 }
@@ -900,12 +1230,14 @@ void AddSC_stormwind_city()
     RegisterCreatureAI(npc_demons_among_us_jace);
     RegisterCreatureAI(npc_to_be_prepared_duelist);
     RegisterCreatureAI(npc_the_fallen_lion_gilnean_gryphon);
+    RegisterCreatureAI(npc_the_fallen_lion_anduin);
+    RegisterCreatureAI(npc_stormwind_harbor_send_off);
+    RegisterCreatureAI(npc_matthew_deyling);
 
     // Quests
     new quest_the_fallen_lion();
 
     // Conversations
-    RegisterConversationAI(conversation_the_fallen_lion_mourning);
     RegisterConversationAI(conversation_the_fallen_lion_council);
 
     // Players
