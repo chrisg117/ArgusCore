@@ -155,6 +155,8 @@ enum Misc
     SPELL_BLOODSAIL_BOMBARDMENT         = 201856,
     SPELL_BLOODSAIL_BOMBARDMENT_LAST    = 201907, // a shot at the giant each half second
     SPELL_SPOTTED                       = 201935,
+    SPELL_GRAPPLING_HOOK                = 201669,
+    SPELL_SPYGLASS                      = 202133,
     SPELL_EARTHQUAKE                    = 202113, // the temple shakes under the guns
     SPELL_FALLING_DEBRIS                = 202066,
 
@@ -167,6 +169,7 @@ enum Misc
     SCENE_THE_DREADBLADES               = 1189,
     SPELL_BRACKISH_CHANNEL              = 201893,
     SPELL_CALL_OF_THE_DEEP              = 201896,
+    SPELL_RISING_TIDE                   = 201981,
     SPELL_TORRENT                       = 201992,
     SPELL_WATER_BOLT                    = 32011,
     SPELL_BLOOD_RITUAL                  = 202013,
@@ -234,12 +237,14 @@ enum InstanceData
 };
 
 // Retail's
-Position const TethysAtTheRidge     = { -1321.67f, 5877.98f, 17.38f };
+Position const TethysOutOfTheBoat   = { -1385.51f, 5886.3f, 2.03732f };
+Position const TethysAtTheRidge     = { -1317.8264f, 5877.1694f, 17.216f };
+Position const TethysBelowTheShip   = { -1229.2865f, 5821.8457f, 1.5156f, 5.4738f };
+Position const TethysAboard         = { -1215.06f, 5806.92f, 19.2088f, 5.4738f };
 Position const ElizaAtTheTemple     = { -1209.86f, 6138.08f, 47.03f };
 Position const ElizaInTheTemple     = { -1218.06f, 6141.49f, 45.35f };
 // LegionCore's places
 Position const CrewRunsTo           = { -1180.69f, 5868.85f, 1.83f };
-Position const TethysOnTheShip      = { -1215.19f, 5805.68f, 19.41f, 5.68f };
 Position const TethysAtTheHelm      = { -1210.06f, 5803.85f, 19.17f };
 Position const CorsairOnTheRamp     = { -1200.68f, 5822.54f, 10.81f, 1.85f };
 Position const CorsairOnTheShore    = { -1193.33f, 5828.64f, 5.50f, 1.41f };
@@ -424,7 +429,7 @@ public:
             {
                 uint32 const entry = creature->GetEntry();
                 if ((entry != NPC_DREAD_SHARPSHOOTER && entry != NPC_DREAD_CREWMAN && entry != NPC_DREAD_HARPOONER) || !creature->IsAlive()
-                    || creature->GetExactDist(TethysOnTheShip) > 100.0f)
+                    || creature->GetExactDist(TethysAboard) > 100.0f)
                     continue;
                 creature->SetReactState(REACT_PASSIVE);
                 creature->CombatStop(true);
@@ -436,7 +441,7 @@ public:
             }
             _scheduler.Schedule(11500ms, [this](TaskContext)
             {
-                instance->SummonCreature(NPC_TETHYS_SHIP, TethysOnTheShip);
+                instance->SummonCreature(NPC_TETHYS_SHIP, TethysBelowTheShip);
                 instance->SummonCreature(NPC_CORSAIR_DRINKING, CorsairOnTheRamp);
                 instance->SummonCreature(NPC_CORSAIR_SPYGLASS, CorsairOnTheShore);
             });
@@ -701,21 +706,45 @@ struct npc_tethys_beach : public WaitingAI
     npc_tethys_beach(Creature* creature) : WaitingAI(creature, 30.0f) { }
 
 protected:
+    // Not before the rogue sets off (retail): one who is still loading would miss the leap
+    bool CanNotice(Player* player) override
+    {
+        if (_rogue != player->GetGUID())
+        {
+            _rogue = player->GetGUID();
+            _landing = player->GetPosition();
+            return false;
+        }
+        return WaitingAI::CanNotice(player) && player->GetExactDist2d(_landing) > 1.0f;
+    }
+
     void Notice(Player* player) override
     {
-        ObjectGuid const rogue = player->GetGUID();
-        _scheduler.Schedule(2s, [this, rogue](TaskContext)
+        Unit* crackers = nullptr;
+        if (Vehicle* shoulder = me->GetVehicleKit())
+            crackers = shoulder->GetPassenger(0);
+        StartConversation(CONVERSATION_BEACH, player, { { 0, me }, { 1, crackers } }, player->GetGUID());
+        me->SetAIAnimKitId(0);
+        me->GetMotionMaster()->MoveJumpWithGravity(TethysOutOfTheBoat, 12.0f, 19.29f);
+        _scheduler.Schedule(1250ms, [this](TaskContext)
         {
-            Unit* crackers = nullptr;
-            if (Vehicle* shoulder = me->GetVehicleKit())
-                crackers = shoulder->GetPassenger(0);
-            if (Player* listener = ObjectAccessor::GetPlayer(*me, rogue))
-                StartConversation(CONVERSATION_BEACH, listener, { { 0, me }, { 1, crackers } }, rogue);
-            me->SetStandState(UNIT_STAND_STATE_STAND);
             me->SetWalk(false);
-            me->GetMotionMaster()->MovePoint(0, TethysAtTheRidge);
+            me->GetMotionMaster()->MovePoint(POINT_RIDGE, TethysAtTheRidge);
         });
     }
+
+    void MovementInform(uint32 type, uint32 id) override
+    {
+        if (type != POINT_MOTION_TYPE || id != POINT_RIDGE)
+            return;
+        _scheduler.Schedule(1200ms, [this](TaskContext) { DoCastSelf(SPELL_SPYGLASS); });
+    }
+
+private:
+    static constexpr uint32 POINT_RIDGE = 1;
+
+    ObjectGuid _rogue;
+    Position _landing;
 };
 
 // 102212 - Fleet Admiral Tethys, once the Horizon's Edge is taken
@@ -725,12 +754,15 @@ struct npc_tethys_ship : public ScriptedAI
 
     void JustAppeared() override
     {
-        _scheduler.Schedule(3s, [this](TaskContext)
+        // Up from the shore on his hook, 1.1 s in the air
+        me->CastSpell(TethysAboard, SPELL_GRAPPLING_HOOK, true);
+        me->GetMotionMaster()->MoveJumpWithGravity(TethysAboard, 18.2f, 62.32f);
+        _scheduler.Schedule(2s, [this](TaskContext)
         {
             if (Player* rogue = FindScenarioPlayer(me->GetMap()))
                 StartConversation(CONVERSATION_SHIP_IS_OURS, rogue, { { 0, me } }, rogue->GetGUID());
         });
-        _scheduler.Schedule(12s, [this](TaskContext)
+        _scheduler.Schedule(11700ms, [this](TaskContext)
         {
             me->SetWalk(true);
             me->GetMotionMaster()->MovePoint(0, TethysAtTheHelm);
@@ -1136,10 +1168,15 @@ struct npc_raging_current : public ScriptedAI
 
     void JustAppeared() override
     {
-        DoCastSelf(SPELL_TORRENT, true);
-        _scheduler.Schedule(1s, [this](TaskContext)
+        DoCastSelf(SPELL_RISING_TIDE, true);
+        me->HandleEmoteCommand(EMOTE_ONESHOT_EMERGE);
+        _scheduler.Schedule(1450ms, [this](TaskContext) { DoCastSelf(SPELL_TORRENT, true); });
+        // MoveRotate tells the client about each third of a second only, which shows as a jerk at this pace
+        _scheduler.Schedule(1450ms, [this](TaskContext context)
         {
-            me->GetMotionMaster()->MoveRotate(0, ROTATE_DIRECTION_RIGHT, {}, float(2 * M_PI) / 40.0f);
+            me->SetFacingTo(Position::NormalizeOrientation(me->GetOrientation() - float(2 * M_PI) * 0.1f / 40.0f), true);
+            if (!_sinking)
+                context.Repeat(100ms);
         });
         _scheduler.Schedule(5s, [this](TaskContext context)
         {
@@ -1160,7 +1197,7 @@ struct npc_raging_current : public ScriptedAI
 private:
     void Sink()
     {
-        me->GetMotionMaster()->Clear();
+        _sinking = true;
         me->RemoveAllAuras();
         me->PlayDirectSound(SOUND_CURRENT_SINKS);
         me->SetAIAnimKitId(ANIM_KIT_CURRENT_SINKS);
@@ -1170,6 +1207,7 @@ private:
     }
 
     TaskScheduler _scheduler;
+    bool _sinking = false;
 };
 
 // 102298 - Dread Squallshaper: Water Bolt first after 3 s, then every 5-6 s (LegionCore)

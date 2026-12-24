@@ -329,6 +329,8 @@ enum HonoringSuccess
     SPELL_ABLE_TO_RAISE_GLASS               = 210531,
     SPELL_SAPPED                            = 210539,
 
+    SPELL_VISUAL_KIT_TOAST_MUG              = 11190,
+
     SAY_JORACH_TOAST                        = 0,
     SAY_JORACH_DREADBLADES                  = 1,
     SAY_JORACH_RAISE_A_GLASS                = 2,
@@ -607,6 +609,7 @@ private:
     {
         if (player->IsQuestObjectiveComplete(QUEST_HONORING_SUCCESS, OBJECTIVE_CELEBRATE_YOUR_VICTORY))
         {
+            player->SendCancelSpellVisualKit(SPELL_VISUAL_KIT_TOAST_MUG); // else the mug stays in the rogue's hand
             PoisonCouncil();
             VanessaAppears(ACTION_VANESSA_SPEAKS);
         }
