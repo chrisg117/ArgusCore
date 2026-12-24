@@ -30,6 +30,7 @@
 #include "ScriptedGossip.h"
 #include "Spell.h"
 #include "SpellScript.h"
+#include "TaskScheduler.h"
 #include "TemporarySummon.h"
 #include "Vehicle.h"
 
@@ -582,7 +583,107 @@ private:
     Milliseconds _countdown;
 };
 
-// 40517 - The Fallen Lion: Genn's send-off when the player takes it on the Skybreaker
+enum MatthewDeylingData
+{
+    NPC_ESMUND_BRIGHTSHIELD                 = 108204,
+    NPC_BLOODROSE                           = 108205,
+
+    SPELL_ARCANE_CHANNELING                 = 182938,
+    SPELL_DEMON_ILLUSION_SPAWN_COSMETIC     = 215026,
+    SPELL_ARCANE_CAST_OMNI                  = 215046,
+
+    // Groups 0 to 9 describe the demons of DemonIllusions, in its order
+    SAY_NEXT_DEMON                          = 10
+};
+
+static constexpr std::array<uint32, 10> DemonIllusions =
+{
+    108241, // Felguard
+    108292, // Wrathguard
+    108294, // Felstalker
+    108295, // Felhound
+    108296, // Doomguard
+    108297, // Pit Lord
+    108298, // Dreadlord
+    108299, // Infernal
+    108300, // Imp Mother
+    108301  // Fel Lord
+};
+
+static constexpr Position DemonIllusionPosition = { -8243.41f, 1236.58f, 5.31f, 3.15f };
+
+// 108203 - Matthew Deyling: tells the recruits in the harbor's tent about the Legion's demons. Bloodrose and Esmund
+// Brightshield conjure one illusion after another, in no order (the same demon can come twice running); he describes it
+// and calls for the next. The rhythm is a retail sniff's (12.1.7.71586).
+struct npc_matthew_deyling : public ScriptedAI
+{
+    npc_matthew_deyling(Creature* creature) : ScriptedAI(creature) { }
+
+    void JustAppeared() override
+    {
+        _scheduler.CancelAll();
+        _scheduler.Schedule(1s, [this](TaskContext /*context*/) { ShowDemon(); });
+        _scheduler.Schedule(1s, [this](TaskContext context)
+        {
+            // The illusion's change interrupts it
+            ForEachMage([](Creature* mage)
+            {
+                if (!mage->HasAura(SPELL_ARCANE_CHANNELING))
+                    mage->CastSpell(mage, SPELL_ARCANE_CHANNELING, false);
+            });
+            context.Repeat(2s);
+        });
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        _scheduler.Update(diff);
+    }
+
+private:
+    template <typename Action>
+    void ForEachMage(Action const& action)
+    {
+        for (uint32 entry : { NPC_ESMUND_BRIGHTSHIELD, NPC_BLOODROSE })
+            if (Creature* mage = me->FindNearestCreature(entry, 30.0f))
+                action(mage);
+    }
+
+    void ShowDemon()
+    {
+        uint32 demon = urand(0, DemonIllusions.size() - 1);
+        if (Creature* illusion = me->SummonCreature(DemonIllusions[demon], DemonIllusionPosition, TEMPSUMMON_TIMED_DESPAWN, 1min))
+        {
+            _illusionGuid = illusion->GetGUID();
+            illusion->SetReactState(REACT_PASSIVE);
+            illusion->CastSpell(illusion, SPELL_DEMON_ILLUSION_SPAWN_COSMETIC, true);
+        }
+        Talk(demon);
+
+        _scheduler.Schedule(20500ms, 21200ms, [this](TaskContext /*context*/)
+        {
+            Talk(SAY_NEXT_DEMON);
+            _scheduler.Schedule(3600ms, 4200ms, [this](TaskContext /*context*/) { HideDemon(); });
+        });
+    }
+
+    void HideDemon()
+    {
+        ForEachMage([](Creature* mage) { mage->CastSpell(mage, SPELL_ARCANE_CAST_OMNI, true); });
+        if (Creature* illusion = ObjectAccessor::GetCreature(*me, _illusionGuid))
+        {
+            illusion->CastSpell(illusion, SPELL_DEMON_ILLUSION_SPAWN_COSMETIC, true);
+            illusion->DespawnOrUnsummon(1500ms);
+        }
+
+        _scheduler.Schedule(2500ms, 6s, [this](TaskContext /*context*/) { ShowDemon(); });
+    }
+
+    TaskScheduler _scheduler;
+    ObjectGuid _illusionGuid;
+};
+
+// 40517 - The Fallen Lion: Genn's send-off when the player takes it on the gunship
 class quest_the_fallen_lion : public QuestScript
 {
 public:
@@ -900,6 +1001,8 @@ void AddSC_stormwind_city()
     RegisterCreatureAI(npc_demons_among_us_jace);
     RegisterCreatureAI(npc_to_be_prepared_duelist);
     RegisterCreatureAI(npc_the_fallen_lion_gilnean_gryphon);
+    RegisterCreatureAI(npc_the_fallen_lion_anduin);
+    RegisterCreatureAI(npc_matthew_deyling);
 
     // Quests
     new quest_the_fallen_lion();
