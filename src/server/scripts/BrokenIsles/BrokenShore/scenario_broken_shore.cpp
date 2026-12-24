@@ -1209,9 +1209,11 @@ public:
             });
         }
 
-        // Puts the leaders and those of the forces that still live at the edge of the city, to stay
+        // Puts the leaders and those of the forces that still live at the edge of the city, to stay until the bridge
+        // is there. They would run back into the city after demons that others there summoned.
         void PlaceForcesAtTheBridge()
         {
+            _allianceForcesCharging = false;
             _allianceRallyPoint = RALLY_POINT_NONE;
 
             PlaceAt(GetCreature(DATA_LADY_JAINA_PROUDMOORE), JainaBridgePosition);
