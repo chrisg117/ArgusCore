@@ -4766,6 +4766,18 @@ void SpellMgr::LoadSpellInfoCorrections()
     // ENDOF ANTORUS THE BURNING THRONE SPELLS
 
     //
+    // BROKEN SHORE SCENARIO SPELLS
+    //
+
+    // Felblaze Eruption, where a missile of the Fel Lava lands. The same spells for its two other demons have this range.
+    ApplySpellFix({ 225169 }, [](SpellInfo* spellInfo)
+    {
+        spellInfo->RangeEntry = sSpellRangeStore.LookupEntry(245); // Five Hundred Yards
+    });
+
+    // ENDOF BROKEN SHORE SCENARIO SPELLS
+
+    //
     // THE WANDERING ISLE SPELLS
     //
 
