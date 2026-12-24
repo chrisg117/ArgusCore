@@ -20,6 +20,7 @@
 #include "Conversation.h"
 #include "ConversationAI.h"
 #include "CreatureAIImpl.h"
+#include "GameTime.h"
 #include "MotionMaster.h"
 #include "MoveSplineInit.h"
 #include "ObjectAccessor.h"
@@ -591,6 +592,61 @@ private:
     Milliseconds _countdown;
 };
 
+struct HarborSendOff
+{
+    uint32 Entry;
+    uint32 ConversationId;
+    float Range;
+};
+
+static constexpr std::array<HarborSendOff, 4> HarborSendOffs =
+{{
+    {  36799, 2482, 25.0f }, // Recruiter Burns
+    {  29712, 2552, 24.0f }, // Harbor Guard
+    { 108896, 2554, 17.0f }, // Commander Sharp
+    { 108916, 2553, 21.0f }  // Knight Dameron
+}};
+
+static constexpr Seconds HarborSendOffCooldown = 5min;
+
+// 36799, 29712, 108896, 108916 - the soldiers along the way to Knight Dameron's ship: each has a word for a player who is
+// done with To Be Prepared and walks by. The ranges are where the player was in a retail sniff (12.1.7.71586); that a
+// soldier does not repeat it for some minutes is a guess.
+struct npc_stormwind_harbor_send_off : public ScriptedAI
+{
+    npc_stormwind_harbor_send_off(Creature* creature) : ScriptedAI(creature) { }
+
+    void MoveInLineOfSight(Unit* who) override
+    {
+        if (Player* player = who->ToPlayer())
+            SendOff(player);
+
+        ScriptedAI::MoveInLineOfSight(who);
+    }
+
+private:
+    void SendOff(Player* player)
+    {
+        auto sendOff = std::find_if(HarborSendOffs.begin(), HarborSendOffs.end(), [this](HarborSendOff const& candidate) { return candidate.Entry == me->GetEntry(); });
+        if (sendOff == HarborSendOffs.end() || !me->IsWithinDist2d(player, sendOff->Range)
+            || player->GetQuestStatus(QUEST_TO_BE_PREPARED) != QUEST_STATUS_COMPLETE)
+            return;
+
+        TimePoint now = GameTime::Now();
+        std::erase_if(_sentOff, [now](auto const& entry) { return entry.second <= now; });
+        if (!_sentOff.try_emplace(player->GetGUID(), now + HarborSendOffCooldown).second)
+            return;
+
+        if (Conversation* conversation = Conversation::CreateConversation(sendOff->ConversationId, player, *player, player->GetGUID(), nullptr, false))
+        {
+            conversation->AddActor(0, 0, me->GetGUID());
+            conversation->Start();
+        }
+    }
+
+    std::unordered_map<ObjectGuid, TimePoint> _sentOff;
+};
+
 enum MatthewDeylingData
 {
     NPC_ESMUND_BRIGHTSHIELD                 = 108204,
@@ -1019,6 +1075,7 @@ void AddSC_stormwind_city()
     RegisterCreatureAI(npc_to_be_prepared_duelist);
     RegisterCreatureAI(npc_the_fallen_lion_gilnean_gryphon);
     RegisterCreatureAI(npc_the_fallen_lion_anduin);
+    RegisterCreatureAI(npc_stormwind_harbor_send_off);
     RegisterCreatureAI(npc_matthew_deyling);
 
     // Quests
