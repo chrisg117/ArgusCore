@@ -1112,7 +1112,8 @@ struct go_crucible_of_the_uncrowned_gate : public GameObjectAI
 
         // The larger distance to close keeps it still for someone on the edge
         bool const open = me->GetGoState() == GO_STATE_ACTIVE;
-        bool const wanted = me->SelectNearestPlayer(open ? 6.0f : 5.0f) != nullptr;
+        Player const* player = me->SelectNearestPlayer(15.0f);
+        bool const wanted = player && me->GetExactDist(player) < (open ? 6.0f : 5.0f);
         if (open != wanted)
             me->SetGoState(wanted ? GO_STATE_ACTIVE : GO_STATE_READY);
     }
