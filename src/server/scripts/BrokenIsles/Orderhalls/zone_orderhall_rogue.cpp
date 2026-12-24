@@ -27,6 +27,7 @@
 #include "GameTables.h"
 #include "Item.h"
 #include "MotionMaster.h"
+#include "MoveSplineInit.h"
 #include "ObjectAccessor.h"
 #include "Player.h"
 #include "QuestDef.h"
@@ -364,8 +365,21 @@ enum HonoringSuccess
 };
 
 static constexpr Position VanessaPosition = { -937.06f, 4545.6f, 698.24f, 2.99832f };
-static constexpr Position PeacekeeperPosition1 = { -919.87f, 4544.45f, 701.0f, 2.69f };
-static constexpr Position PeacekeeperPosition2 = { -921.97f, 4540.04f, 700.99f, 2.74f };
+// The guards run down the stairs to the archway behind Vanessa (retail)
+static constexpr std::array<Position, 10> PeacekeeperRun1 =
+{ {
+    { -916.8854f, 4543.0117f, 703.0095f, 2.69f }, { -917.8889f, 4543.4854f, 702.3321f }, { -918.8212f, 4543.9395f, 701.5418f },
+    { -920.2622f, 4544.635f, 700.7964f }, { -921.8594f, 4545.1484f, 699.9166f }, { -923.2691f, 4545.472f, 699.5144f },
+    { -924.9271f, 4545.838f, 699.5144f }, { -927.9063f, 4546.433f, 699.5144f }, { -929.408f, 4546.685f, 699.602f },
+    { -930.5938f, 4546.902f, 699.602f }
+} };
+static constexpr std::array<Position, 10> PeacekeeperRun2 =
+{ {
+    { -918.8298f, 4538.4185f, 703.3581f, 2.74f }, { -920.382f, 4539.358f, 702.2816f }, { -921.0122f, 4539.6294f, 701.5404f },
+    { -922.2257f, 4540.146f, 700.8438f }, { -923.5035f, 4540.6606f, 699.9091f }, { -925.2327f, 4541.2144f, 699.5144f },
+    { -927.4132f, 4541.9253f, 699.5144f }, { -928.8976f, 4542.363f, 699.5144f }, { -930.0729f, 4542.6885f, 699.602f },
+    { -931.2952f, 4542.932f, 699.602f }
+} };
 
 // 101513 - Lord Jorach Ravenholdt, for all to see. The toast is played by copies of him and the council that only the rogue it is
 // for can see: others at the table find them awake
@@ -609,7 +623,6 @@ private:
     {
         if (player->IsQuestObjectiveComplete(QUEST_HONORING_SUCCESS, OBJECTIVE_CELEBRATE_YOUR_VICTORY))
         {
-            player->SendCancelSpellVisualKit(SPELL_VISUAL_KIT_TOAST_MUG); // else the mug stays in the rogue's hand
             PoisonCouncil();
             VanessaAppears(ACTION_VANESSA_SPEAKS);
         }
@@ -690,9 +703,20 @@ private:
         // Two of the hall's guards come running
         _scheduler.Schedule(2s, [this](TaskContext)
         {
-            for (auto const& [entry, place] : { std::pair<uint32, Position>(NPC_PEACEKEEPER_1, PeacekeeperPosition1), { NPC_PEACEKEEPER_2, PeacekeeperPosition2 } })
-                if (TempSummon* guard = me->SummonCreature(entry, place, TEMPSUMMON_MANUAL_DESPAWN, 0s, 0, 0, me->GetPrivateObjectOwner()))
+            for (auto const& [entry, run] : { std::pair(NPC_PEACEKEEPER_1, &PeacekeeperRun1), std::pair(NPC_PEACEKEEPER_2, &PeacekeeperRun2) })
+                if (TempSummon* guard = me->SummonCreature(entry, run->front(), TEMPSUMMON_MANUAL_DESPAWN, 0s, 0, 0, me->GetPrivateObjectOwner()))
+                {
                     _guards.push_back(guard->GetGUID());
+                    guard->SetHomePosition(run->back());
+                    guard->GetMotionMaster()->LaunchMoveSpline([path = run](Movement::MoveSplineInit& init)
+                    {
+                        for (Position const& point : *path)
+                            init.Path().emplace_back(point.GetPositionX(), point.GetPositionY(), point.GetPositionZ());
+                        init.SetSmooth();
+                        init.SetWalk(false);
+                    });
+                    guard->m_Events.AddEventAtOffset([guard]() { guard->SetEmoteState(EMOTE_STATE_READY1H); }, 2s);
+                }
         });
         _scheduler.Schedule(4500ms, [this](TaskContext)
         {
@@ -833,6 +857,9 @@ struct npc_vanessa_vancleef_uncrowned : public ScriptedAI
     {
         _scheduler.CancelAll();
         Talk(SAY_VANESSA_HOW_LONG, GetRogue());
+        // The mug stays in the rogue's hand up to here
+        if (Player* rogue = GetRogue())
+            rogue->SendCancelSpellVisualKit(SPELL_VISUAL_KIT_TOAST_MUG);
         me->SetReactState(REACT_AGGRESSIVE);
         _fight.Schedule(8500ms, [this](TaskContext context)
         {
@@ -1071,6 +1098,29 @@ struct go_crucible_of_the_uncrowned : public GameObjectAI
     }
 };
 
+// 246142 - Gate: the spikes before the Crucible of the Uncrowned go down for whoever comes near, from either side
+struct go_crucible_of_the_uncrowned_gate : public GameObjectAI
+{
+    using GameObjectAI::GameObjectAI;
+
+    void UpdateAI(uint32 diff) override
+    {
+        _timer += diff;
+        if (_timer < 250)
+            return;
+        _timer = 0;
+
+        // The larger distance to close keeps it still for someone on the edge
+        bool const open = me->GetGoState() == GO_STATE_ACTIVE;
+        bool const wanted = me->SelectNearestPlayer(open ? 6.0f : 5.0f) != nullptr;
+        if (open != wanted)
+            me->SetGoState(wanted ? GO_STATE_ACTIVE : GO_STATE_READY);
+    }
+
+private:
+    uint32 _timer = 0;
+};
+
 // 98092 - Nikki the Gossip
 struct npc_nikki_the_gossip : public ScriptedAI
 {
@@ -1113,6 +1163,7 @@ void AddSC_orderhall_rogue()
 
     // Gameobject
     RegisterGameObjectAI(go_crucible_of_the_uncrowned);
+    RegisterGameObjectAI(go_crucible_of_the_uncrowned_gate);
 
     // Quests
     new quest_the_final_shadow();

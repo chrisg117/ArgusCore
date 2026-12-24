@@ -161,6 +161,7 @@ enum Misc
     SPELL_FALLING_DEBRIS                = 202066,
 
     SOUND_CURRENT_SINKS                 = 38548,
+    SOUND_HOOK_LETS_GO                  = 47439,
     ANIM_KIT_CURRENT_SINKS              = 7503,
 
     SUMMON_GROUP_FALLING_DEBRIS         = 0,
@@ -184,6 +185,9 @@ enum Misc
     SPELL_THE_DREADBLADES               = 202040, // the scene, the credit and the blades in hand
     SPELL_FLY_TO_DALARAN_CLICK          = 202105, // the click on the gryphon: summons the ridden one
     SPELL_FLY_TO_DALARAN                = 217082,
+
+    SPAWN_HOOK_1                        = 15450107,
+    SPAWN_HOOK_2                        = 15450108,
 
     ACTION_ELIZA_RELEASES_THE_GIANT     = 1,
     ACTION_STRIKE_DEGAUZA               = 2,
@@ -447,10 +451,19 @@ public:
             });
         }
 
+        void LetGo(ObjectGuid::LowType hookSpawnId)
+        {
+            if (Creature* hook = instance->GetCreatureBySpawnId(hookSpawnId))
+                hook->PlayDirectSound(SOUND_HOOK_LETS_GO);
+        }
+
         // Counted from Eliza's first words: she sends for the giant after 10 s, it can be fought after 26 s
         void ReleaseTheGiant()
         {
             _scheduler.Schedule(12s, [this](TaskContext) { DeGauzaTalks(SAY_DEGAUZA_WITH_PLEASURE); });
+            // Two hooks hold the giant down, and she lets one go after the other
+            _scheduler.Schedule(13800ms, [this](TaskContext) { LetGo(SPAWN_HOOK_1); });
+            _scheduler.Schedule(15s, [this](TaskContext) { LetGo(SPAWN_HOOK_2); });
             _scheduler.Schedule(15s, [this](TaskContext)
             {
                 if (Creature* degauza = Get(NPC_DEGAUZA_TEMPLE_GROUNDS))
@@ -1171,13 +1184,7 @@ struct npc_raging_current : public ScriptedAI
         DoCastSelf(SPELL_RISING_TIDE, true);
         me->HandleEmoteCommand(EMOTE_ONESHOT_EMERGE);
         _scheduler.Schedule(1450ms, [this](TaskContext) { DoCastSelf(SPELL_TORRENT, true); });
-        // MoveRotate tells the client about each third of a second only, which shows as a jerk at this pace
-        _scheduler.Schedule(1450ms, [this](TaskContext context)
-        {
-            me->SetFacingTo(Position::NormalizeOrientation(me->GetOrientation() - float(2 * M_PI) * 0.1f / 40.0f), true);
-            if (!_sinking)
-                context.Repeat(100ms);
-        });
+        _startOrientation = me->GetOrientation();
         _scheduler.Schedule(5s, [this](TaskContext context)
         {
             if (me->FindNearestCreature(NPC_DREAD_SQUALLSHAPER, 60.0f))
@@ -1192,9 +1199,23 @@ struct npc_raging_current : public ScriptedAI
     void UpdateAI(uint32 diff) override
     {
         _scheduler.Update(diff);
+        if (!_sinking)
+            Turn(diff);
     }
 
 private:
+    // MoveRotate tells the client about each third of a second only, which shows as a jerk at this pace. The angle comes from the time
+    // that has passed, not from the number of steps: they are not all equally long
+    void Turn(uint32 diff)
+    {
+        _turning += diff;
+        _sinceStep += diff;
+        if (_turning < 1450 || _sinceStep < 30)
+            return;
+        _sinceStep = 0;
+        me->SetFacingTo(Position::NormalizeOrientation(_startOrientation - float(2 * M_PI) * float(_turning - 1450) / 40000.0f), true);
+    }
+
     void Sink()
     {
         _sinking = true;
@@ -1207,6 +1228,9 @@ private:
     }
 
     TaskScheduler _scheduler;
+    float _startOrientation = 0.0f;
+    uint32 _turning = 0;
+    uint32 _sinceStep = 0;
     bool _sinking = false;
 };
 
@@ -1518,6 +1542,8 @@ public:
         if (Creature* tethys = player->FindNearestCreature(NPC_TETHYS_BOOTY_BAY, 100.0f))
             tethys->AI()->Talk(SAY_TETHYS_SET_SAIL, player);
         player->UpdateObjectVisibility(true);
+        // Nor may the ship to Ratchet lie at the end of the dock, where the scene's ship passes (retail)
+        player->GetMap()->SendUpdateTransportVisibility(player);
     }
 };
 
@@ -1618,12 +1644,19 @@ class spell_bloodsail_bombardment_aim : public SpellScript
     }
 };
 
-// 208226 - Musket Barrage: "Selected for Musket Barrage, hide!" The data has no spell for its ticks; a pillar between them stops the shots
+// 208226 - Musket Barrage: "Selected for Musket Barrage, hide!" She aims for 8 s and fires once (retail); a pillar between them stops the shot
 class spell_eliza_musket_barrage : public AuraScript
 {
+    // The data has no spell for the ticks
     void HandlePeriodic(AuraEffect const* /*aurEff*/)
     {
         PreventDefaultAction();
+    }
+
+    void HandleRemove(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/)
+    {
+        if (GetTargetApplication()->GetRemoveMode() != AURA_REMOVE_BY_EXPIRE)
+            return;
         Unit* eliza = GetCaster();
         if (eliza && eliza->IsAlive() && eliza->IsWithinLOSInMap(GetTarget()))
             eliza->CastSpell(GetTarget(), SPELL_MUSKET_BARRAGE_SHOT, true);
@@ -1632,6 +1665,7 @@ class spell_eliza_musket_barrage : public AuraScript
     void Register() override
     {
         OnEffectPeriodic += AuraEffectPeriodicFn(spell_eliza_musket_barrage::HandlePeriodic, EFFECT_0, SPELL_AURA_PERIODIC_TRIGGER_SPELL);
+        AfterEffectRemove += AuraEffectRemoveFn(spell_eliza_musket_barrage::HandleRemove, EFFECT_0, SPELL_AURA_PERIODIC_TRIGGER_SPELL, AURA_EFFECT_HANDLE_REAL);
     }
 };
 
