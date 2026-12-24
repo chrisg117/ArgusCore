@@ -225,12 +225,13 @@ static constexpr Milliseconds CommandShipsDelay = 18s;
 static constexpr Milliseconds CommandShipsFireDelay = 30500ms;
 static constexpr Milliseconds CommandShipsFireAgainDelay = 53600ms;
 
-// The Command Ships that come then, behind the tomb
+// The Command Ships that come then, behind the tomb. In the sniff they are 620 to 680 yards from where the forces
+// gather, and nothing is seen farther away than 533 here, so they are nearer, in the same directions.
 Position const FinaleShipPositions[] =
 {
-    { 1746.3f, 1115.6f, 195.7f, 2.2f },
-    { 1597.9f, 1052.6f, 200.2f, 1.7f },
-    { 1426.3f, 1070.2f, 198.8f, 1.2f }
+    { 1721.2f, 1230.6f, 172.9f, 2.2f },
+    { 1602.5f, 1220.6f, 168.9f, 1.7f },
+    { 1476.5f, 1240.2f, 166.7f, 1.2f }
 };
 
 // Where a player is taken when the cinematic is over: the deck of the gunship over Stormwind Harbor. The
