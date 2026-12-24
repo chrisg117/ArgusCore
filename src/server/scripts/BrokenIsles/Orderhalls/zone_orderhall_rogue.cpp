@@ -15,6 +15,7 @@
  * with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include "titanstrike.h"
 #include "ScriptMgr.h"
 #include "AreaTrigger.h"
 #include "AreaTriggerAI.h"
@@ -76,6 +77,9 @@ enum TheFinalShadow
     GO_CHAIR                                = 246670,
 
     NPC_SEAT_INDUCTED                       = 106259,
+    NPC_LORD_JORACH_RAVENHOLDT              = 101513,
+
+    ACTION_JORACH_INDUCTS                   = 1, // a rogue sat down: he walks round the table as the council speaks
 
     SPELL_SIT_IN_CHAIR                      = 210001,
     SPELL_SIT_IN_CHAIR_INDUCTED             = 210518,
@@ -142,6 +146,9 @@ class spell_rogue_sit_in_chair_aura : public AuraScript
     void HandleApply(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/)
     {
         UpdateChair(GetTarget());
+
+        if (Creature* jorach = GetClosestCreatureWithOptions(GetTarget(), 30.0f, { .CreatureId = NPC_LORD_JORACH_RAVENHOLDT, .IgnorePrivateObjects = true }))
+            jorach->AI()->DoAction(ACTION_JORACH_INDUCTS);
     }
 
     void HandleRemove(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/)
@@ -171,8 +178,8 @@ class spell_rogue_sit_in_chair_aura : public AuraScript
 // The client offers no talk with Jorach from the chair, so the quest cannot be handed in before that
 class spell_rogue_sit_in_chair_inducted : public AuraScript
 {
-    // Conversation 1192 begins a second after the rogue sits down (225255) and lasts 87; the first seat took 72 of them
-    static constexpr Milliseconds RestOfConversation = 16s;
+    // Conversation 1192 begins a second after the rogue sits down (225255) and lasts 76.4; the first seat took 72 of them
+    static constexpr Milliseconds RestOfConversation = 5500ms;
 
     void HandleApply(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/)
     {
@@ -264,6 +271,31 @@ class spell_rogue_force_specialization : public SpellScript
     }
 };
 
+enum AFriendlyAccord
+{
+    QUEST_A_FRIENDLY_ACCORD                 = 40847,
+
+    NPC_TETHYS_AT_THE_TABLE                 = 94159,
+
+    CONVERSATION_A_FRIENDLY_ACCORD          = 1210
+};
+
+// 40847 - A Friendly Accord
+class quest_a_friendly_accord : public QuestScript
+{
+public:
+    quest_a_friendly_accord() : QuestScript("quest_a_friendly_accord") { }
+
+    void OnQuestStatusChange(Player* player, Quest const* /*quest*/, QuestStatus oldStatus, QuestStatus newStatus) override
+    {
+        if (oldStatus != QUEST_STATUS_NONE || newStatus != QUEST_STATUS_INCOMPLETE)
+            return;
+
+        if (Creature* tethys = GetClosestCreatureWithOptions(player, 30.0f, { .CreatureId = NPC_TETHYS_AT_THE_TABLE, .IgnorePrivateObjects = true }))
+            Titanstrike::StartConversation(CONVERSATION_A_FRIENDLY_ACCORD, player, { { 0, tethys } }, player->GetGUID());
+    }
+};
+
 enum HonoringSuccess
 {
     QUEST_HONORING_SUCCESS                  = 40950,
@@ -273,11 +305,15 @@ enum HonoringSuccess
     OBJECTIVE_VANESSA_DEFEATED              = 281567,
 
     NPC_PRINCESS_TESS_GREYMANE              = 94138,
-    NPC_GARONA_HALFORCEN                    = 94141,
     NPC_FLEET_ADMIRAL_TETHYS                = 94159,
     NPC_TAOSHI                              = 98100,
     NPC_VALEERA_SANGUINAR                   = 98102,
     NPC_VANESSA_VANCLEEF                    = 102534,
+    NPC_HIRED_BARD                          = 101500,
+    NPC_FILIUS_SPARKSTACHE                  = 102641,
+    NPC_MYROKOS_SILENTFORM                  = 105997,
+    NPC_PEACEKEEPER_1                       = 105865,
+    NPC_PEACEKEEPER_2                       = 105871,
     NPC_KILL_CREDIT_TABLE_REACHED           = 106260,
 
     GOSSIP_MENU_JORACH_DECISION             = 19545,
@@ -286,10 +322,12 @@ enum HonoringSuccess
     SPELL_VANESSA_DEFEATED                  = 202529,
     SPELL_BACKSLASH                         = 206867,
     SPELL_RIPOSTE                           = 206866,
+    SPELL_BATTLE_FATIGUE                    = 206868,
     SPELL_TOAST                             = 210519,
     SPELL_POISONED                          = 210524,
     SPELL_TOAST_BLACKOUT                    = 210528,
     SPELL_ABLE_TO_RAISE_GLASS               = 210531,
+    SPELL_SAPPED                            = 210539,
 
     SAY_JORACH_TOAST                        = 0,
     SAY_JORACH_DREADBLADES                  = 1,
@@ -313,6 +351,7 @@ enum HonoringSuccess
     SAY_VANESSA_NO                          = 6,
     SAY_VANESSA_STOP                        = 7,
     SAY_VANESSA_PREFER_TO_LIVE              = 8,
+    SAY_VANESSA_OTHERS_WERE_RIGHT           = 9,
 
     ACTION_VANESSA_SPEAKS                   = 1,
     ACTION_VANESSA_ATTACKS                  = 2,
@@ -322,7 +361,9 @@ enum HonoringSuccess
     POINT_VANESSA_HOME                      = 1
 };
 
-static constexpr Position VanessaPosition = { -938.244f, 4545.82f, 698.156f, 2.99832f };
+static constexpr Position VanessaPosition = { -937.06f, 4545.6f, 698.24f, 2.99832f };
+static constexpr Position PeacekeeperPosition1 = { -919.87f, 4544.45f, 701.0f, 2.69f };
+static constexpr Position PeacekeeperPosition2 = { -921.97f, 4540.04f, 700.99f, 2.74f };
 
 // 101513 - Lord Jorach Ravenholdt, for all to see. The toast is played by copies of him and the council that only the rogue it is
 // for can see: others at the table find them awake
@@ -348,9 +389,40 @@ struct npc_lord_jorach_ravenholdt_council : public ScriptedAI
             StartToast(player);
     }
 
+    // The way round the table and its pace are those of a retail sniff (12.1.7.71586); the council begins a second after the rogue sat down
+    void DoAction(int32 action) override
+    {
+        if (action != ACTION_JORACH_INDUCTS || _inducting)
+            return;
+
+        _inducting = true;
+        auto walkTo = [this](Milliseconds when, Position place)
+        {
+            _scheduler.Schedule(when, [this, place](TaskContext)
+            {
+                me->SetWalk(true);
+                me->GetMotionMaster()->MovePoint(0, place);
+            });
+        };
+        walkTo(22s, { -958.0f, 4551.3f, 698.2f });
+        walkTo(25s, { -958.8f, 4552.3f, 698.2f });
+        walkTo(37s, { -960.0f, 4548.0f, 698.4f });
+        walkTo(42s, { -960.2f, 4546.2f, 698.4f });
+        walkTo(54s, me->GetHomePosition());
+        for (Milliseconds when : { 27s, 34s, 44s })
+            _scheduler.Schedule(when, [this](TaskContext) { me->HandleEmoteCommand(EMOTE_ONESHOT_TALK); });
+        _scheduler.Schedule(59s, [this](TaskContext)
+        {
+            me->SetFacingTo(me->GetHomePosition().GetOrientation());
+            _inducting = false;
+        });
+    }
+
     // A rogue who died, left the hall or logged out comes back to the table, and the toast goes on from what is already done
     void UpdateAI(uint32 diff) override
     {
+        _scheduler.Update(diff);
+
         _timer += diff;
         if (_timer < 2000)
             return;
@@ -369,10 +441,12 @@ private:
         if (GetClosestCreatureWithOptions(me, 10.0f, { .CreatureId = me->GetEntry(), .IgnoreNotOwnedPrivateObjects = false, .PrivateObjectOwnerGuid = player->GetGUID() }))
             return;
 
-        me->SummonPersonalClone(me->GetPosition(), TEMPSUMMON_MANUAL_DESPAWN, 0s, 0, 0, player);
+        me->SummonPersonalClone(me->GetHomePosition(), TEMPSUMMON_MANUAL_DESPAWN, 0s, 0, 0, player);
     }
 
+    TaskScheduler _scheduler;
     uint32 _timer = 0;
+    bool _inducting = false;
 };
 
 // 101513 - Lord Jorach Ravenholdt, one rogue's own: the whole of Honoring Success (40950)
@@ -397,7 +471,8 @@ struct npc_lord_jorach_ravenholdt_toast : public ScriptedAI
         if (!player)
             return;
 
-        for (uint32 entry : { NPC_PRINCESS_TESS_GREYMANE, NPC_GARONA_HALFORCEN, NPC_FLEET_ADMIRAL_TETHYS, NPC_TAOSHI, NPC_VALEERA_SANGUINAR })
+        for (uint32 entry : { NPC_PRINCESS_TESS_GREYMANE, NPC_FLEET_ADMIRAL_TETHYS, NPC_TAOSHI, NPC_VALEERA_SANGUINAR,
+            NPC_HIRED_BARD, NPC_FILIUS_SPARKSTACHE, NPC_MYROKOS_SILENTFORM })
         {
             Creature* original = GetClosestCreatureWithOptions(me, 30.0f, { .CreatureId = entry, .IgnorePrivateObjects = true });
             if (!original)
@@ -406,6 +481,7 @@ struct npc_lord_jorach_ravenholdt_toast : public ScriptedAI
             if (TempSummon* copy = original->SummonPersonalClone(original->GetPosition(), TEMPSUMMON_MANUAL_DESPAWN, 0s, 0, 0, player))
             {
                 copy->SetAIAnimKitId(original->GetAIAnimKitId());
+                copy->GetMotionMaster()->MoveIdle();
                 _council.push_back(copy->GetGUID());
             }
         }
@@ -445,6 +521,7 @@ struct npc_lord_jorach_ravenholdt_toast : public ScriptedAI
                 {
                     _scheduler.CancelAll();
                     _stage = Stage::Glass;
+                    RaiseGlasses();
                     CouncilTalk(NPC_TAOSHI, SAY_TAOSHI_WELL_DONE, player);
                 }
                 else if (_offered && !player->HasAura(SPELL_ABLE_TO_RAISE_GLASS)) // logged out in between: Jorach starts anew
@@ -468,6 +545,9 @@ struct npc_lord_jorach_ravenholdt_toast : public ScriptedAI
             case Stage::Surrender:
                 break;
             case Stage::Done:
+                // The others see to Vanessa from here on
+                if (status == QUEST_STATUS_REWARDED)
+                    DespawnGuests();
                 // The copy hands out the reward and the next quest; the council is back to itself after that
                 if (status == QUEST_STATUS_REWARDED && (_rewardedFor += 250) >= 30000)
                     End(player);
@@ -508,10 +588,10 @@ private:
 
     void ProposeToast(Player* player)
     {
-        JorachSays(4s, SAY_JORACH_TOAST);
-        JorachSays(8s, SAY_JORACH_DREADBLADES);
-        JorachSays(19s, SAY_JORACH_RAISE_A_GLASS);
-        _scheduler.Schedule(26s, [this](TaskContext)
+        JorachSays(3600ms, SAY_JORACH_TOAST);
+        JorachSays(7200ms, SAY_JORACH_DREADBLADES);
+        JorachSays(18200ms, SAY_JORACH_RAISE_A_GLASS);
+        _scheduler.Schedule(25300ms, [this](TaskContext)
         {
             Player* player = GetRogue();
             if (!player)
@@ -527,15 +607,25 @@ private:
     {
         if (player->IsQuestObjectiveComplete(QUEST_HONORING_SUCCESS, OBJECTIVE_CELEBRATE_YOUR_VICTORY))
         {
-            CouncilTalk(NPC_PRINCESS_TESS_GREYMANE, SAY_TESS_VANESSA, player);
+            PoisonCouncil();
             VanessaAppears(ACTION_VANESSA_SPEAKS);
         }
         else if (player->HasAura(SPELL_TOAST_BLACKOUT))
         {
             if (_poisoned)
                 return;
-            CouncilTalk(NPC_FLEET_ADMIRAL_TETHYS, SAY_TETHYS_THIS_BREW, player);
-            PoisonCouncil();
+            _poisoned = true;
+            // One after the other, and Vanessa's helpers see to the others in the room
+            Drop(100ms, NPC_PRINCESS_TESS_GREYMANE);
+            Drop(900ms, NPC_VALEERA_SANGUINAR);
+            Drop(900ms, NPC_FLEET_ADMIRAL_TETHYS);
+            _scheduler.Schedule(900ms, [this](TaskContext) { me->CastSpell(me, SPELL_POISONED, true); });
+            Drop(1300ms, NPC_TAOSHI);
+            Drop(3400ms, NPC_MYROKOS_SILENTFORM);
+            Drop(3800ms, NPC_HIRED_BARD);
+            Drop(3800ms, NPC_FILIUS_SPARKSTACHE);
+            _scheduler.Schedule(1s, [this](TaskContext) { CouncilTalk(NPC_FLEET_ADMIRAL_TETHYS, SAY_TETHYS_THIS_BREW, GetRogue()); });
+            _scheduler.Schedule(6300ms, [this](TaskContext) { CouncilTalk(NPC_PRINCESS_TESS_GREYMANE, SAY_TESS_VANESSA, GetRogue()); });
         }
         else if (player->HasAura(SPELL_TOAST))
             _soberFor = 0;
@@ -548,13 +638,38 @@ private:
         }
     }
 
+    void RaiseGlasses()
+    {
+        me->HandleEmoteCommand(EMOTE_ONESHOT_EAT_NO_SHEATHE);
+        for (uint32 entry : { NPC_PRINCESS_TESS_GREYMANE, NPC_FLEET_ADMIRAL_TETHYS, NPC_TAOSHI, NPC_VALEERA_SANGUINAR })
+            if (Creature* member = GetCouncilMember(entry))
+                member->HandleEmoteCommand(EMOTE_ONESHOT_EAT_NO_SHEATHE);
+    }
+
+    static uint32 GetDownSpell(uint32 entry)
+    {
+        return entry == NPC_HIRED_BARD || entry == NPC_FILIUS_SPARKSTACHE || entry == NPC_MYROKOS_SILENTFORM ? SPELL_SAPPED : SPELL_POISONED;
+    }
+
+    void Drop(Milliseconds when, uint32 entry)
+    {
+        _scheduler.Schedule(when, [this, entry](TaskContext)
+        {
+            if (Creature* member = GetCouncilMember(entry))
+                member->CastSpell(member, GetDownSpell(entry), true);
+        });
+    }
+
+    // Whoever is not down yet
     void PoisonCouncil()
     {
         _poisoned = true;
-        me->CastSpell(me, SPELL_POISONED, true);
+        if (!me->HasAura(SPELL_POISONED))
+            me->CastSpell(me, SPELL_POISONED, true);
         for (ObjectGuid const& guid : _council)
             if (Creature* member = ObjectAccessor::GetCreature(*me, guid))
-                member->CastSpell(member, SPELL_POISONED, true);
+                if (uint32 spell = GetDownSpell(member->GetEntry()); !member->HasAura(spell))
+                    member->CastSpell(member, spell, true);
     }
 
     void VanessaAppears(int32 action)
@@ -569,27 +684,39 @@ private:
 
     void Surrender()
     {
-        _scheduler.Schedule(4s, [this](TaskContext)
+        // Two of the hall's guards come running
+        _scheduler.Schedule(2s, [this](TaskContext)
+        {
+            for (auto const& [entry, place] : { std::pair<uint32, Position>(NPC_PEACEKEEPER_1, PeacekeeperPosition1), { NPC_PEACEKEEPER_2, PeacekeeperPosition2 } })
+                if (TempSummon* guard = me->SummonCreature(entry, place, TEMPSUMMON_MANUAL_DESPAWN, 0s, 0, 0, me->GetPrivateObjectOwner()))
+                    _guards.push_back(guard->GetGUID());
+        });
+        _scheduler.Schedule(4500ms, [this](TaskContext)
         {
             me->RemoveAurasDueToSpell(SPELL_POISONED);
             for (ObjectGuid const& guid : _council)
                 if (Creature* member = ObjectAccessor::GetCreature(*me, guid))
-                    member->RemoveAurasDueToSpell(SPELL_POISONED);
+                    member->RemoveAurasDueToSpell(GetDownSpell(member->GetEntry()));
             CouncilTalk(NPC_PRINCESS_TESS_GREYMANE, SAY_TESS_MY_HEAD, GetRogue());
         });
-        _scheduler.Schedule(11s, [this](TaskContext)
+        _scheduler.Schedule(9300ms, [this](TaskContext)
         {
             CouncilTalk(NPC_VALEERA_SANGUINAR, SAY_VALEERA_NODS, GetRogue());
         });
-        JorachSays(13s, SAY_JORACH_LIVE_OR_DIE);
-        _scheduler.Schedule(25s, [this](TaskContext)
+        JorachSays(11700ms, SAY_JORACH_LIVE_OR_DIE);
+        _scheduler.Schedule(25500ms, [this](TaskContext)
         {
             if (Creature* vanessa = ObjectAccessor::GetCreature(*me, _vanessa))
                 vanessa->AI()->Talk(SAY_VANESSA_PREFER_TO_LIVE, GetRogue());
         });
         JorachSays(29s, SAY_JORACH_SETTLED);
-        JorachSays(38s, SAY_JORACH_YOUR_FATHER);
-        _scheduler.Schedule(38s, [this](TaskContext)
+        _scheduler.Schedule(46300ms, [this](TaskContext)
+        {
+            if (Creature* vanessa = ObjectAccessor::GetCreature(*me, _vanessa))
+                vanessa->AI()->Talk(SAY_VANESSA_OTHERS_WERE_RIGHT, GetRogue());
+        });
+        JorachSays(37300ms, SAY_JORACH_YOUR_FATHER);
+        _scheduler.Schedule(37300ms, [this](TaskContext)
         {
             if (Player* player = GetRogue())
                 player->CastSpell(player, SPELL_VANESSA_DEFEATED, true);
@@ -603,16 +730,26 @@ private:
         if (player)
             for (uint32 spell : { SPELL_ABLE_TO_RAISE_GLASS, SPELL_TOAST, SPELL_TOAST_BLACKOUT })
                 player->RemoveAurasDueToSpell(spell);
-        if (Creature* vanessa = ObjectAccessor::GetCreature(*me, _vanessa))
-            vanessa->DespawnOrUnsummon();
+        DespawnGuests();
         for (ObjectGuid const& guid : _council)
             if (Creature* member = ObjectAccessor::GetCreature(*me, guid))
                 member->DespawnOrUnsummon();
         me->DespawnOrUnsummon();
     }
 
+    void DespawnGuests()
+    {
+        if (Creature* vanessa = ObjectAccessor::GetCreature(*me, _vanessa))
+            vanessa->DespawnOrUnsummon();
+        for (ObjectGuid const& guid : _guards)
+            if (Creature* guard = ObjectAccessor::GetCreature(*me, guid))
+                guard->DespawnOrUnsummon();
+        _guards.clear();
+    }
+
     TaskScheduler _scheduler;
     std::vector<ObjectGuid> _council;
+    std::vector<ObjectGuid> _guards;
     ObjectGuid _vanessa;
     Stage _stage = Stage::Speech;
     uint32 _timer = 0;
@@ -647,7 +784,8 @@ public:
     }
 };
 
-// 102534 - Vanessa VanCleef, after the rogue she was passed over for, and no one else
+// 102534 - Vanessa VanCleef, after the rogue she was passed over for, and no one else. Her timers and the health at which she speaks and
+// yields are those of a retail sniff (12.1.7.71586); she tires as the fight goes on
 struct npc_vanessa_vancleef_uncrowned : public ScriptedAI
 {
     using ScriptedAI::ScriptedAI;
@@ -664,9 +802,9 @@ struct npc_vanessa_vancleef_uncrowned : public ScriptedAI
         switch (action)
         {
             case ACTION_VANESSA_SPEAKS:
-                Say(2s, SAY_VANESSA_DEADMINES);
-                Say(17s, SAY_VANESSA_FAVORED);
-                Say(31s, SAY_VANESSA_PITY);
+                Say(3400ms, SAY_VANESSA_DEADMINES);
+                Say(18s, SAY_VANESSA_FAVORED);
+                Say(30s, SAY_VANESSA_PITY);
                 TurnHostile(33s, 8s);
                 break;
             case ACTION_VANESSA_ATTACKS:
@@ -693,15 +831,17 @@ struct npc_vanessa_vancleef_uncrowned : public ScriptedAI
         _scheduler.CancelAll();
         Talk(SAY_VANESSA_HOW_LONG, GetRogue());
         me->SetReactState(REACT_AGGRESSIVE);
-        _fight.Schedule(8s, [this](TaskContext context)
+        _fight.Schedule(8500ms, [this](TaskContext context)
         {
             DoCastVictim(SPELL_BACKSLASH);
-            context.Repeat(14s);
+            context.Repeat(12200ms);
         });
-        _fight.Schedule(26s, [this](TaskContext context)
+        // It stacks to 20
+        _fight.Schedule(3600ms, [this](TaskContext context)
         {
-            DoCastSelf(SPELL_RIPOSTE);
-            context.Repeat(30s);
+            DoCastSelf(SPELL_BATTLE_FATIGUE, true);
+            if (context.GetRepeatCounter() < 19)
+                context.Repeat(3650ms);
         });
     }
 
@@ -720,6 +860,12 @@ struct npc_vanessa_vancleef_uncrowned : public ScriptedAI
                 Talk(text, GetRogue());
                 break;
             }
+
+        if (!_riposted && me->HealthBelowPctDamaged(RiposteHealthPct, damage))
+        {
+            _riposted = true;
+            _fight.Schedule(500ms, [this](TaskContext) { DoCastSelf(SPELL_RIPOSTE); });
+        }
 
         if (!me->HealthBelowPctDamaged(YieldHealthPct, damage))
             return;
@@ -741,10 +887,8 @@ struct npc_vanessa_vancleef_uncrowned : public ScriptedAI
 
     void MovementInform(uint32 type, uint32 id) override
     {
-        if (type != POINT_MOTION_TYPE || id != POINT_VANESSA_HOME)
-            return;
-        me->SetFacingTo(VanessaPosition.GetOrientation());
-        me->SetStandState(UNIT_STAND_STATE_KNEEL);
+        if (type == EFFECT_MOTION_TYPE && id == POINT_VANESSA_HOME)
+            Kneel();
     }
 
     void UpdateAI(uint32 diff) override
@@ -756,12 +900,13 @@ struct npc_vanessa_vancleef_uncrowned : public ScriptedAI
     }
 
 private:
-    static constexpr int32 YieldHealthPct = 23;
+    static constexpr int32 YieldHealthPct = 25;
+    static constexpr int32 RiposteHealthPct = 50;
     static constexpr std::array<std::pair<int32, uint8>, 3> HealthLines =
     { {
         { 40, SAY_VANESSA_NO },
         { 60, SAY_VANESSA_SHOW_ME },
-        { 80, SAY_VANESSA_BUSINESS }
+        { 75, SAY_VANESSA_BUSINESS }
     } };
 
     Player* GetRogue() const { return ObjectAccessor::GetPlayer(*me, me->GetPrivateObjectOwner()); }
@@ -798,13 +943,24 @@ private:
         me->SetImmuneToAll(true);
         me->SetRegenerateHealth(false);
         Talk(SAY_VANESSA_STOP, GetRogue());
-        me->GetMotionMaster()->MovePoint(POINT_VANESSA_HOME, VanessaPosition);
+        // She leaps back to where she stood
+        if (me->GetExactDist(VanessaPosition) > 1.0f)
+            me->GetMotionMaster()->MoveJump(VanessaPosition, 8.0f, 8.89f, POINT_VANESSA_HOME);
+        else
+            Kneel();
+    }
+
+    void Kneel()
+    {
+        me->SetFacingTo(VanessaPosition.GetOrientation());
+        me->SetStandState(UNIT_STAND_STATE_KNEEL);
     }
 
     TaskScheduler _scheduler;
     TaskScheduler _fight;
     uint8 _lastLine = SAY_VANESSA_HOW_LONG;
     bool _yielded = false;
+    bool _riposted = false;
 };
 
 enum HallOfShadowsOpening
@@ -814,6 +970,9 @@ enum HallOfShadowsOpening
     QUEST_LETHAL_EFFICIENCY                 = 40997,
 
     OBJECTIVE_MARIN_CONVINCED               = 281615,
+
+    CONVERSATION_TAKE_YOUR_TIME             = 1205,
+    CONVERSATION_WATCH_YOUR_BACK            = 1206,
 
     GOSSIP_MENU_MARIN                       = 19255,
     GOSSIP_OPTION_MARIN_GOLD                = 0,
@@ -924,8 +1083,16 @@ struct npc_nikki_the_gossip : public ScriptedAI
         if (quest->GetQuestId() != QUEST_LETHAL_EFFICIENCY)
             return;
 
+        Titanstrike::StartConversation(CONVERSATION_TAKE_YOUR_TIME, me, { { 0, me } }, player->GetGUID());
+
         if (std::any_of(ZoneQuests.begin(), ZoneQuests.end(), [player](uint32 zoneQuest) { return player->GetQuestStatus(zoneQuest) != QUEST_STATUS_NONE; }))
             player->CastSpell(player, SPELL_ZONE_BREADCRUMB_ALREADY_OBTAINED, true);
+    }
+
+    void OnQuestReward(Player* player, Quest const* quest, LootItemType /*type*/, uint32 /*opt*/) override
+    {
+        if (quest->GetQuestId() == QUEST_LETHAL_EFFICIENCY)
+            Titanstrike::StartConversation(CONVERSATION_WATCH_YOUR_BACK, me, { { 0, me } }, player->GetGUID());
     }
 };
 
@@ -947,6 +1114,7 @@ void AddSC_orderhall_rogue()
     // Quests
     new quest_the_final_shadow();
     new quest_a_worthy_blade();
+    new quest_a_friendly_accord();
 
     // Choice
     new playerchoice_weapons_of_legend_rogue();
