@@ -39,6 +39,9 @@ class TC_GAME_API Transport final : public GameObject, public TransportBase
         bool Create(ObjectGuid::LowType guidlow, uint32 entry, float x, float y, float z, float ang);
         void CleanupsBeforeDelete(bool finalCleanup = true) override;
 
+        // Transports are sent to players by the map, not by the grids: phase and visibility conditions are looked at here
+        bool IsShownTo(Player const* player) const;
+
         void Update(uint32 diff) override;
 
         void BuildUpdate(UpdateDataMapType& data_map) override;

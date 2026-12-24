@@ -594,7 +594,7 @@ bool Map::AddToMap(Transport* obj)
         // Broadcast creation to players
         for (Map::PlayerList::const_iterator itr = GetPlayers().begin(); itr != GetPlayers().end(); ++itr)
         {
-            if (itr->GetSource()->GetTransport() != obj && itr->GetSource()->InSamePhase(obj))
+            if (itr->GetSource()->GetTransport() != obj && obj->IsShownTo(itr->GetSource()))
             {
                 UpdateData data(GetId());
                 obj->BuildCreateUpdateBlockForPlayer(&data, itr->GetSource());
@@ -1920,7 +1920,7 @@ void Map::SendInitTransports(Player* player)
     UpdateData transData(GetId());
     for (Transport* transport : _transports)
     {
-        if (transport->IsInWorld() && transport != player->GetTransport() && player->InSamePhase(transport))
+        if (transport->IsInWorld() && transport != player->GetTransport() && transport->IsShownTo(player))
         {
             transport->BuildCreateUpdateBlockForPlayer(&transData, player);
             player->m_visibleTransports.insert(transport->GetGUID());
@@ -2069,7 +2069,7 @@ void Map::SendUpdateTransportVisibility(Player* player)
             continue;
 
         auto transportItr = player->m_visibleTransports.find(transport->GetGUID());
-        if (player->InSamePhase(transport))
+        if (transport->IsShownTo(player))
         {
             if (transportItr == player->m_visibleTransports.end())
             {
