@@ -92,6 +92,10 @@ static constexpr float ChaosGuardAnchorDistance = 6.0f;
 // said so. How long it is, is not known.
 static constexpr Seconds BlackCitySceneTimeout = 120s;
 
+// How long after that cutscene has started the leaders and the forces are at the edge of the city, a moment before it
+// asks for the player to be taken there. From a retail sniff (12.1.7.71586).
+static constexpr Milliseconds ForcesAtTheBridgeDelay = 21500ms;
+
 // Where the leaders are when players come out of that cutscene
 Position const VarianBridgePosition = { 1410.5f, 2152.0f, 21.5f, 4.78f };
 Position const GennBridgePosition   = { 1417.0f, 2150.0f, 21.5f, 4.78f };
@@ -115,7 +119,7 @@ static constexpr float BeachEndX = 650.0f;
 // How long after the first player has come out of the cutscene Gelbin asks how to get across, the bridge that Jaina
 // has started on by then is there, and the forces cross it
 static constexpr Milliseconds GelbinAsksDelay = 11500ms;
-static constexpr Milliseconds JainaBridgeDelay = 17s;
+static constexpr Milliseconds JainaBridgeDelay = 17200ms;
 static constexpr Milliseconds ForcesCrossDelay = 24s;
 
 // How near to the middle of the ledge before the pool a player has to come for what happens there to start
@@ -168,6 +172,13 @@ static constexpr Milliseconds IntoTheCityDelay = 24700ms;
 // How many of the Black City's 300 points make Varian say that it is halfway done
 static constexpr uint32 BlackCityHalfwayPoints = 150;
 
+// How long what the blast of the falling portal comes from stays
+static constexpr Seconds GatewayBlastTime = 10s;
+
+// When the wreck of an Unattended Cannon is hidden, and when it is gone. From a retail sniff (12.1.7.71586).
+static constexpr Milliseconds CannonHideDelay = 1200ms;
+static constexpr Milliseconds CannonWreckTime = 2500ms;
+
 // How long a stage's demons take to be gone when it has ended
 static constexpr Milliseconds LegionByeTime = 2s;
 
@@ -189,7 +200,7 @@ static constexpr Milliseconds BridgeFormDelay = 500ms;
 static constexpr Milliseconds HordeLeavesDelay = 10900ms;
 static constexpr Milliseconds JainaToSecondIceDelay = 1200ms;
 static constexpr Milliseconds JainaSecondIceDelay = 4s;
-static constexpr Milliseconds SecondBridgeDelay = 9700ms;
+static constexpr Milliseconds SecondBridgeDelay = 10100ms;
 static constexpr Milliseconds SecondCrossDelay = 13s;
 static constexpr float VarianAtTheChasmDistance = 15.0f;
 
@@ -210,7 +221,7 @@ static constexpr float GuldanForcesSpacing = 3.5f;
 Position const GuldanPoolPosition = { 1537.4f, 1743.3f, 53.0f, 2.7f };
 
 // Where Gul'dan stands before the tomb, and how far from it he may be without being put there
-Position const GuldanTombPosition = { 1660.2f, 1655.8f, 79.3f, 2.2f };
+Position const GuldanTombPosition = { 1660.16f, 1655.85f, 79.33f, 2.3387f };
 static constexpr float GuldanTombDistance = 60.0f;
 
 // Where what he summons his demons with goes
@@ -433,6 +444,9 @@ public:
                     break;
                 case NPC_ANCHORING_CRYSTAL:
                     CrystalDestroyed(creature);
+                    break;
+                case NPC_UNATTENDED_CANNON:
+                    CannonDestroyed(creature);
                     break;
                 case NPC_DREAD_COMMANDER_ARGANOTH:
                     SendScenarioEvent(GAME_EVENT_ARGANOTH_SLAIN);
@@ -891,6 +905,7 @@ public:
                     break;
                 // The forces fall back from the anchors
                 case STAGE_DESTROY_THE_PORTAL:
+                    CollapseTheGateway();
                     instance->SpawnGroupDespawn(SPAWN_GROUP_DESTROY_THE_PORTAL, true);
                     instance->SpawnGroupDespawn(SPAWN_GROUP_COMMAND_SHIP, true);
                     _scheduler.CancelGroup(TASK_GROUP_DESTROY_THE_PORTAL);
@@ -1211,6 +1226,31 @@ public:
             SetEntranceLocation(WORLD_SAFE_LOC_ALLIANCE_CITY);
         }
 
+        // The demons' portal goes down with a blast, and does so for the client as well: an object that is only removed
+        // is gone at once
+        void CollapseTheGateway()
+        {
+            GameObject* gateway = instance->GetGameObjectBySpawnId(SPAWN_ID_LEGION_GATEWAY);
+            if (!gateway)
+                return;
+
+            if (Creature* blast = instance->SummonCreature(NPC_GENERAL_PURPOSE_BUNNY, gateway->GetPosition(), nullptr, GatewayBlastTime))
+                blast->CastSpell(blast, SPELL_GATEWAY_DESTRUCTION_VISUAL, true);
+
+            gateway->Delete();
+        }
+
+        // The wreck of an Unattended Cannon is hidden a moment after it is destroyed, and then gone
+        void CannonDestroyed(Creature* cannon)
+        {
+            cannon->DespawnOrUnsummon(CannonWreckTime);
+            _scheduler.Schedule(CannonHideDelay, [this, guid = cannon->GetGUID()](TaskContext /*context*/)
+            {
+                if (Creature* wreck = instance->GetCreature(guid))
+                    wreck->SetDisplayId(DISPLAY_INVISIBLE);
+            });
+        }
+
         // The demons who are left in the Black City are taken away, and everything else in it is gone after them
         void ClearTheBlackCity()
         {
@@ -1247,7 +1287,8 @@ public:
         // is over.
         // A cutscene plays first, "Stage 3 Scene", in which Jaina finds Tirion across the chasm. On retail a player
         // is taken to the edge of the city as it asks for that. Most of the city is too far from Tirion for the core to
-        // let a client see him, so here that is done as it starts. The leaders and the forces are there by then, and
+        // let a client see him, so here that is done as it starts. The leaders and the forces stay in the city until
+        // the cutscene is nearly over, or they would be seen in it at the edge while Jaina is still up in the city. Then
         // Jaina makes a bridge of ice across the gap to the crevasse. Gul'dan holds Tirion over the pool behind it.
         // When players get to the ledge before the pool Tirion warns them, Krosus rises and breathes on him, and
         // he falls. Gul'dan sends Krosus at the leaders of both factions, and that ends the stage.
@@ -1272,7 +1313,13 @@ public:
                 player->CastSpell(player, SPELL_STAGE_3_SCENE, true);
             });
 
-            PlaceForcesAtTheBridge();
+            _allianceForcesCharging = false;
+            _allianceRallyPoint = RALLY_POINT_NONE;
+            _forcesAtTheBridge = false;
+            _scheduler.Schedule(ForcesAtTheBridgeDelay, TASK_GROUP_BLACK_CITY_SCENE, [this](TaskContext /*context*/)
+            {
+                PlaceForcesAtTheBridge();
+            });
 
             _scheduler.Schedule(BlackCitySceneTimeout, TASK_GROUP_BLACK_CITY_SCENE, [this](TaskContext /*context*/)
             {
@@ -1289,9 +1336,13 @@ public:
         }
 
         // Puts the leaders and those of the forces that still live at the edge of the city, to stay until the bridge
-        // is there. They would run back into the city after demons that others there summoned.
+        // is there, which Jaina starts on. They would run back into the city after demons that others there summoned.
         void PlaceForcesAtTheBridge()
         {
+            if (_forcesAtTheBridge)
+                return;
+
+            _forcesAtTheBridge = true;
             _allianceForcesCharging = false;
             _allianceRallyPoint = RALLY_POINT_NONE;
 
@@ -1301,6 +1352,7 @@ public:
             PlaceAt(GetCreature(DATA_GELBIN_MEKKATORQUE), GelbinBridgePosition);
 
             PlaceForcesInRows(ForcesBridgePosition, ForcesBridgeSpacing);
+            MakeIce(JainaFirstIcePosition);
         }
 
         // Puts the leaders in a row that runs from north to south, with its middle at the given place, and
@@ -1357,7 +1409,8 @@ public:
         }
 
         // The cutscene is over for the player, who is taken to the edge of the city. The first one to get
-        // there has Gelbin ask how to get across, and Jaina make the bridge of ice.
+        // there has Gelbin ask how to get across, and the bridge of ice appear. One who skips the cutscene gets there
+        // before the leaders do, who then come at once.
         void LeaveBlackCityScene(Player* player)
         {
             if (!_playersAtTheCityEdge.insert(player->GetGUID()).second)
@@ -1369,11 +1422,12 @@ public:
             if (_playersAtTheCityEdge.size() > 1)
                 return;
 
-            MakeIce(JainaFirstIcePosition);
+            PlaceForcesAtTheBridge();
             TalkLater(GelbinAsksDelay, TASK_GROUP_BLACK_CITY_SCENE, DATA_GELBIN_MEKKATORQUE, SAY_GELBIN_HOW_TO_GET_ACROSS);
             TalkLater(GelbinAsksDelay + 1500ms, TASK_GROUP_BLACK_CITY_SCENE, DATA_LADY_JAINA_PROUDMOORE, SAY_JAINA_IVE_GOT_THIS);
             _scheduler.Schedule(JainaBridgeDelay, TASK_GROUP_BLACK_CITY_SCENE, [this](TaskContext /*context*/)
             {
+                EndIceSpell();
                 instance->SpawnGroupSpawn(SPAWN_GROUP_BRIDGE_TO_THE_HIGHLORD, true);
             });
 
@@ -1414,13 +1468,19 @@ public:
             jaina->CastSpell(jaina, SPELL_SUMMON_ICE, true);
         }
 
-        void StopIce()
+        // The bridge forms as she ends the spell
+        void EndIceSpell()
         {
             if (Creature* jaina = GetCreature(DATA_LADY_JAINA_PROUDMOORE))
-            {
                 jaina->RemoveAurasDueToSpell(SPELL_SUMMON_ICE);
+        }
+
+        // She fights again
+        void StopIce()
+        {
+            EndIceSpell();
+            if (Creature* jaina = GetCreature(DATA_LADY_JAINA_PROUDMOORE))
                 jaina->SetReactState(REACT_AGGRESSIVE);
-            }
         }
 
         void UpdateTheHighlord(uint32 diff)
@@ -1608,6 +1668,7 @@ public:
             });
             _scheduler.Schedule(SecondBridgeDelay, TASK_GROUP_STOP_GULDAN, [this](TaskContext /*context*/)
             {
+                EndIceSpell();
                 instance->SpawnGroupSpawn(SPAWN_GROUP_BRIDGE_TO_GULDAN, true);
             });
             _scheduler.Schedule(SecondCrossDelay, TASK_GROUP_STOP_GULDAN, [this](TaskContext /*context*/)
@@ -1923,6 +1984,7 @@ public:
         bool _varianCanBeFound;
         GuidUnorderedSet _playersOnTheHilltop;
         GuidUnorderedSet _playersAtTheCityEdge;
+        bool _forcesAtTheBridge = false;
         uint32 _guldanChannelTimer = 0;
         bool _guldanConfronted = false;
         uint32 _varianConfrontWait = 0;
@@ -2182,7 +2244,6 @@ struct npc_broken_shore_siege_cannon : public NullCreatureAI
 
     void JustAppeared() override
     {
-        DoCastSelf(SPELL_GATEWAY_DESTRUCTION_VISUAL, true);
         _scheduler.Schedule(SiegeCannonFirstMin, SiegeCannonPeriodMax, [this](TaskContext context)
         {
             if (!me->FindNearestCreature(NPC_ANCHORING_CRYSTAL_CITY, SpireCrystalDistance))
