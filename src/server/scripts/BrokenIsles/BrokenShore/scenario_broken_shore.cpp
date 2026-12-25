@@ -109,6 +109,7 @@ Position const GelbinBridgePosition = { 1414.0f, 2145.0f, 21.5f, 4.78f };
 Position const JainaFirstIcePosition  = { 1413.35f, 2137.95f, 21.84f, 4.974f };
 Position const JainaSecondIcePosition = { 1522.84f, 1802.42f, 37.33f, 5.393f };
 static constexpr float JainaIceTolerance = 1.0f;
+static constexpr Milliseconds JainaPlacedDelay = 200ms;
 
 // Varian's forces stand in rows behind them: where the middle of the first row is, and how far apart the
 // fighters of a row and the rows are
@@ -1357,13 +1358,12 @@ public:
             _allianceForcesCharging = false;
             _allianceRallyPoint = RALLY_POINT_NONE;
 
-            PlaceAt(GetCreature(DATA_LADY_JAINA_PROUDMOORE), JainaFirstIcePosition);
             PlaceAt(GetCreature(DATA_KING_VARIAN_WRYNN), VarianBridgePosition);
             PlaceAt(GetCreature(DATA_GENN_GREYMANE), GennBridgePosition);
             PlaceAt(GetCreature(DATA_GELBIN_MEKKATORQUE), GelbinBridgePosition);
 
             PlaceForcesInRows(ForcesBridgePosition, ForcesBridgeSpacing);
-            MakeIce(JainaFirstIcePosition);
+            MakeIce(JainaFirstIcePosition, TASK_GROUP_BLACK_CITY_SCENE);
         }
 
         // Puts the leaders in a row that runs from north to south, with its middle at the given place, and
@@ -1466,14 +1466,23 @@ public:
         }
 
         // What Jaina casts as she makes a bridge of ice, until it is there. She does it at the gap, facing it.
-        void MakeIce(Position const& where)
+        // When she is not there yet she is put there first. The core only moves her in its next update, and what turns
+        // her before that would show her to clients where she was.
+        void MakeIce(Position const& where, uint32 taskGroup)
         {
             Creature* jaina = CallJainaFromFight();
             if (!jaina)
                 return;
 
             if (jaina->GetExactDist2d(where) > JainaIceTolerance)
+            {
                 PlaceAt(jaina, where);
+                _scheduler.Schedule(JainaPlacedDelay, taskGroup, [this, where, taskGroup](TaskContext /*context*/)
+                {
+                    MakeIce(where, taskGroup);
+                });
+                return;
+            }
 
             jaina->SetFacingTo(where.GetOrientation());
             jaina->CastSpell(jaina, SPELL_SUMMON_ICE, true);
@@ -1675,7 +1684,7 @@ public:
             });
             _scheduler.Schedule(JainaSecondIceDelay, TASK_GROUP_STOP_GULDAN, [this](TaskContext /*context*/)
             {
-                MakeIce(JainaSecondIcePosition);
+                MakeIce(JainaSecondIcePosition, TASK_GROUP_STOP_GULDAN);
             });
             _scheduler.Schedule(SecondBridgeDelay, TASK_GROUP_STOP_GULDAN, [this](TaskContext /*context*/)
             {
