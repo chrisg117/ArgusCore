@@ -168,6 +168,8 @@ enum Misc
     SUMMON_GROUP_EARTHQUAKE             = 1,
 
     SCENE_THE_DREADBLADES               = 1189,
+    SPELL_CHAINED_RIGHT_WRIST           = 201792,
+    SPELL_CHAINED_LEFT_WRIST            = 201793,
     SPELL_BRACKISH_CHANNEL              = 201893,
     SPELL_CALL_OF_THE_DEEP              = 201896,
     SPELL_RISING_TIDE                   = 201981,
@@ -454,7 +456,10 @@ public:
         void LetGo(ObjectGuid::LowType hookSpawnId)
         {
             if (Creature* hook = instance->GetCreatureBySpawnId(hookSpawnId))
+            {
+                hook->InterruptNonMeleeSpells(false);
                 hook->PlayDirectSound(SOUND_HOOK_LETS_GO);
+            }
         }
 
         // Counted from Eliza's first words: she sends for the giant after 10 s, it can be fought after 26 s
@@ -1042,6 +1047,20 @@ struct npc_lord_brinebeard : public ScriptedAI
         ScriptedAI::InitializeAI();
     }
 
+    void JustAppeared() override
+    {
+        // A chain from each hook to a wrist, until Eliza lets him go. The hooks may come into the world after him
+        _scheduler.Schedule(500ms, [this](TaskContext context)
+        {
+            if (_released)
+                return;
+            bool const right = Chain(SPAWN_HOOK_1, SPELL_CHAINED_RIGHT_WRIST);
+            bool const left = Chain(SPAWN_HOOK_2, SPELL_CHAINED_LEFT_WRIST);
+            if (!right || !left)
+                context.Repeat(1s);
+        });
+    }
+
     void Reset() override
     {
         _fight.CancelAll();
@@ -1054,6 +1073,7 @@ struct npc_lord_brinebeard : public ScriptedAI
         switch (action)
         {
             case ACTION_ELIZA_RELEASES_THE_GIANT:
+                _released = true;
                 me->SetAIAnimKitId(0);
                 me->SetStandState(UNIT_STAND_STATE_STAND);
                 me->HandleEmoteCommand(EMOTE_ONESHOT_BATTLE_ROAR);
@@ -1156,6 +1176,16 @@ struct npc_lord_brinebeard : public ScriptedAI
     }
 
 private:
+    bool Chain(ObjectGuid::LowType hookSpawnId, uint32 spellId) const
+    {
+        Creature* hook = me->GetMap()->GetCreatureBySpawnId(hookSpawnId);
+        if (!hook)
+            return false;
+        if (!me->HasAura(spellId))
+            hook->CastSpell(hook, spellId, true);
+        return me->HasAura(spellId);
+    }
+
     void RogueHears(uint32 conversationId) const
     {
         if (Player* rogue = FindScenarioPlayer(me->GetMap()))
@@ -1164,6 +1194,7 @@ private:
 
     TaskScheduler _scheduler;
     TaskScheduler _fight;
+    bool _released = false;
     bool _warned = false;
     bool _inTheirSights = false;
 };
@@ -1325,6 +1356,9 @@ struct npc_dread_admiral_eliza : public WaitingAI
     {
         Talk(SAY_ELIZA_DEATH);
         Report(DATA_ELIZA_DEFEATED);
+        // Her death takes him from the altar at once
+        if (Creature* talgath = me->FindNearestCreature(NPC_TALGATH, 50.0f))
+            talgath->DespawnOrUnsummon();
     }
 
 protected:
@@ -1659,7 +1693,8 @@ class spell_eliza_musket_barrage : public AuraScript
             return;
         Unit* eliza = GetCaster();
         if (eliza && eliza->IsAlive() && eliza->IsWithinLOSInMap(GetTarget()))
-            eliza->CastSpell(GetTarget(), SPELL_MUSKET_BARRAGE_SHOT, true);
+            // Not cast directly: the client raises her launcher on the packet of the cast's start, which retail sends
+            eliza->CastSpell(GetTarget(), SPELL_MUSKET_BARRAGE_SHOT, TriggerCastFlags(TRIGGERED_FULL_MASK & ~TRIGGERED_CAST_DIRECTLY));
     }
 
     void Register() override
