@@ -1276,6 +1276,10 @@ public:
 
             _scheduler.Schedule(BlackCitySceneTimeout, TASK_GROUP_BLACK_CITY_SCENE, [this](TaskContext /*context*/)
             {
+                // Those who joined the scenario after the cutscene have not left it, and are not taken back for that
+                if (!_currentStep || _currentStep->OrderIndex != STAGE_THE_HIGHLORD)
+                    return;
+
                 instance->DoOnPlayers([this](Player* player)
                 {
                     player->RemoveAurasDueToSpell(SPELL_STAGE_3_SCENE);
