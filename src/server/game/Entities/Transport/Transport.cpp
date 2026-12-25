@@ -19,6 +19,7 @@
 #include "Cell.h"
 #include "CellImpl.h"
 #include "Common.h"
+#include "ConditionMgr.h"
 #include "DB2Stores.h"
 #include "GameEventSender.h"
 #include "GameObjectAI.h"
@@ -640,6 +641,11 @@ bool Transport::TeleportTransport(uint32 oldMapId, uint32 newMapId, float x, flo
     }
 }
 
+bool Transport::IsShownTo(Player const* player) const
+{
+    return player->InSamePhase(this) && sConditionMgr->IsObjectMeetingVisibilityByObjectIdConditions(this, player);
+}
+
 void Transport::TeleportPassengersAndHideTransport(uint32 newMapid)
 {
     if (newMapid == GetMapId())
@@ -648,7 +654,7 @@ void Transport::TeleportPassengersAndHideTransport(uint32 newMapid)
 
         for (MapReference const& ref : GetMap()->GetPlayers())
         {
-            if (ref.GetSource()->GetTransport() != this && ref.GetSource()->InSamePhase(this))
+            if (ref.GetSource()->GetTransport() != this && IsShownTo(ref.GetSource()))
             {
                 UpdateData data(GetMap()->GetId());
                 BuildCreateUpdateBlockForPlayer(&data, ref.GetSource());
