@@ -76,6 +76,7 @@ void AddSC_instance_shields_rest();
 void AddSC_shields_rest_hunter();
 void AddSC_instance_mimirons_workshop();
 void AddSC_titanstrike_flights();
+void AddSC_instance_dreadblades();
 void AddSC_instance_temple_of_storms();
 void AddSC_instance_felsoul_hold();
 
@@ -142,6 +143,7 @@ void AddBrokenIslesScripts()
     AddSC_shields_rest_hunter();
     AddSC_instance_mimirons_workshop();
     AddSC_titanstrike_flights();
+    AddSC_instance_dreadblades();
     AddSC_instance_temple_of_storms();
     AddSC_instance_felsoul_hold();
 }
