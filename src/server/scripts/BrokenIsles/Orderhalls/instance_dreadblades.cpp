@@ -1070,6 +1070,13 @@ struct npc_lord_brinebeard : public ScriptedAI
         me->RemoveAurasDueToSpell(SPELL_TIDAL_MOMENTUM_LOST);
     }
 
+    // At home he gets his spawn's pose again, the bound one
+    void JustReachedHome() override
+    {
+        if (_released)
+            me->SetAIAnimKitId(0);
+    }
+
     void DoAction(int32 action) override
     {
         switch (action)
