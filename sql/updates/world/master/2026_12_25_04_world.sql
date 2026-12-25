@@ -23,15 +23,20 @@ UPDATE `gameobject` SET `state`=0 WHERE `guid` IN (14605029, 14605030, 14605031,
 UPDATE `creature_addon` SET `visibilityDistanceType`=5 WHERE `guid`=14600600;
 UPDATE `creature_template_addon` SET `visibilityDistanceType`=5 WHERE `entry`=94276;
 
--- The Horde has bridges of ice of its own, which are there when Jaina's are
-DELETE FROM `gameobject` WHERE `guid` IN (14600602, 14600802);
+-- The Horde has bridges of ice of its own, which are there when Jaina's are. As with hers, one object is what is
+-- seen and another what is walked on.
+DELETE FROM `gameobject` WHERE `guid` IN (14600602, 14600603, 14600802, 14600803);
 INSERT INTO `gameobject` (`guid`, `id`, `map`, `zoneId`, `areaId`, `spawnDifficulties`, `position_x`, `position_y`, `position_z`, `orientation`, `rotation0`, `rotation1`, `rotation2`, `rotation3`, `spawntimesecs`, `animprogress`, `state`, `VerifiedBuild`) VALUES
 (14600602, 1460001, 1460, 7534, 8120, '12', 1324.9, 1735.48, 18.68, 3.3859, 0, 0, -0.992546, 0.12187, 7200, 255, 1, 0), -- Ice Bridge
-(14600802, 1460001, 1460, 7534, 8120, '12', 1453.85, 1694.6, 34.25, 2.3736, 0, 0, 0.927183, 0.374608, 7200, 255, 1, 0); -- Ice Bridge
-DELETE FROM `spawn_group` WHERE `spawnType`=1 AND `spawnId` IN (14600602, 14600802);
+(14600603, 254234, 1460, 7534, 8120, '12', 1324.9, 1735.48, 18.68, 3.3859, 0, 0, -0.992546, 0.12187, 7200, 255, 1, 0), -- WMO Bridge
+(14600802, 1460001, 1460, 7534, 8120, '12', 1453.85, 1694.6, 34.25, 2.3736, 0, 0, 0.927183, 0.374608, 7200, 255, 1, 0), -- Ice Bridge
+(14600803, 254234, 1460, 7534, 8120, '12', 1453.85, 1694.6, 34.25, 2.3736, 0, 0, 0.927183, 0.374608, 7200, 255, 1, 0); -- WMO Bridge
+DELETE FROM `spawn_group` WHERE `spawnType`=1 AND `spawnId` IN (14600602, 14600603, 14600802, 14600803);
 INSERT INTO `spawn_group` (`groupId`, `spawnType`, `spawnId`) VALUES
 (14609, 1, 14600602),
-(14610, 1, 14600802);
+(14609, 1, 14600603),
+(14610, 1, 14600802),
+(14610, 1, 14600803);
 
 -- The Horde's way from its ledge over the second of them and up to the ridge, point by point: nothing tells the
 -- core that the bridge is there to walk on
