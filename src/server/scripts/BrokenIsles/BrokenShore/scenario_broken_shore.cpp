@@ -93,10 +93,15 @@ static constexpr float ChaosGuardAnchorDistance = 6.0f;
 static constexpr Seconds BlackCitySceneTimeout = 120s;
 
 // Where the leaders are when players come out of that cutscene
-Position const JainaBridgePosition  = { 1413.0f, 2149.0f, 21.5f, 4.78f };
 Position const VarianBridgePosition = { 1410.5f, 2152.0f, 21.5f, 4.78f };
 Position const GennBridgePosition   = { 1417.0f, 2150.0f, 21.5f, 4.78f };
 Position const GelbinBridgePosition = { 1414.0f, 2145.0f, 21.5f, 4.78f };
+
+// Where Jaina stands as she makes each of her bridges of ice, facing the gap it goes over. From a retail sniff
+// (12.1.7.71586).
+Position const JainaFirstIcePosition  = { 1413.35f, 2137.95f, 21.84f, 4.974f };
+Position const JainaSecondIcePosition = { 1522.84f, 1802.42f, 37.33f, 5.393f };
+static constexpr float JainaIceTolerance = 1.0f;
 
 // Varian's forces stand in rows behind them: where the middle of the first row is, and how far apart the
 // fighters of a row and the rows are
@@ -178,9 +183,11 @@ static constexpr float GuldanDeathDistance = 5.0f;
 // How long after a bridge of ice of Jaina's appears it starts to form
 static constexpr Milliseconds BridgeFormDelay = 500ms;
 
-// "Stop Gul'dan". When the Horde leaves its ledge, when Jaina starts on her second bridge of ice, when it is there
-// and when the forces cross it. Varian and Sylvanas talk once more when he is this near to its far end.
-static constexpr Milliseconds HordeLeavesDelay = 1s;
+// "Stop Gul'dan". When Jaina walks to where she makes her second bridge of ice, when she starts on it, when it is
+// there, and the Horde's with it, when the Horde leaves its ledge over that and when the forces cross Jaina's.
+// Varian and Sylvanas talk once more when he is this near to its far end.
+static constexpr Milliseconds HordeLeavesDelay = 10900ms;
+static constexpr Milliseconds JainaToSecondIceDelay = 1200ms;
 static constexpr Milliseconds JainaSecondIceDelay = 4s;
 static constexpr Milliseconds SecondBridgeDelay = 9700ms;
 static constexpr Milliseconds SecondCrossDelay = 13s;
@@ -188,7 +195,7 @@ static constexpr float VarianAtTheChasmDistance = 15.0f;
 
 // How far around Sylvanas those of the Horde are looked for, and how long after one another they set off at most
 static constexpr float HordeForcesDistance = 80.0f;
-static constexpr Milliseconds HordeSetOffSpread = 3s;
+static constexpr Milliseconds HordeSetOffSpread = 4s;
 
 // Which way the Alliance faces where it gathers before Gul'dan: towards him. Varian speaks to him once a
 // player is this near to that place and Varian this near to it. When the player has waited this many
@@ -222,11 +229,11 @@ static constexpr Milliseconds GuldanAnswersDelay = 5700ms;
 static constexpr Milliseconds GuldanFirstRowDelay = 19700ms;
 static constexpr Milliseconds VarianHoldSteadyDelay = 22700ms;
 static constexpr Milliseconds GuldanSecondRowDelay = 23300ms;
-static constexpr Milliseconds GuldanFirstChargeDelay = 25500ms;
+static constexpr Milliseconds GuldanFirstChargeDelay = 26100ms;
 
 // From when the first row has fallen
 static constexpr Milliseconds GuldanLegionDelay = 13700ms;
-static constexpr Milliseconds GuldanSecondChargeDelay = 15500ms;
+static constexpr Milliseconds GuldanSecondChargeDelay = 16200ms;
 static constexpr Milliseconds CommandShipsDelay = 18s;
 static constexpr Milliseconds CommandShipsFireDelay = 30500ms;
 static constexpr Milliseconds CommandShipsFireAgainDelay = 53600ms;
@@ -260,6 +267,13 @@ enum GuldanFight
     GULDAN_FIGHT_FIRST_ROW              = 1,
     GULDAN_FIGHT_SECOND_ROW             = 2
 };
+
+// How long a Spire of Woe or a cannon of the Legion's takes to fall, after which it is gone, how long a portal of
+// the Black City takes to close, and how far from its portal a Shielded Anchor is at most
+static constexpr Milliseconds SpireFallTime = 3s;
+static constexpr Milliseconds SiegeCannonFallTime = 2s;
+static constexpr Milliseconds PortalCloseTime = 2s;
+static constexpr float PortalAnchorDistance = 25.0f;
 
 // How far from a Spire of Woe its Anchoring Crystals are at most, and the other way round. They circle it
 // about 15 yards out, and the spires stand more than 50 yards apart.
@@ -384,6 +398,9 @@ public:
                 case STAGE_FIND_VARIAN:
                     UpdateFindVarian(diff);
                     break;
+                case STAGE_RAZE_THE_BLACK_CITY:
+                    UpdateGuldanHoldsTirion(diff);
+                    break;
                 case STAGE_THE_HIGHLORD:
                     UpdateTheHighlord(diff);
                     break;
@@ -423,7 +440,10 @@ public:
                 case NPC_SHIELDED_ANCHOR:
                     // There are more of them in the Black City
                     if (_currentStep && _currentStep->OrderIndex == STAGE_RAZE_THE_BLACK_CITY)
+                    {
                         AddBlackCityPoints(2);
+                        ClosePortal(creature);
+                    }
                     else
                         SendScenarioEvent(GAME_EVENT_ANCHOR_SHATTERED);
                     break;
@@ -559,7 +579,10 @@ public:
                 case GO_SPIRE_OF_WOE:
                     _spireGUIDs.push_back(go->GetGUID());
                     if (_fallenSpires.contains(go->GetSpawnId()))
+                    {
                         go->SetGoState(GO_STATE_DESTROYED);
+                        go->DespawnOrUnsummon(SpireFallTime);
+                    }
                     break;
                 // A bridge of ice is spawned as a closed door and opened a moment after it appears. The
                 // model's animation for a door that opens is the ice forming, and a client only plays it
@@ -661,6 +684,31 @@ public:
                     return;
 
             AddBlackCityPoints(5);
+
+            if (GameObject* cannon = crystal->FindNearestGameObject(GO_LEGION_SIEGE_CANNON, SpireCrystalDistance))
+            {
+                cannon->SetGoState(GO_STATE_DESTROYED);
+                cannon->DespawnOrUnsummon(SiegeCannonFallTime);
+            }
+        }
+
+        // The portal that a Shielded Anchor in the Black City keeps open closes when the anchor is destroyed
+        void ClosePortal(Creature const* anchor)
+        {
+            for (uint32 entry : { GO_LEGION_PORTAL_1, GO_LEGION_PORTAL_2, GO_LEGION_PORTAL_3, GO_LEGION_PORTAL_4 })
+            {
+                GameObject* portal = anchor->FindNearestGameObject(entry, PortalAnchorDistance);
+                if (!portal || portal->GetGoState() != GO_STATE_ACTIVE)
+                    continue;
+
+                portal->SetGoState(GO_STATE_READY);
+                _scheduler.Schedule(PortalCloseTime, [this, guid = portal->GetGUID()](TaskContext /*context*/)
+                {
+                    if (GameObject* closed = instance->GetGameObject(guid))
+                        closed->SetGoState(GO_STATE_DESTROYED);
+                });
+                return;
+            }
         }
 
         // Has one of the creatures the script keeps track of say a line after a delay
@@ -731,7 +779,8 @@ public:
         }
 
         // A Spire of Woe is held in place by the Anchoring Crystals that circle it and falls with the last
-        // of them: its model has an animation of that, which a client plays for a destroyed gameobject.
+        // of them: its model has an animation of that, which a client plays for a destroyed gameobject. When it
+        // lies there it is taken away, or what is left of it would still be in the way.
         // A crystal without a spire counts as one, so that the stage can still be finished.
         void CrystalDestroyed(Creature* crystal)
         {
@@ -752,6 +801,7 @@ public:
         {
             _fallenSpires.insert(spire->GetSpawnId());
             spire->SetGoState(GO_STATE_DESTROYED);
+            spire->DespawnOrUnsummon(SpireFallTime);
         }
 
         // What the leaders and Dread Commander Arganoth say as the Spires of Woe fall
@@ -1130,6 +1180,7 @@ public:
         void StartRazeTheBlackCity()
         {
             instance->SpawnGroupSpawn(SPAWN_GROUP_RAZE_THE_BLACK_CITY, true);
+            SpawnGuldanAndTirion();
 
             _blackCityPoints = 0;
 
@@ -1184,10 +1235,27 @@ public:
             });
         }
 
+        // Gul'dan holds Tirion over the pool from before players see them there: the cutscene that ends the Black
+        // City shows them, and has nobody of its own to show
+        void SpawnGuldanAndTirion()
+        {
+            // Those who are far from players are not loaded until something has them
+            instance->LoadGrid(GuldanPoolPosition.GetPositionX(), GuldanPoolPosition.GetPositionY());
+            instance->SpawnGroupSpawn(SPAWN_GROUP_THE_HIGHLORD, true);
+            instance->SpawnGroupSpawn(SPAWN_GROUP_STOP_GULDAN, true);
+
+            for (uint32 creatureDataType : { DATA_GULDAN, DATA_HIGHLORD_TIRION_FORDRING })
+                if (Creature* creature = GetCreature(creatureDataType))
+                    creature->setActive(true);
+
+            _tirionFallen = false;
+        }
+
         // "Get to Tirion." Needs GAME_EVENT_TIRION_FOUND, sent when what happens on the ledge he hangs in front of
         // is over.
-        // A cutscene plays first, "Stage 3 Scene", in which Jaina finds Tirion across the chasm. Each player
-        // is taken to the edge of the city as it asks for that, where the leaders and the forces are by then, and
+        // A cutscene plays first, "Stage 3 Scene", in which Jaina finds Tirion across the chasm. On retail a player
+        // is taken to the edge of the city as it asks for that. Most of the city is too far from Tirion for the core to
+        // let a client see him, so here that is done as it starts. The leaders and the forces are there by then, and
         // Jaina makes a bridge of ice across the gap to the crevasse. Gul'dan holds Tirion over the pool behind it.
         // When players get to the ledge before the pool Tirion warns them, Krosus rises and breathes on him, and
         // he falls. Gul'dan sends Krosus at the leaders of both factions, and that ends the stage.
@@ -1196,8 +1264,7 @@ public:
             // Those who are far from players are not loaded until something has them
             instance->LoadGrid(GuldanTombPosition.GetPositionX(), GuldanTombPosition.GetPositionY());
 
-            instance->SpawnGroupSpawn(SPAWN_GROUP_THE_HIGHLORD, true);
-            instance->SpawnGroupSpawn(SPAWN_GROUP_STOP_GULDAN, true);
+            SpawnGuldanAndTirion();
             instance->SpawnGroupSpawn(SPAWN_GROUP_HORDE_LEADERS, true);
             instance->SpawnGroupSpawn(SPAWN_GROUP_CREVASSE_SCENERY, true);
 
@@ -1208,6 +1275,8 @@ public:
             _tirionFound = false;
             instance->DoOnPlayers([](Player* player)
             {
+                player->ExitVehicle();
+                player->NearTeleportTo(BlackCityRazedPosition);
                 player->CastSpell(player, SPELL_STAGE_3_SCENE, true);
             });
 
@@ -1215,6 +1284,10 @@ public:
 
             _scheduler.Schedule(BlackCitySceneTimeout, TASK_GROUP_BLACK_CITY_SCENE, [this](TaskContext /*context*/)
             {
+                // Those who joined the scenario after the cutscene have not left it, and are not taken back for that
+                if (!_currentStep || _currentStep->OrderIndex != STAGE_THE_HIGHLORD)
+                    return;
+
                 instance->DoOnPlayers([this](Player* player)
                 {
                     player->RemoveAurasDueToSpell(SPELL_STAGE_3_SCENE);
@@ -1230,7 +1303,7 @@ public:
             _allianceForcesCharging = false;
             _allianceRallyPoint = RALLY_POINT_NONE;
 
-            PlaceAt(GetCreature(DATA_LADY_JAINA_PROUDMOORE), JainaBridgePosition);
+            PlaceAt(GetCreature(DATA_LADY_JAINA_PROUDMOORE), JainaFirstIcePosition);
             PlaceAt(GetCreature(DATA_KING_VARIAN_WRYNN), VarianBridgePosition);
             PlaceAt(GetCreature(DATA_GENN_GREYMANE), GennBridgePosition);
             PlaceAt(GetCreature(DATA_GELBIN_MEKKATORQUE), GelbinBridgePosition);
@@ -1304,7 +1377,7 @@ public:
             if (_playersAtTheCityEdge.size() > 1)
                 return;
 
-            MakeIce();
+            MakeIce(JainaFirstIcePosition);
             TalkLater(GelbinAsksDelay, TASK_GROUP_BLACK_CITY_SCENE, DATA_GELBIN_MEKKATORQUE, SAY_GELBIN_HOW_TO_GET_ACROSS);
             TalkLater(GelbinAsksDelay + 1500ms, TASK_GROUP_BLACK_CITY_SCENE, DATA_LADY_JAINA_PROUDMOORE, SAY_JAINA_IVE_GOT_THIS);
             _scheduler.Schedule(JainaBridgeDelay, TASK_GROUP_BLACK_CITY_SCENE, [this](TaskContext /*context*/)
@@ -1320,18 +1393,42 @@ public:
             });
         }
 
-        // What Jaina casts as she makes a bridge of ice, until it is there
-        void MakeIce()
+        // Jaina leaves whatever she is fighting, and fights nothing until the bridge of ice she is to make is there.
+        // Returns her if she lives.
+        Creature* CallJainaFromFight()
         {
             Creature* jaina = GetCreature(DATA_LADY_JAINA_PROUDMOORE);
-            if (jaina && jaina->IsAlive())
-                jaina->CastSpell(jaina, SPELL_SUMMON_ICE, true);
+            if (!jaina || !jaina->IsAlive())
+                return nullptr;
+
+            jaina->SetReactState(REACT_PASSIVE);
+            jaina->InterruptNonMeleeSpells(false);
+            jaina->CombatStop(true);
+            jaina->GetMotionMaster()->Clear();
+            return jaina;
+        }
+
+        // What Jaina casts as she makes a bridge of ice, until it is there. She does it at the gap, facing it.
+        void MakeIce(Position const& where)
+        {
+            Creature* jaina = CallJainaFromFight();
+            if (!jaina)
+                return;
+
+            if (jaina->GetExactDist2d(where) > JainaIceTolerance)
+                PlaceAt(jaina, where);
+
+            jaina->SetFacingTo(where.GetOrientation());
+            jaina->CastSpell(jaina, SPELL_SUMMON_ICE, true);
         }
 
         void StopIce()
         {
             if (Creature* jaina = GetCreature(DATA_LADY_JAINA_PROUDMOORE))
+            {
                 jaina->RemoveAurasDueToSpell(SPELL_SUMMON_ICE);
+                jaina->SetReactState(REACT_AGGRESSIVE);
+            }
         }
 
         void UpdateTheHighlord(uint32 diff)
@@ -1350,14 +1447,18 @@ public:
                 }
             }
 
+            UpdateGuldanHoldsTirion(diff);
+        }
+
+        void UpdateGuldanHoldsTirion(uint32 diff)
+        {
             if (_guldanChannelTimer > diff)
                 _guldanChannelTimer -= diff;
             else if (HoldTirion())
                 _guldanChannelTimer = GuldanChannelInterval;
         }
 
-        // Gul'dan holds Tirion over the pool until Krosus breathes on him. They are there once someone is near
-        // enough for the map to have them, which is when this starts. Returns whether he does.
+        // Gul'dan holds Tirion over the pool until Krosus breathes on him. Returns whether they are there.
         bool HoldTirion()
         {
             Creature* guldan = GetCreature(DATA_GULDAN);
@@ -1365,7 +1466,7 @@ public:
             if (!guldan || !tirion)
                 return false;
 
-            if (!tirion->HasAura(SPELL_BAD_BREATH_TIRION))
+            if (!_tirionFallen && !tirion->HasAura(SPELL_BAD_BREATH_TIRION))
                 guldan->CastSpell(tirion, SPELL_FEL_CHAINS, true);
 
             return true;
@@ -1411,9 +1512,22 @@ public:
             });
         }
 
+        // Gul'dan's channel and Krosus's breath have no end of their own, and end as Tirion falls
+        void EndTheHoldOnTirion()
+        {
+            _tirionFallen = true;
+
+            if (Creature* guldan = GetCreature(DATA_GULDAN))
+                guldan->InterruptNonMeleeSpells(true);
+            if (Creature* krosus = GetCreature(DATA_KROSUS))
+                krosus->RemoveAurasDueToSpell(SPELL_BAD_BREATH_KROSUS);
+        }
+
         // Gul'dan lets go of Tirion, who falls into the pool
         void DropTirion()
         {
+            EndTheHoldOnTirion();
+
             Creature* tirion = GetCreature(DATA_HIGHLORD_TIRION_FORDRING);
             if (!tirion)
                 return;
@@ -1432,6 +1546,7 @@ public:
             _scheduler.CancelGroup(TASK_GROUP_TIRION);
             instance->SpawnGroupDespawn(SPAWN_GROUP_THE_HIGHLORD, true);
             instance->SpawnGroupSpawn(SPAWN_GROUP_KROSUS, true);
+            EndTheHoldOnTirion();
 
             TalkLater(200ms, TASK_GROUP_TIRION, DATA_KROSUS, SAY_KROSUS_YOU_WILL_KNOW_FEAR);
             _scheduler.Schedule(GuldanLeavesDelay, TASK_GROUP_TIRION, [this](TaskContext /*context*/)
@@ -1486,10 +1601,18 @@ public:
             {
                 HordeLeaves();
             });
-            _scheduler.Schedule(JainaSecondIceDelay, TASK_GROUP_STOP_GULDAN, [this](TaskContext /*context*/)
+            _scheduler.Schedule(JainaToSecondIceDelay, TASK_GROUP_STOP_GULDAN, [this](TaskContext /*context*/)
             {
                 _allianceRallyPoint = RALLY_POINT_NONE;
-                MakeIce();
+                if (Creature* jaina = CallJainaFromFight())
+                {
+                    jaina->SetWalk(false);
+                    jaina->GetMotionMaster()->MovePoint(0, JainaSecondIcePosition);
+                }
+            });
+            _scheduler.Schedule(JainaSecondIceDelay, TASK_GROUP_STOP_GULDAN, [this](TaskContext /*context*/)
+            {
+                MakeIce(JainaSecondIcePosition);
             });
             _scheduler.Schedule(SecondBridgeDelay, TASK_GROUP_STOP_GULDAN, [this](TaskContext /*context*/)
             {
@@ -1512,7 +1635,8 @@ public:
             });
         }
 
-        // The Horde's leaders and those with them run from their ledge up to the ridge, where they stay
+        // The Horde's leaders and those with them run from their ledge over a bridge of ice of their own and up to the
+        // ridge, where they stay
         void HordeLeaves()
         {
             Creature* sylvanas = GetCreature(DATA_LADY_SYLVANAS_WINDRUNNER);
@@ -1819,6 +1943,7 @@ public:
         ObjectGuid _painbringer;
         bool _findVarianScenePlayed = false;
         bool _tirionFound = false;
+        bool _tirionFallen = false;
         GuidVector _spireGUIDs;
         std::unordered_set<ObjectGuid::LowType> _fallenSpires;
     };
@@ -1841,9 +1966,10 @@ struct npc_captain_angelica_broken_shore : public ScriptedAI
         if (player->GetQuestStatus(QUEST_THE_BATTLE_FOR_BROKEN_SHORE) != QUEST_STATUS_INCOMPLETE)
             return true;
 
-        // TODO: the ship ride to the Broken Shore. For now players see the movie that ends it, and are then on the
-        // beach.
-        player->SendMovieStart(MOVIE_BROKEN_SHORE_ALLIANCE_LANDING);
+        // TODO: the ship ride to the Broken Shore. For now players see the ship leave and the movie that ends the
+        // ride (scene_broken_shore_leave_stormwind), and are then on the beach.
+        player->RemoveAurasDueToSpell(SPELL_LEAVE_FOR_BROKEN_SHORE_SCENE);
+        player->CastSpell(player, SPELL_LEAVE_FOR_BROKEN_SHORE_SCENE, true);
         return true;
     }
 };
@@ -2158,6 +2284,32 @@ class spell_broken_shore_hellfire_cannons : public SpellScript
     }
 };
 
+// 1335 - Leave for Broken Shore Client Scene
+// The ship leaves Stormwind Harbor. When that is over the movie of the landing plays, however it ends.
+class scene_broken_shore_leave_stormwind : public SceneScript
+{
+public:
+    scene_broken_shore_leave_stormwind() : SceneScript("scene_broken_shore_leave_stormwind") { }
+
+    void OnSceneComplete(Player* player, uint32 /*sceneInstanceID*/, SceneTemplate const* /*sceneTemplate*/) override
+    {
+        Land(player);
+    }
+
+    void OnSceneCancel(Player* player, uint32 /*sceneInstanceID*/, SceneTemplate const* /*sceneTemplate*/) override
+    {
+        Land(player);
+    }
+
+private:
+    static void Land(Player* player)
+    {
+        player->RemoveAurasDueToSpell(SPELL_LEAVE_FOR_BROKEN_SHORE_SCENE);
+        if (player->GetQuestStatus(QUEST_THE_BATTLE_FOR_BROKEN_SHORE) == QUEST_STATUS_INCOMPLETE)
+            player->SendMovieStart(MOVIE_BROKEN_SHORE_ALLIANCE_LANDING);
+    }
+};
+
 // 1356 - Broken Shore Scenario - Alliance - Stage 2
 // The cutscene of "Find Varian", which "Stage 2 Scene" (218626) plays: from the hill behind the beach the
 // leaders see Varian's forces beset at the demons' portal. As it starts it asks for a look at them, and
@@ -2259,6 +2411,7 @@ void AddSC_scenario_broken_shore()
 {
     new instance_broken_shore_scenario();
     new player_broken_shore_movies();
+    new scene_broken_shore_leave_stormwind();
     new scene_broken_shore_alliance_stage_2();
     new scene_broken_shore_alliance_stage_3();
     RegisterCreatureAI(npc_captain_angelica_broken_shore);

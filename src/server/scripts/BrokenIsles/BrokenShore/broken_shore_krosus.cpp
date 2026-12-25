@@ -54,7 +54,7 @@ static constexpr Milliseconds KrosusSubmergeDelay = 3600ms;
 static constexpr Milliseconds KrosusCorpseTime = 11s;
 
 // How far from him the Fel Lava is looked for
-static constexpr float KrosusFelLavaDistance = 100.0f;
+static constexpr float KrosusFelLavaDistance = 200.0f;
 
 // What the Fel Lava sends at the Alliance's ledge each time Krosus goes to the Horde: from when he leaves, how
 // long until the first of each kind, how far apart they are and how many. The times are from the same sniff.
@@ -443,13 +443,14 @@ private:
 // In the pool. Sends demons at the Alliance's ledge each time Krosus goes to the Horde, until he is dead.
 struct npc_broken_shore_fel_lava : public NullCreatureAI
 {
-    npc_broken_shore_fel_lava(Creature* creature) : NullCreatureAI(creature), _summons(creature) { }
+    npc_broken_shore_fel_lava(Creature* creature) : NullCreatureAI(creature), _summons(creature), _krosusIsDead(false) { }
 
     void DoAction(int32 action) override
     {
         _scheduler.CancelAll();
         if (action == ACTION_FEL_LAVA_END)
         {
+            _krosusIsDead = true;
             _summons.DespawnAll();
             return;
         }
@@ -467,6 +468,13 @@ struct npc_broken_shore_fel_lava : public NullCreatureAI
 
     void JustSummoned(Creature* summon) override
     {
+        // One that was still in the air when he died
+        if (_krosusIsDead)
+        {
+            summon->DespawnOrUnsummon(1ms);
+            return;
+        }
+
         _summons.Summon(summon);
         summon->SetCorpseDelay(uint32((10s).count()), true);
         summon->AI()->DoZoneInCombat();
@@ -485,6 +493,7 @@ struct npc_broken_shore_fel_lava : public NullCreatureAI
 private:
     TaskScheduler _scheduler;
     SummonList _summons;
+    bool _krosusIsDead;
 };
 
 void AddSC_broken_shore_krosus()
