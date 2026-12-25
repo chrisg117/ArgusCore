@@ -82,18 +82,35 @@ enum BrokenShoreCreatureIds
     NPC_GELBIN_MEKKATORQUE              = 90716,
     NPC_ALLIANCE_PRIEST                 = 92074,
     NPC_GNOMEREGAN_TINKERER             = 92122,
+    NPC_GNOMEREGAN_TINKERER_2           = 91949,
+    NPC_GNOMEREGAN_TINKERER_3           = 110631,
+    NPC_GNOMEREGAN_TINKERER_4           = 110632,
+    NPC_STORMWIND_KNIGHT_1              = 94209,
+    NPC_STORMWIND_KNIGHT_2              = 97503,
+    NPC_STORMWIND_KNIGHT_3              = 110633,
+    NPC_STORMWIND_KNIGHT_4              = 110634,
+    NPC_STORMWIND_PRIEST                = 110628,
+    NPC_VINDICATOR                      = 114469,
     NPC_STORMWIND_GUARD                 = 92123,
 
     // Raze the Black City: what players can drive and fire through the city
     NPC_UNATTENDED_CANNON               = 100959,
 
-    // Raze the Black City: caged before the city's gate and in the city, and dead on the fence at the gate
-    NPC_ARGENT_DAWNBRINGER              = 110615,
+    // Raze the Black City: caged in the city
+    NPC_ARGENT_DAWNBRINGER_1            = 94223,
+    NPC_ARGENT_DAWNBRINGER_2            = 97502,
 
     // The forces that land with them
     NPC_KIRIN_TOR_BATTLE_MAGE_1         = 91353,
     NPC_KIRIN_TOR_BATTLE_MAGE_2         = 97496,
+    NPC_KIRIN_TOR_BATTLE_MAGE_3         = 110629,
+    NPC_KIRIN_TOR_BATTLE_MAGE_4         = 110630,
     NPC_GILNEAN_ROYAL_GUARD             = 97486,
+    NPC_GILNEAN_ROYAL_GUARD_2           = 93219,
+    NPC_GILNEAN_ROYAL_GUARD_WORGEN_1    = 101056, // these two are worgen from the start
+    NPC_GILNEAN_ROYAL_GUARD_WORGEN_2    = 101057,
+    NPC_IRONFORGE_CANNONEER             = 92586,
+    NPC_ALLIANCE_CANNON                 = 92061,
     NPC_GILNEAN_DRUID                   = 110627,
     NPC_DARNASSUS_SENTINEL              = 114466,
 
@@ -101,8 +118,6 @@ enum BrokenShoreCreatureIds
     NPC_FELSTALKER_DREADHOUND           = 90686,
     NPC_FEL_LORD_KURDUZ                 = 91588,
     NPC_ANCHORING_CRYSTAL               = 91704, // circles a Spire of Woe; three of them hold it in place
-    NPC_SPIRE_OF_WOE                    = 97624, // at the top of a Spire of Woe, where its beam comes from
-    NPC_SPIRE_OF_WOE_BEAM_TARGET        = 97629, // of the same name; on the ground, where a beam comes down
     NPC_FEL_LORD_RAKKAN                 = 109586,
     NPC_FEL_LORD_ZARDAK                 = 109587,
     NPC_FELGUARD_LEGIONNAIRE_1          = 109591,
@@ -115,7 +130,7 @@ enum BrokenShoreCreatureIds
 
     // Find Varian (Alliance)
     NPC_KING_VARIAN_WRYNN               = 90713,
-    NPC_FEL_METEOR_STALKER              = 54020, // "General Purpose Bunny JMF (Look 2 - Flying, Huge AOI)"
+    NPC_COMMAND_SHIP                    = 101103, // fires the Hellfire Cannons, and is there at the end
 
     // Destroy the Portal (Alliance)
     NPC_EREDAR_CHAOS_GUARD              = 90525, // one at each Shielded Anchor, which it shields
@@ -140,6 +155,9 @@ enum BrokenShoreCreatureIds
     NPC_FIERY_TRICKSTER                 = 103897,
     NPC_SHADOWFLAME_IMP                 = 103899,
     NPC_MALIFICUS                       = 110614,
+    NPC_FELFIRE_IMP_2                   = 90506,
+    NPC_FELSLAG_IMP                     = 102696,
+    NPC_ANCHORING_CRYSTAL_CITY          = 110618, // three of them hold a cannon of the Legion's
     NPC_DARK_WORSHIPPER                 = 110616,
     NPC_SHADOWSWORN_HARBINGER           = 110617,
 
@@ -152,20 +170,13 @@ enum BrokenShoreCreatureIds
 
     // Krosus (Alliance)
     NPC_KROSUS                          = 90544,
+    NPC_FEL_LAVA                        = 113129, // in the pool, sends demons to the Alliance's ledge
 
-    // Stop Gul'dan (Alliance). The demons he brings before him to be fought have templates of their own,
-    // made together; those of the Legion that comes after them were made with the scenario's other
-    // creatures. Which of them stand there is from a video of the retail scenario, as far as it shows.
+    // Stop Gul'dan (Alliance). His demons are in creature_summon_groups; these are those who speak.
     NPC_GULDAN                          = 94276,
-    NPC_FELSTALKER_DREADHOUND_TOMB      = 105199,
-    NPC_FELGUARD_INVADER_TOMB           = 105203,
-    NPC_MOARG_SPINEBREAKER              = 105205,
-    NPC_WRATHGUARD_DREADBLADE_TOMB      = 105206,
-    NPC_IMP_MOTHER_FECUNDA              = 90662,
-    NPC_TICHONDRIUS_THE_DARKENER        = 90688,
-    NPC_JAILER_ZERUS                    = 91672,
+    NPC_LORD_JARAXXUS                   = 105179,
     NPC_BRUTALLUS                       = 91902,
-    NPC_FEL_COMMANDER_AZGALOR           = 93719,
+    NPC_TICHONDRIUS_THE_DARKENER        = 90688,
 
     NPC_FINALE_KILL_CREDIT              = 90918, // quest objective "Broken Shore assaulted"
     NPC_CAPTAIN_ANGELICA                = 108920 // Stormwind Harbor, quest objective "Ship taken to the Broken Shore"
@@ -176,28 +187,35 @@ enum BrokenShoreGameObjectIds
     // Storm the Beach. Which of the templates of that name Blizzard spawns is not known
     GO_SPIRE_OF_WOE                     = 240194,
 
+    GO_LEGION_SIEGE_CANNON              = 240214,
+
     // A custom template: the object Blizzard spawns for Jaina's bridge of ice is not known
     GO_ICE_BRIDGE                       = 1460001
 };
 
 enum BrokenShoreSpells
 {
-    // Players are given it by the instance script, a stack more as the scenario goes on. On retail it is
-    // one of Genn Greymane's abilities; that he is who casts it there is not known.
+    // Genn Greymane's: every ally within 300 yards deals and heals more and has more health, more
+    // so each time he casts it
     SPELL_FOR_THE_ALLIANCE              = 185265,
 
-    // "Cosmetic - Green Cat Mark State (5.00)": a large green arrow that points down at a unit. A video of
-    // the retail scenario shows such arrows over the Anchoring Crystals; which spell they are is not known.
-    SPELL_GREEN_CAT_MARK_STATE          = 151205,
+    // "Felsoul Inferno": the beam that a Spire of Woe channels at its target on the ground. The other is what
+    // it does there every second.
+    SPELL_FELSOUL_INFERNO               = 183673,
 
-    // "Before We're Overrun: Fel Beam", named after a quest of Mardum, where Spires of Woe stand too. A
-    // spire channels it at its target on the ground. A video of the retail scenario shows such beams; which
-    // spell they are is not known.
-    SPELL_FEL_BEAM                      = 192664,
+    SPELL_ATTACK_ME_COSMETIC            = 182424, // the arrow over an Anchoring Crystal
+    SPELL_CANNONBALL                    = 198935, // the Alliance's cannons on the beach
+    SPELL_HOLY_CHANNELING               = 51361,  // the Alliance Priests who do not fight
+
+    // "Worgen Transform": Genn Greymane and the Gilnean Royal Guards take their other form before the charge
+    SPELL_WORGEN_TRANSFORM_GENN         = 199256,
+    SPELL_WORGEN_TRANSFORM_GUARD_1      = 199240,
+    SPELL_WORGEN_TRANSFORM_GUARD_2      = 199241,
 
     // Dread Commander Arganoth
     SPELL_SUMMON_FELBLAZE_INFERNAL      = 183956,
     SPELL_FEL_CRACK                     = 200465,
+    SPELL_BIG_BOSS_LAND                 = 200460, // what is seen where he lands
 
     // Find Varian, which these spells call stage 2. A player has the stage's cutscene for as long as
     // "Stage 2 Scene" is on them. The other two are what the cutscene asks for while it plays: a look at
@@ -210,76 +228,127 @@ enum BrokenShoreSpells
     // The cutscene that plays when the Black City has been razed, for as long as the aura is on a player
     SPELL_STAGE_3_SCENE                 = 181926,
 
-    // "Dummy Cone of Cold": what Jaina casts as her bridge of ice forms. A video of the retail scenario
-    // shows her cast a cone of frost there; which spell it is is not known.
-    SPELL_DUMMY_CONE_OF_COLD            = 210120,
+    SPELL_SUMMON_ICE                    = 220571, // Jaina, as her bridges of ice form
 
-    // What Gul'dan holds Tirion over the pool with, which he channels at him. It was picked by eye against
-    // a video of the retail scenario and is the nearest found, not a match.
-    // TODO: the green rings around Tirion that the video shows.
-    SPELL_GULDAN_CORRUPTION_BEAM        = 182542,
+    // Gul'dan holds Tirion over the pool with the first, over and over
+    SPELL_FEL_CHAINS                    = 186589,
 
-    // Krosus rises from the pool with the first, which was made with the scenario's other spells, and
-    // breathes on Tirion with the second, which is a guess: a video of the retail scenario shows him
-    // breathe fel fire on Tirion, and this is a breath that reaches 60 yards.
+    // Krosus rises from the pool with the first and breathes on Tirion with the second, whose own part in it is
+    // the third. He sinks back with the last.
     SPELL_KROSUS_EMERGE                 = 208495,
-    SPELL_FEL_BREATH                    = 217946,
+    SPELL_BAD_BREATH_KROSUS             = 184464,
+    SPELL_BAD_BREATH_TIRION             = 208504,
+    SPELL_KROSUS_SUBMERGE               = 224051,
 
-    // What Krosus is seen to cast in a video of the retail scenario: "Slam", "Fel Storm" and "Orb of
-    // Destruction". Which of the spells of those names they are is a guess: the Slam is that of Krosus in
-    // the Nighthold, whose model he has, and does nothing by itself; the Fel Storm is a rain of fel, whose
-    // missiles the client has no spells for; the Orb is a ball of fel fire that stuns where it lands.
-    SPELL_KROSUS_SLAM                   = 205862,
-    SPELL_KROSUS_FEL_STORM              = 221080,
+    SPELL_KROSUS_SLAM                   = 183393,
+    SPELL_KROSUS_FEL_BEAM               = 221090,
+    SPELL_KROSUS_FEL_STORM              = 221080, // where it comes down is in spell_target_position
     SPELL_ORB_OF_DESTRUCTION            = 183498,
 
-    // What the Burning Sentry and the Living Felblaze are seen to cast in videos of the retail scenario. Both
-    // are cones of fire, and were made with the scenario's other spells.
-    SPELL_FEL_ERUPTION                  = 218621,
-    SPELL_MASS_INCINERATION             = 218763,
+    // What the Fel Lava in the pool sends at the ledge. Where they land is in spell_target_position.
+    SPELL_SUMMON_FIRE_DOGS              = 225164,
+    SPELL_SUMMON_FIRE_ELEMENTALS        = 225170,
+    SPELL_SUMMON_FIRE_LORD              = 225172,
 
-    // What a Fel Meteor on the way to Varian does where it lands. The client has the effects of two more
-    // spells to go with it, but not the spells themselves, so the core does not know them: the bearer of
-    // 199044 casts 199031 every three seconds, a missile that lands within ten yards of the ground below
-    // its caster after two seconds' wait and a flight at ten yards a second, and triggers this one. The
-    // instance script does that in their place. That these are the scenario's is not known: they were made
-    // when its other spells were, and they do what a video of the retail scenario shows. Who casts them
-    // there is not known either; here it is a stalker in the air that cannot be seen.
-    SPELL_FEL_METEOR                    = 199036,
+    // The Command Ship over the way to Varian fires with these three for as long as they last. Where the shots
+    // go is in spell_target_position.
+    SPELL_HELLFIRE_CANNONS_PERIODIC_1   = 183675,
+    SPELL_HELLFIRE_CANNONS_PERIODIC_2   = 200462,
+    SPELL_HELLFIRE_CANNONS_PERIODIC_3   = 200464,
 
     // Destroy the Portal. An Eredar Chaos Guard channels it on its Shielded Anchor, which nothing harms
     // while it lasts. The spell was made with the scenario's others; that the guards are who casts it,
     // and that they fight once they are attacked, is from videos of the retail scenario.
     SPELL_CHAOS_SHIELD                  = 181545,
-    SPELL_LEGION_INVASION_SPAWN         = 180433, // the Mo'arg Painbringer, as it appears in the portal; picked by eye against a video
+    SPELL_CHAOS_BOLT                    = 211571,
+    SPELL_PORTAL_SPAWNED_DEMON_VISUAL   = 200312, // how demons appear
+
+    // Raze the Black City
+    SPELL_GATEWAY_DESTRUCTION_VISUAL    = 185595, // where the Legion's cannons are, as the portal is destroyed
+    SPELL_SIEGE_CANNON                  = 183699,
+    SPELL_CHARM_RESCUE                  = 199815, // an Argent Dawnbringer who has been freed
+    SPELL_LEGION_BYE                    = 208511, // the demons who are left when the city has been razed
+
+    // Stop Gul'dan
+    SPELL_SUMMONING_VISUAL              = 182742, // Gul'dan, as his demons come
+    SPELL_FINALE_SHIP_VFX               = 181979, // the Command Ships that come
+    SPELL_LASER_FROM_SPACE              = 183746, // and what they fire
 
     // "Broken Shore Complete": how the scenario ends for a player. It gives the credit for the quest's
     // objective "Broken Shore assaulted", plays the cinematic of Varian's fall, takes the player out of
     // combat and lets nothing harm them for five minutes.
     SPELL_BROKEN_SHORE_COMPLETE         = 208513,
 
-    // The Alliance's forces
+    // The Alliance's forces: what their casters cast all the time
     SPELL_WRATH                         = 171773, // Gilnean Druid
-    SPELL_FROSTFIRE_BOLT                = 199219  // Kirin Tor Battle-Mage
+    SPELL_FROSTFIRE_BOLT                = 199219, // Kirin Tor Battle-Mage
+    SPELL_SHOOT                         = 185857, // Ironforge Cannoneer
+    SPELL_ZAPMASTER_9000                = 183621, // Gnomeregan Tinkerer
+    SPELL_HOLY_SMITE                    = 172673, // Alliance Priest
+
+    // And what they and the leaders cast now and then
+    SPELL_ARCANE_MISSILES               = 191293,
+    SPELL_REJUVENATION                  = 172819,
+    SPELL_HEAL                          = 172816,
+    SPELL_LEAPING_RUSH                  = 200396,
+    SPELL_SWIPE                         = 200397,
+    SPELL_CRUSADER_STRIKE               = 171919,
+    SPELL_SHIELD_BLOCK                  = 32587,
+    SPELL_GLACIAL_SPIKE                 = 199509, // Lady Jaina Proudmoore
+    SPELL_WHIRLWIND                     = 41056,  // King Varian Wrynn
+    SPELL_THUNDERCLAP                   = 84622   // Gelbin Mekkatorque
+};
+
+// What the leaders and their enemies say to each other. The lines and who speaks them are in the database.
+enum BrokenShoreConversations
+{
+    // Storm the Beach
+    CONVERSATION_CHARGE                 = 951,
+    CONVERSATION_CRYSTALS               = 949,
+    CONVERSATION_FIRST_SPIRE            = 950,
+    CONVERSATION_FIRST_SPIRE_ARGANOTH   = 2864,
+    CONVERSATION_SECOND_SPIRE           = 952,
+    CONVERSATION_SECOND_SPIRE_ARGANOTH  = 2865,
+
+    // Defeat the Commander
+    CONVERSATION_ARGANOTH_COMES         = 953,
+    CONVERSATION_ARGANOTH_LANDS         = 954,
+    CONVERSATION_ARGANOTH_LOW_HEALTH    = 957,
+    CONVERSATION_ARGANOTH_INFERNO       = 1050,
+
+    // Find Varian
+    CONVERSATION_ARGANOTH_SLAIN         = 958,
+    CONVERSATION_AROUND_THIS_HILL       = 959,
+    CONVERSATION_ON_THE_HILLTOP         = 960,
+
+    // Destroy the Portal
+    CONVERSATION_VARIAN_FOUND           = 1042,
+    CONVERSATION_FOCUS_ON_THE_CRYSTALS  = 1043,
+
+    // Raze the Black City
+    CONVERSATION_PORTAL_DESTROYED       = 1751,
+    CONVERSATION_AT_THE_GATE            = 1750,
+
+    // The Highlord
+    CONVERSATION_TIRION                 = 1788,
+    CONVERSATION_TIRION_FALLS           = 1794,
+
+    // Krosus: as he leaves the Alliance, leaves the Horde, leaves the Alliance again and dies
+    CONVERSATION_KROSUS_TO_THE_HORDE    = 3581,
+    CONVERSATION_KROSUS_TO_THE_ALLIANCE = 3582,
+    CONVERSATION_KROSUS_TO_THE_HORDE_2  = 3583,
+    CONVERSATION_KROSUS_SLAIN           = 3584,
+
+    // Stop Gul'dan
+    CONVERSATION_ACROSS_THE_CHASM       = 3585,
+    CONVERSATION_FIRST_ROW_FALLEN       = 3591
 };
 
 // Movie.db2
 enum BrokenShoreMovies
 {
+    MOVIE_BROKEN_SHORE_ALLIANCE_LANDING = 486, // the ship reaches the beach
     MOVIE_BROKEN_SHORE_ALLIANCE         = 487 // what "Broken Shore Complete" plays
-};
-
-enum BrokenShoreSpellVisuals
-{
-    // The missile of 199031, the spell that sends a Fel Meteor down
-    SPELL_VISUAL_FEL_METEOR             = 51706
-};
-
-enum BrokenShoreSpellVisualKits
-{
-    // The burst of fel fire on the ground that the aura "Before We're Overrun: Spire of Woe - Area Trigger"
-    // (192604) shows on its bearer
-    SPELL_VISUAL_KIT_SPIRE_OF_WOE_FIRE  = 59267
 };
 
 // creature_text groups of the Alliance's leaders. Group 0 is the same for both.
@@ -289,138 +358,71 @@ enum BrokenShoreLeaderTexts
 
     SAY_JAINA_REINFORCEMENTS            = 1,
     SAY_JAINA_NOW_OR_NEVER              = 2,
-    SAY_JAINA_CRYSTALS                  = 3,
-    SAY_JAINA_IT_WORKED                 = 4,
-    SAY_JAINA_FOCUS_ON_THE_COMMANDER    = 5,
-    SAY_JAINA_INFERNALS                 = 6,
-    SAY_JAINA_IS_EVERYONE_ALRIGHT       = 7,
-    SAY_JAINA_MOURN_THEM_LATER          = 8,
-    SAY_JAINA_VARIAN                    = 9,
-    SAY_JAINA_CRYSTALS_ARE_THE_KEY      = 10,
-    SAY_JAINA_FOCUS_ON_THE_CRYSTALS     = 11,
-    SAY_JAINA_WHAT_HAPPENED_HERE        = 12,
-    SAY_JAINA_SURVIVORS                 = 13,
     SAY_JAINA_IVE_GOT_THIS              = 14,
-    SAY_JAINA_NO                        = 15,
-    SAY_JAINA_BEASTS_FROM_THE_FELFIRE   = 16,
-    SAY_JAINA_PUT_THEM_ON_ICE           = 17,
-    SAY_JAINA_ANOTHER_WAVE              = 18,
 
     SAY_GENN_JUST_IN_TIME               = 1,
-    SAY_GENN_CHARGE                     = 2,
-    SAY_GENN_HOPE_YOU_ARE_RIGHT         = 3,
-    SAY_GENN_ONE_DOWN                   = 4,
-    SAY_GENN_ONE_MORE                   = 5,
-    SAY_GENN_ENOUGH_OF_YOUR_CHATTER     = 6,
-    SAY_GENN_SINGED_BUT_ALIVE           = 7,
-    SAY_GENN_AGREED                     = 8,
-    SAY_GENN_AROUND_THIS_HILL           = 9,
-    SAY_GENN_LETS_GO                    = 10,
-    SAY_GENN_AND_YOU                    = 11
-};
-
-// creature_text groups of Dread Commander Arganoth
-enum BrokenShoreArganothTexts
-{
-    SAY_ARGANOTH_ARRIVES                = 0,
-    SAY_ARGANOTH_INFERNO                = 1,
-    SAY_ARGANOTH_IN_THE_FIGHT           = 2,
-    SAY_ARGANOTH_LOW_HEALTH             = 3,
-    SAY_ARGANOTH_DEATH                  = 4
+    SAY_GENN_CHARGE                     = 2
 };
 
 // creature_text groups of King Varian Wrynn
 enum BrokenShoreVarianTexts
 {
-    SAY_VARIAN_GOOD_TO_SEE_YOU_SAFE     = 0,
-    SAY_VARIAN_TAKE_DOWN_THIS_PORTAL    = 1,
-    SAY_VARIAN_FORM_UP                  = 2,
-    SAY_VARIAN_HEAL_THE_WOUNDED         = 3,
-    SAY_VARIAN_WITH_ME_ALLIANCE         = 4,
     SAY_VARIAN_HALFWAY_THERE            = 5,
     SAY_VARIAN_IN_A_FIGHT               = 6,
-    SAY_VARIAN_WHERE_IS_TIRION          = 7,
-    SAY_VARIAN_SAVE_YOUR_STRENGTH       = 8,
-    SAY_VARIAN_TIRION                   = 9,
-    SAY_VARIAN_NEVER_GIVE_IN            = 10,
-    SAY_VARIAN_TOGETHER_FOR_AZEROTH     = 11,
     SAY_VARIAN_BRACE_YOURSELVES         = 12,
-    SAY_VARIAN_FOCUS_YOUR_FIRE          = 13,
-    SAY_VARIAN_HEADING_YOUR_WAY         = 14,
-    SAY_VARIAN_WEVE_GOT_HIM             = 15,
-    SAY_VARIAN_ANOTHER_SHOT             = 16,
-    SAY_VARIAN_BIGGER_THEY_ARE          = 17,
-    SAY_VARIAN_ACROSS_THE_CHASM         = 18,
-    SAY_VARIAN_SYLVANAS_THANK_YOU       = 19,
-    SAY_VARIAN_AND_YOU                  = 20,
     SAY_VARIAN_NOWHERE_TO_RUN           = 21,
     SAY_VARIAN_HOLD_STEADY              = 22,
-    SAY_VARIAN_WE_WILL_NEVER_FALL       = 23,
     SAY_VARIAN_CUT_YOU_DOWN             = 24
 };
 
-// creature_text groups of Highlord Tirion Fordring, Gul'dan, the Horde's leaders and Krosus
+// creature_text groups of Highlord Tirion Fordring, Gul'dan and Krosus
 enum BrokenShoreTirionTexts
 {
-    SAY_TIRION_STAY_BACK                = 0,
     SAY_TIRION_THE_LIGHT_WILL           = 1,
 
-    SAY_GULDAN_YOU_FOOL                 = 0,
     SAY_GULDAN_DESTROY_HIM              = 1,
-    SAY_GULDAN_FALL_TO_ASH              = 2,
     SAY_GULDAN_DESTROY_THEM             = 3,
     SAY_GULDAN_WITNESS_THE_MIGHT        = 4,
-    SAY_GULDAN_LEGION_IS_ENDLESS        = 5,
     SAY_GULDAN_DO_YOU_SEE_NOW           = 6,
     SAY_GULDAN_NOW_YOU_WILL_FALL        = 7,
 
-    SAY_SYLVANAS_YOU_WILL_PAY           = 0,
-    SAY_SYLVANAS_TOGETHER               = 1,
-    SAY_SYLVANAS_LETS_GO_HORDE          = 2,
-    SAY_SYLVANAS_ALL_YOURS              = 3,
-    SAY_SYLVANAS_JOB_DONE               = 4,
-    SAY_SYLVANAS_NO_TIME_TO_GLOAT       = 5,
-    SAY_SYLVANAS_TAKE_THE_RIDGE         = 6,
-    SAY_SYLVANAS_GOOD_LUCK_VARIAN       = 7,
-
-    SAY_THRALL_FORDRING                 = 0,
-
     SAY_KROSUS_YOU_WILL_KNOW_FEAR       = 0,
 
-    // Brutallus, Tichondrius and Azgalor each have one line, before Gul'dan
+    // Lord Jaraxxus, Brutallus and Tichondrius each have one line, before Gul'dan
     SAY_LEGION_LORD_RETURNS             = 0
-};
-
-// creature_text groups of the Argent Dawnbringer
-enum BrokenShoreDawnbringerTexts
-{
-    SAY_DAWNBRINGER_FELFIRE_EVERYWHERE  = 0
 };
 
 // creature_text groups of Gelbin Mekkatorque. Group 0 is SAY_LEADER_IN_A_FIGHT.
 enum BrokenShoreGelbinTexts
 {
-    SAY_GELBIN_IT_HAPPENED_IN_SECONDS   = 1,
     SAY_GELBIN_HOW_TO_GET_ACROSS        = 2
 };
 
-// What the instance script has Dread Commander Arganoth do
+// What the instance script and others have creatures do; the first three are Dread Commander Arganoth's
 enum BrokenShoreActions
 {
-    ACTION_ARGANOTH_CRASH_DOWN          = 1,
-    ACTION_ARGANOTH_FIGHT               = 2,
+    ACTION_ARGANOTH_FLY_TO_THE_BEACH    = 1,
+    ACTION_ARGANOTH_LAND                = 2,
+    ACTION_ARGANOTH_FIGHT               = 5,
 
     // What a Legion Cage has the Argent Dawnbringer inside it do when a player opens it
     ACTION_DAWNBRINGER_FREED            = 3,
 
     // What the instance script has Krosus do when Gul'dan has sent him: go to the Alliance's ledge and fight
-    ACTION_KROSUS_ADVANCE               = 4
+    ACTION_KROSUS_ADVANCE               = 4,
+
+    // What the instance script has Genn Greymane and the Gilnean Royal Guards do before the charge
+    ACTION_WORGEN_FORM                  = 6,
+
+    // What Krosus has the Fel Lava do as he goes to the Horde and when he dies
+    ACTION_FEL_LAVA_SEND_DEMONS         = 7,
+    ACTION_FEL_LAVA_END                 = 8
 };
 
-// The faction of the Alliance's leaders and forces in the scenario, which a freed Argent Dawnbringer takes
+// The faction of the scenario's demons
 enum BrokenShoreFactions
 {
-    FACTION_BROKEN_SHORE_ALLIANCE       = 2879
+    FACTION_BROKEN_SHORE_DEMONS         = 2780
 };
 
 // Creatures the instance script keeps track of (ObjectData), what it can be asked with GetData and what it can
@@ -456,19 +458,26 @@ enum BrokenShoreDataTypes
 
     DATA_LADY_SYLVANAS_WINDRUNNER       = 13,
     DATA_THRALL                         = 14,
-    DATA_KROSUS                         = 15
+    DATA_KROSUS                         = 15,
+
+    // Set to the ID of a conversation: every player hears it
+    DATA_START_CONVERSATION             = 16,
+
+    // Whether those that land have taken their worgen form (1) or not yet (0)
+    DATA_WORGEN_FORM                    = 17
 };
 
 enum BrokenShoreRallyPoints
 {
     RALLY_POINT_NONE                    = 0,
-    RALLY_POINT_ANCHORS                 = 1, // among the Shielded Anchors of "Destroy the Portal"
-    RALLY_POINT_PORTAL_DESTROYED        = 2, // where they fall back to when the portal is destroyed
-    RALLY_POINT_BLACK_CITY_GATE         = 3, // before the gate of the Black City, by way of BlackCityGateWay
-    RALLY_POINT_BLACK_CITY              = 4, // the same place, but they go for the demons all over the city
-    RALLY_POINT_BRIDGE                  = 5, // the far end of Jaina's bridge to the crevasse
-    RALLY_POINT_TIRION                  = 6, // the ledge before the pool that Tirion hangs over
-    RALLY_POINT_GULDAN                  = 7, // before Gul'dan, on the height above the pool
+    RALLY_POINT_HILLTOP                 = 1, // between the beach and King Varian Wrynn
+    RALLY_POINT_VARIAN                  = 2, // where Varian fights before the portal
+    RALLY_POINT_ANCHORS                 = 3, // among the Shielded Anchors of "Destroy the Portal"
+    RALLY_POINT_PORTAL_DESTROYED        = 4, // where they fall back to when the portal is destroyed
+    RALLY_POINT_BLACK_CITY_GATE         = 5, // before the gate of the Black City
+    RALLY_POINT_BLACK_CITY              = 6, // the same place, but they go for the demons all over the city
+    RALLY_POINT_TIRION                  = 7, // the ledge before the pool that Tirion hangs over
+    RALLY_POINT_GULDAN                  = 8, // before Gul'dan, on the height above the pool
     RALLY_POINT_MAX
 };
 
@@ -481,33 +490,113 @@ struct BrokenShoreRallyPoint
     float FightDistance; // how far around itself a fighter that belongs to it looks for demons
 };
 
-// The places are from videos of the retail scenario, taken in game: where Jaina runs to when the forces
-// advance, where the leaders gather when the portal is destroyed, and where they all gather before the gate
-// of the Black City. That is a few yards back from where the video has them, to keep them off the cage
-// there, and they do not look far for demons from it: the city's first are 50 yards on. From the gate the
-// forces go for the nearest demon anywhere in the city, which is up to 250 yards across. Where they gather
-// before Gul'dan is a guess: about 50 yards from him, on the way up from Jaina's second bridge.
+// The places are from a retail sniff (12.1.7.71586): the middle of where the leaders go at each stage. Before
+// the gate of the Black City it is a few yards back from that, to keep them off the cage there, and they do not
+// look far for demons from it: the city's first are 50 yards on. From the gate the forces go for the nearest
+// demon anywhere in the city, which is up to 250 yards across.
 static constexpr BrokenShoreRallyPoint AllianceRallyPoints[RALLY_POINT_MAX] =
 {
     {    0.0f,    0.0f,  0.0f,   0.0f,   0.0f },
-    { 1188.6f, 2454.1f, 36.2f, 150.0f,  45.0f },
-    { 1162.1f, 2452.9f, 33.6f, 150.0f,  45.0f },
-    { 1110.8f, 2336.7f, 20.2f, 200.0f,  30.0f },
+    {  820.0f, 2165.0f, 86.0f, 400.0f,  30.0f },
+    { 1115.0f, 2472.0f, 37.5f, 480.0f,  45.0f },
+    { 1188.6f, 2454.1f, 36.2f, 200.0f,  45.0f },
+    { 1162.1f, 2427.0f, 34.0f, 200.0f,  45.0f },
+    { 1110.8f, 2336.7f, 20.2f, 250.0f,  30.0f },
     { 1108.1f, 2332.5f, 20.1f, 400.0f, 250.0f },
-    { 1419.9f, 2082.1f, 21.0f, 150.0f,  30.0f },
-    { 1495.8f, 1813.7f, 37.4f, 150.0f,  60.0f },
-    { 1630.0f, 1702.0f, 77.5f, 250.0f,  60.0f }
+    { 1500.0f, 1815.0f, 37.4f, 500.0f,  60.0f },
+    { 1616.0f, 1712.0f, 77.5f, 350.0f,  60.0f }
+};
+
+// Where each of the leaders stands at those places, from the same sniff
+struct BrokenShoreLeaderPlace
+{
+    uint32 RallyPoint;
+    uint32 Entry;
+    float X;
+    float Y;
+    float Z;
+};
+
+static constexpr BrokenShoreLeaderPlace AllianceLeaderPlaces[] =
+{
+    { RALLY_POINT_HILLTOP,          NPC_LADY_JAINA_PROUDMOORE,  827.0f, 2167.0f, 86.0f },
+    { RALLY_POINT_HILLTOP,          NPC_GENN_GREYMANE,          823.0f, 2178.0f, 86.0f },
+    { RALLY_POINT_VARIAN,           NPC_LADY_JAINA_PROUDMOORE, 1112.0f, 2467.0f, 36.5f },
+    { RALLY_POINT_VARIAN,           NPC_GENN_GREYMANE,         1118.0f, 2478.0f, 38.0f },
+    { RALLY_POINT_PORTAL_DESTROYED, NPC_KING_VARIAN_WRYNN,     1166.0f, 2424.0f, 34.0f },
+    { RALLY_POINT_PORTAL_DESTROYED, NPC_LADY_JAINA_PROUDMOORE, 1159.0f, 2425.0f, 34.0f },
+    { RALLY_POINT_PORTAL_DESTROYED, NPC_GENN_GREYMANE,         1162.0f, 2428.5f, 34.0f },
+    { RALLY_POINT_PORTAL_DESTROYED, NPC_GELBIN_MEKKATORQUE,    1158.5f, 2431.0f, 34.0f },
+    { RALLY_POINT_BLACK_CITY_GATE,  NPC_KING_VARIAN_WRYNN,     1104.0f, 2329.5f, 20.2f },
+    { RALLY_POINT_BLACK_CITY_GATE,  NPC_LADY_JAINA_PROUDMOORE, 1105.0f, 2340.0f, 20.2f },
+    { RALLY_POINT_BLACK_CITY_GATE,  NPC_GENN_GREYMANE,         1108.0f, 2336.0f, 20.2f },
+    { RALLY_POINT_BLACK_CITY_GATE,  NPC_GELBIN_MEKKATORQUE,    1111.0f, 2345.0f, 20.5f },
+    { RALLY_POINT_TIRION,           NPC_KING_VARIAN_WRYNN,     1494.0f, 1812.0f, 37.4f },
+    { RALLY_POINT_TIRION,           NPC_LADY_JAINA_PROUDMOORE, 1499.0f, 1816.0f, 37.4f },
+    { RALLY_POINT_TIRION,           NPC_GENN_GREYMANE,         1508.0f, 1814.0f, 37.4f },
+    { RALLY_POINT_TIRION,           NPC_GELBIN_MEKKATORQUE,    1505.0f, 1809.0f, 37.4f },
+    { RALLY_POINT_GULDAN,           NPC_KING_VARIAN_WRYNN,     1609.0f, 1710.0f, 77.5f },
+    { RALLY_POINT_GULDAN,           NPC_LADY_JAINA_PROUDMOORE, 1621.0f, 1717.0f, 77.5f },
+    { RALLY_POINT_GULDAN,           NPC_GENN_GREYMANE,         1618.0f, 1714.5f, 77.5f },
+    { RALLY_POINT_GULDAN,           NPC_GELBIN_MEKKATORQUE,    1617.0f, 1709.0f, 77.5f }
 };
 
 // The middle of the gateway into the Black City, from the same videos. The forces that gathered before the
 // gate go through it when they are sent into the city; the nearest demon is over a hill otherwise.
 static constexpr BrokenShoreRallyPoint BlackCityGateway = { 1093.4f, 2325.3f, 20.2f, 0.0f, 0.0f };
 
-// The way the forces take to the gate of the Black City from where they fell back to, from the same videos
+// The ways the leaders take from place to place, from the same sniff. A fighter joins one at the first place on
+// it that is nearer to where it goes than the fighter itself, so every place is nearer than the one before.
+static constexpr BrokenShoreRallyPoint HilltopWay[] =
+{
+    { 567.0f, 2059.0f,  3.0f, 0.0f, 0.0f },
+    { 588.0f, 2047.0f,  8.0f, 0.0f, 0.0f },
+    { 606.0f, 2050.0f, 10.0f, 0.0f, 0.0f },
+    { 677.0f, 2052.0f, 36.0f, 0.0f, 0.0f },
+    { 716.0f, 2065.0f, 49.0f, 0.0f, 0.0f },
+    { 760.0f, 2062.0f, 60.0f, 0.0f, 0.0f },
+    { 786.0f, 2085.0f, 64.0f, 0.0f, 0.0f },
+    { 802.0f, 2125.0f, 73.0f, 0.0f, 0.0f }
+};
+
+static constexpr BrokenShoreRallyPoint VarianWay[] =
+{
+    {  860.0f, 2227.0f, 74.0f, 0.0f, 0.0f },
+    {  879.0f, 2255.0f, 68.0f, 0.0f, 0.0f },
+    {  895.0f, 2279.0f, 62.0f, 0.0f, 0.0f },
+    {  899.0f, 2306.0f, 59.0f, 0.0f, 0.0f },
+    {  924.0f, 2336.0f, 53.0f, 0.0f, 0.0f },
+    {  925.0f, 2365.0f, 50.0f, 0.0f, 0.0f },
+    {  955.0f, 2381.0f, 47.0f, 0.0f, 0.0f },
+    {  989.0f, 2389.0f, 41.0f, 0.0f, 0.0f },
+    { 1020.0f, 2396.0f, 35.0f, 0.0f, 0.0f },
+    { 1051.0f, 2419.0f, 30.0f, 0.0f, 0.0f },
+    { 1083.0f, 2436.0f, 31.0f, 0.0f, 0.0f }
+};
+
 static constexpr BrokenShoreRallyPoint BlackCityGateWay[] =
 {
     { 1159.8f, 2403.9f, 31.1f, 0.0f, 0.0f },
+    { 1145.0f, 2377.0f, 25.0f, 0.0f, 0.0f },
     { 1124.1f, 2357.8f, 20.9f, 0.0f, 0.0f }
+};
+
+// From the far end of Jaina's first bridge through the crevasse
+static constexpr BrokenShoreRallyPoint TirionWay[] =
+{
+    { 1414.0f, 2041.0f, 29.0f, 0.0f, 0.0f },
+    { 1423.0f, 2001.0f, 26.0f, 0.0f, 0.0f },
+    { 1446.0f, 1955.0f, 29.0f, 0.0f, 0.0f },
+    { 1492.0f, 1920.0f, 35.0f, 0.0f, 0.0f },
+    { 1502.0f, 1887.0f, 39.0f, 0.0f, 0.0f },
+    { 1494.0f, 1848.0f, 37.0f, 0.0f, 0.0f }
+};
+
+// From the far end of the second up to the tomb
+static constexpr BrokenShoreRallyPoint GuldanWay[] =
+{
+    { 1572.0f, 1756.0f, 62.0f, 0.0f, 0.0f },
+    { 1593.0f, 1744.0f, 74.0f, 0.0f, 0.0f }
 };
 
 // The ways the forces take over Jaina's bridges of ice: the foot of the bridge, and the middle of its deck
@@ -515,25 +604,25 @@ static constexpr BrokenShoreRallyPoint BlackCityGateWay[] =
 // leads from the edge of the Black City to the crevasse.
 static constexpr BrokenShoreRallyPoint HighlordBridgeWay[] =
 {
-    { 1415.5f, 2141.5f, 21.8f, 0.0f, 0.0f },
-    { 1416.7f, 2130.1f, 22.2f, 0.0f, 0.0f },
-    { 1417.6f, 2120.1f, 27.2f, 0.0f, 0.0f },
-    { 1418.6f, 2110.2f, 31.7f, 0.0f, 0.0f },
-    { 1419.6f, 2100.2f, 34.3f, 0.0f, 0.0f },
-    { 1420.6f, 2090.3f, 36.4f, 0.0f, 0.0f },
-    { 1421.4f, 2082.8f, 36.8f, 0.0f, 0.0f }
+    { 1412.9f, 2138.0f, 21.8f, 0.0f, 0.0f },
+    { 1416.4f, 2127.0f, 22.9f, 0.0f, 0.0f },
+    { 1419.3f, 2117.4f, 27.9f, 0.0f, 0.0f },
+    { 1422.2f, 2107.9f, 32.4f, 0.0f, 0.0f },
+    { 1425.0f, 2098.8f, 35.0f, 0.0f, 0.0f },
+    { 1426.0f, 2090.5f, 36.9f, 0.0f, 0.0f },
+    { 1421.0f, 2081.0f, 37.0f, 0.0f, 0.0f }
 };
 
 // The second leads from the ledge before the pool to the slope below the height Gul'dan stands on
 static constexpr BrokenShoreRallyPoint GuldanBridgeWay[] =
 {
-    { 1528.6f, 1808.7f, 37.3f, 0.0f, 0.0f },
-    { 1532.8f, 1797.5f, 37.9f, 0.0f, 0.0f },
-    { 1536.4f, 1788.1f, 42.9f, 0.0f, 0.0f },
-    { 1539.9f, 1778.8f, 47.4f, 0.0f, 0.0f },
-    { 1543.4f, 1769.4f, 50.1f, 0.0f, 0.0f },
-    { 1546.9f, 1760.1f, 52.1f, 0.0f, 0.0f },
-    { 1549.6f, 1753.0f, 52.5f, 0.0f, 0.0f }
+    { 1523.3f, 1806.2f, 37.3f, 0.0f, 0.0f },
+    { 1528.6f, 1795.5f, 38.4f, 0.0f, 0.0f },
+    { 1533.2f, 1786.6f, 43.4f, 0.0f, 0.0f },
+    { 1537.6f, 1777.7f, 47.9f, 0.0f, 0.0f },
+    { 1542.1f, 1768.7f, 50.6f, 0.0f, 0.0f },
+    { 1546.5f, 1759.8f, 52.6f, 0.0f, 0.0f },
+    { 1549.9f, 1753.0f, 53.0f, 0.0f, 0.0f }
 };
 
 // spawn_group_template. Each stage's spawns are one group, spawned when the stage starts.
@@ -560,7 +649,38 @@ enum BrokenShoreSpawnGroups
     SPAWN_GROUP_SPIRES_OF_WOE           = 14613,
 
     // The Horde's leaders, who are there from "The Highlord" on
-    SPAWN_GROUP_HORDE_LEADERS           = 14614
+    SPAWN_GROUP_HORDE_LEADERS           = 14614,
+
+    // What is on the beach for show and stays there
+    SPAWN_GROUP_BEACH_SCENERY           = 14618,
+
+    // The same at Varian's camp and in the crevasse
+    SPAWN_GROUP_CAMP_SCENERY            = 14619,
+    SPAWN_GROUP_CREVASSE_SCENERY        = 14621,
+
+    // The Command Ship that fires the Hellfire Cannons
+    SPAWN_GROUP_COMMAND_SHIP            = 14620
+};
+
+// creature_summon_groups of the map: the demons that Gul'dan brings before him
+enum BrokenShoreSummonGroups
+{
+    SUMMON_GROUP_FIRST_ROW              = 1,
+    SUMMON_GROUP_SECOND_ROW             = 2,
+    SUMMON_GROUP_LEGION                 = 3,
+    SUMMON_GROUP_LORDS_1                = 4,
+    SUMMON_GROUP_LORDS_2                = 5,
+    SUMMON_GROUP_LORDS_3                = 6,
+    SUMMON_GROUP_LORDS_4                = 7
+};
+
+// waypoint_path
+enum BrokenShorePaths
+{
+    PATH_ARGANOTH                       = 14600200,
+    PATH_PAINBRINGER                    = 14600408,
+    PATH_GULDAN                         = 14600601,
+    PATH_HORDE                          = 14601400
 };
 
 // WorldSafeLocs.db2. The "Start" locations are relative to the faction's ship, not to the map.
