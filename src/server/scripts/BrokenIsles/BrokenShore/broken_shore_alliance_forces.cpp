@@ -277,6 +277,10 @@ struct npc_broken_shore_alliance_soldier : public ScriptedAI
         for (Ability& ability : _abilities)
             ability.Timer -= std::min(ability.Timer, diff);
 
+        // Jaina, while she makes a bridge of ice
+        if (me->HasReactState(REACT_PASSIVE))
+            return;
+
         if (UpdateVictim())
         {
             UpdateFight();

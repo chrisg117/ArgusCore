@@ -189,6 +189,12 @@ enum BrokenShoreGameObjectIds
 
     GO_LEGION_SIEGE_CANNON              = 240214,
 
+    // The Black City's portals, each of which a Shielded Anchor keeps open
+    GO_LEGION_PORTAL_1                  = 254015,
+    GO_LEGION_PORTAL_2                  = 254016,
+    GO_LEGION_PORTAL_3                  = 254017,
+    GO_LEGION_PORTAL_4                  = 254018,
+
     // A custom template: the object Blizzard spawns for Jaina's bridge of ice is not known
     GO_ICE_BRIDGE                       = 1460001
 };
@@ -224,6 +230,9 @@ enum BrokenShoreSpells
     SPELL_STAGE_2_SCENE                 = 218626,
     SPELL_STAGE_2_FAR_SIGHT             = 218636,
     SPELL_STAGE_2_TELEPORT              = 227791,
+
+    // The cutscene of the ship leaving Stormwind Harbor, for as long as the aura is on a player
+    SPELL_LEAVE_FOR_BROKEN_SHORE_SCENE  = 216356,
 
     // The cutscene that plays when the Black City has been razed, for as long as the aura is on a player
     SPELL_STAGE_3_SCENE                 = 181926,
