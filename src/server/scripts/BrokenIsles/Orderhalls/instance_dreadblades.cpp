@@ -188,6 +188,8 @@ enum Misc
     SPELL_FLY_TO_DALARAN_CLICK          = 202105, // the click on the gryphon: summons the ridden one
     SPELL_FLY_TO_DALARAN                = 217082,
 
+    SPELL_VISUAL_STEALTHED              = 13640,    // 40% opaque
+
     SPAWN_HOOK_1                        = 15450107,
     SPAWN_HOOK_2                        = 15450108,
 
@@ -1397,6 +1399,17 @@ private:
     bool _enough = false;
 };
 
+// 246459 - Land Mine: a stealthed trap, see-through to those who find it (video of the launch)
+struct go_dreadblades_land_mine : public GameObjectAI
+{
+    using GameObjectAI::GameObjectAI;
+
+    void InitializeAI() override
+    {
+        me->SetUInt32Value(GAMEOBJECT_SPELL_VISUAL_ID, SPELL_VISUAL_STEALTHED);
+    }
+};
+
 // 254087 - The Dreadblades
 struct go_the_dreadblades : public GameObjectAI
 {
@@ -1781,6 +1794,7 @@ void AddSC_instance_dreadblades()
     RegisterCreatureAI(npc_dread_admiral_eliza);
     RegisterCreatureAI(npc_bloodsail_gryphon);
     RegisterCreatureAI(npc_bloodsail_gryphon_ridden);
+    RegisterGameObjectAI(go_dreadblades_land_mine);
     RegisterGameObjectAI(go_the_dreadblades);
     RegisterGameObjectAI(go_portal_to_karazhan);
     RegisterSpellScript(spell_rogue_set_sail_scene);
