@@ -2349,8 +2349,8 @@ class spell_broken_shore_hellfire_cannons : public SpellScript
 };
 
 // 1335 - Leave for Broken Shore Client Scene
-// The ship leaves Stormwind Harbor. When that is over the movie of the landing plays, however it ends. The client is
-// in the scene until the core closes it, which is after these hooks, and has no movie play while it is.
+// The ship leaves Stormwind Harbor. When that is over the movie of the landing plays, however it ends. The core
+// only closes the scene after these hooks, and on retail it is closed well before the movie starts.
 class scene_broken_shore_leave_stormwind : public SceneScript
 {
 public:
