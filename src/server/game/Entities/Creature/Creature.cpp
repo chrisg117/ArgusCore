@@ -2946,9 +2946,10 @@ void Creature::GetRespawnPosition(float &x, float &y, float &z, float* ori, floa
 
 void Creature::InitializeMovementCapabilities()
 {
+    // Rooted first: a creature that keeps its place does not take the flying pose for want of gravity
+    SetControlled(IsSessile(), UNIT_STATE_ROOT);
     SetHover(GetMovementTemplate().IsHoverInitiallyEnabled());
     SetDisableGravity(IsFloating());
-    SetControlled(IsSessile(), UNIT_STATE_ROOT);
 
     // If an amphibious creatures was swimming while engaged, disable swimming again
     if (IsAmphibious() && !_staticFlags.HasFlag(CREATURE_STATIC_FLAG_CAN_SWIM))
