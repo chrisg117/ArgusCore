@@ -95,6 +95,7 @@ enum BrokenShoreCreatureIds
 
     // Raze the Black City: what players can drive and fire through the city
     NPC_UNATTENDED_CANNON               = 100959,
+    NPC_GENERAL_PURPOSE_BUNNY           = 55091,
 
     // Raze the Black City: caged in the city
     NPC_ARGENT_DAWNBRINGER_1            = 94223,
@@ -273,7 +274,7 @@ enum BrokenShoreSpells
     SPELL_PORTAL_SPAWNED_DEMON_VISUAL   = 200312, // how demons appear
 
     // Raze the Black City
-    SPELL_GATEWAY_DESTRUCTION_VISUAL    = 185595, // where the Legion's cannons are, as the portal is destroyed
+    SPELL_GATEWAY_DESTRUCTION_VISUAL    = 185595, // where the demons' portal is, as it falls
     SPELL_SIEGE_CANNON                  = 183699,
     SPELL_CHARM_RESCUE                  = 199815, // an Argent Dawnbringer who has been freed
     SPELL_LEGION_BYE                    = 208511, // the demons who are left when the city has been razed
@@ -351,6 +352,18 @@ enum BrokenShoreConversations
     // Stop Gul'dan
     CONVERSATION_ACROSS_THE_CHASM       = 3585,
     CONVERSATION_FIRST_ROW_FALLEN       = 3591
+};
+
+// CreatureDisplayInfo.db2
+enum BrokenShoreDisplays
+{
+    DISPLAY_INVISIBLE                   = 11686
+};
+
+// Spawn IDs
+enum BrokenShoreSpawnIds
+{
+    SPAWN_ID_LEGION_GATEWAY             = 14600409
 };
 
 // Movie.db2
