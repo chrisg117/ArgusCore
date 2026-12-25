@@ -92,6 +92,9 @@ static constexpr float ChaosGuardAnchorDistance = 6.0f;
 // said so. How long it is, is not known.
 static constexpr Seconds BlackCitySceneTimeout = 120s;
 
+// How long after the cutscene of the ship that leaves Stormwind Harbor the movie of the landing starts
+static constexpr Seconds LandingMovieDelay = 1s;
+
 // How long after that cutscene has started the leaders and the forces are at the edge of the city, a moment before it
 // asks for the player to be taken there. From a retail sniff (12.1.7.71586).
 static constexpr Milliseconds ForcesAtTheBridgeDelay = 21500ms;
@@ -2346,7 +2349,8 @@ class spell_broken_shore_hellfire_cannons : public SpellScript
 };
 
 // 1335 - Leave for Broken Shore Client Scene
-// The ship leaves Stormwind Harbor. When that is over the movie of the landing plays, however it ends.
+// The ship leaves Stormwind Harbor. When that is over the movie of the landing plays, however it ends. The client is
+// in the scene until the core closes it, which is after these hooks, and has no movie play while it is.
 class scene_broken_shore_leave_stormwind : public SceneScript
 {
 public:
@@ -2366,8 +2370,11 @@ private:
     static void Land(Player* player)
     {
         player->RemoveAurasDueToSpell(SPELL_LEAVE_FOR_BROKEN_SHORE_SCENE);
-        if (player->GetQuestStatus(QUEST_THE_BATTLE_FOR_BROKEN_SHORE) == QUEST_STATUS_INCOMPLETE)
-            player->SendMovieStart(MOVIE_BROKEN_SHORE_ALLIANCE_LANDING);
+        player->m_Events.AddEventAtOffset([player]()
+        {
+            if (player->GetQuestStatus(QUEST_THE_BATTLE_FOR_BROKEN_SHORE) == QUEST_STATUS_INCOMPLETE)
+                player->SendMovieStart(MOVIE_BROKEN_SHORE_ALLIANCE_LANDING);
+        }, LandingMovieDelay);
     }
 };
 
