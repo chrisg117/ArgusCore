@@ -449,7 +449,7 @@ public:
         instance_broken_shore_scenario_InstanceMapScript(InstanceMap* map) : InstanceScript(map), _currentStep(nullptr), _checkTimer(0),
             _spiresDestroyed(0), _allianceRallyPoint(RALLY_POINT_NONE), _blackCityPoints(0),
             _allianceForcesCharging(false), _commanderArrived(false),
-            _varianCanBeFound(false), _shipLanded(false), _deckHandIsThere(false)
+            _varianCanBeFound(false), _shipLanded(false), _deckHandIsThere(false), _painbringerSlain(false), _varianFound(false)
         {
             SetHeaders(DataHeader);
             LoadObjectData(creatureData, nullptr);
@@ -1363,8 +1363,14 @@ public:
             if (!_painbringer.IsEmpty())
             {
                 _painbringer.Clear();
+                _painbringerSlain = true;
                 return PainbringerNextDelay;
             }
+
+            // The first is dead sooner than on retail, where the second is on its way as players find Varian and his
+            // forces are back at their posts
+            if (_painbringerSlain && !_varianFound)
+                return 500ms;
 
             instance->LoadGrid(PainbringerPosition.GetPositionX(), PainbringerPosition.GetPositionY());
             if (TempSummon* painbringer = instance->SummonCreature(NPC_MOARG_PAINBRINGER_PORTAL, PainbringerPosition))
@@ -1395,6 +1401,7 @@ public:
         // Painbringers and the Hellfire Cannons go on until the portal is destroyed, and then the forces fall back.
         void StartDestroyThePortal()
         {
+            _varianFound = true;
             instance->SpawnGroupSpawn(SPAWN_GROUP_DESTROY_THE_PORTAL, true);
 
             // Players who release from here on go to the graveyard at Varian's camp. Until he was found it
@@ -2255,6 +2262,8 @@ public:
         bool _scenarioCompleted = false;
         GuidVector _allianceForces;
         ObjectGuid _painbringer;
+        bool _painbringerSlain;
+        bool _varianFound;
         bool _findVarianScenePlayed = false;
         bool _tirionFound = false;
         bool _tirionFallen = false;
