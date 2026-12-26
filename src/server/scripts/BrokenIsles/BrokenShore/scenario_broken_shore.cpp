@@ -1365,6 +1365,9 @@ public:
 
             view->SetDuration(int32(Milliseconds(BlackCitySceneTimeout).count()));
             view->SetCasterViewpoint();
+
+            // Otherwise only the client's answer has the core look again at what the player sees
+            player->UpdateVisibilityForPlayer();
         }
 
         // Puts the leaders and those of the forces that still live at the edge of the city, to stay until the bridge
