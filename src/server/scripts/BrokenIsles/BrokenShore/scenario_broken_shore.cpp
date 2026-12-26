@@ -105,6 +105,7 @@ static constexpr Seconds FarSightTimeout = 120s;
 static constexpr Milliseconds LandingSceneFadeDelay = 900ms;
 static constexpr uint32 DisplayIdInvisible = 11686;
 static constexpr float LandedDistance = 30.0f;
+static constexpr uint32 LandingScenePackageId = 1531;
 
 // How long after the cutscene of the ship that leaves Stormwind Harbor players are on their way to the ship at sea
 static constexpr Milliseconds BoardingDelay = 200ms;
@@ -1040,8 +1041,9 @@ public:
         // TODO: the faction ship and its arrival; players currently land straight on the beach.
         void StartTheBrokenShore() { }
 
-        // Players who fall off the ship are put back on it. Once one who has landed leaves the wreck for the beach the
-        // stage is over.
+        // Players who fall off the ship are put back on it, but not during the cutscene of the landing: the ship is out of
+        // sight then, and a client does not answer being taken to a ship that it does not have. Once one who has landed
+        // leaves the wreck for the beach the stage is over.
         void UpdateTheBrokenShore(uint32 diff)
         {
             if (!IsTimeToCheckPlayers(diff))
@@ -1052,7 +1054,8 @@ public:
             {
                 if (player->HasAura(SPELL_LANDED_PHASE_UPDATE))
                     arrived = arrived || (player->IsAlive() && player->GetPositionX() > ShipwreckEndX);
-                else if (!player->GetTransport() && player->IsInWater() && !player->IsBeingTeleported())
+                else if (!player->GetTransport() && player->IsInWater() && !player->IsBeingTeleported()
+                    && !player->GetSceneMgr().GetActiveSceneCount(LandingScenePackageId))
                     BoardTheShip(player);
             });
 
@@ -2717,7 +2720,12 @@ private:
 
         // This is asked for more than once. Whether the player is still on the ship says nothing, as the client has them
         // leave it when it goes out of sight.
-        if (player->GetMapId() != MAP_BROKEN_SHORE_SCENARIO || player->IsBeingTeleported() || player->IsWithinDist3d(&LandingPosition, LandedDistance))
+        if (player->GetMapId() != MAP_BROKEN_SHORE_SCENARIO || player->IsBeingTeleportedFar())
+            return;
+
+        // Being on the way to somewhere else, such as back to the ship, is no reason not to land
+        Position const& whereabouts = player->IsBeingTeleportedNear() ? player->GetTeleportDest().Location : *player;
+        if (whereabouts.IsInDist(LandingPosition, LandedDistance))
             return;
 
         Arrive(player);
