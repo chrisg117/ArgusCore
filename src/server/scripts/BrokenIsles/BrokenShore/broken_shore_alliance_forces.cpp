@@ -36,6 +36,9 @@
 // How far away a fighter looks for a Spire of Woe that still stands
 static constexpr float SpireSearchDistance = 300.0f;
 
+// Where the leaders charge to, from a retail sniff (12.1.7.71586): before the middle spire
+static constexpr Position ChargePosition = { 543.0f, 2108.0f, 3.7f };
+
 // Each fighter has a direction of its own, which sets where it stands at a spire and from which side it comes
 // at a demon. Without one they all take the same line to the same spot and end up standing in each other.
 // Fighters that appear one after another get directions this far apart (the golden angle), which keeps any
@@ -67,7 +70,7 @@ static constexpr float RallyStandDistanceMin = 2.0f;
 // A fighter takes a place on the way to where the forces gather for as long as it is at least this much
 // farther from where they gather than that place is. It stands this far to its own side of the way.
 static constexpr float RallyWayAhead = 5.0f;
-static constexpr float RallyWayDistance = 3.0f;
+static constexpr float RallyWayDistance = 2.5f;
 
 // How near to where the forces gather before the gate of the Black City a fighter has to be, when they are
 // sent into the city, to go through the gateway first, and how near to its place in the gateway it has to
@@ -83,6 +86,13 @@ static constexpr float BridgeWayDistance = 1.0f;
 static constexpr float BridgeWayTolerance = 2.0f;
 static constexpr float BridgeJoinDistance = 70.0f;
 
+// How near to where Varian fights those stay put who are there when the others come
+static constexpr float CampDistance = 25.0f;
+
+// How near to its post there a fighter counts as back at it, and the way to the demons' portal from there
+static constexpr float PostTolerance = 0.5f;
+static constexpr float CampFacing = 5.737f;
+
 // How often a fighter that is not fighting looks for what to do next
 static constexpr uint32 FighterThinkInterval = 1 * IN_MILLISECONDS;
 
@@ -94,6 +104,88 @@ static constexpr float CasterArc = 2.0f * float(M_PI) / 3.0f;
 // The chance that a leader yells when a fight starts, and the least time between two such yells
 static constexpr int32 LeaderYellChance = 35;
 static constexpr uint32 LeaderYellCooldown = 30 * IN_MILLISECONDS;
+
+// What a fighter attacks with from afar, for those that do. Jaina does so with nothing but her abilities.
+struct BrokenShoreRangedFighter
+{
+    uint32 Entry;
+    uint32 Spell;
+};
+
+static constexpr BrokenShoreRangedFighter RangedFighters[] =
+{
+    { NPC_LADY_JAINA_PROUDMOORE,         0                    },
+    { NPC_KIRIN_TOR_BATTLE_MAGE_1,       SPELL_FROSTFIRE_BOLT },
+    { NPC_KIRIN_TOR_BATTLE_MAGE_2,       SPELL_FROSTFIRE_BOLT },
+    { NPC_KIRIN_TOR_BATTLE_MAGE_3,       SPELL_FROSTFIRE_BOLT },
+    { NPC_KIRIN_TOR_BATTLE_MAGE_4,       SPELL_FROSTFIRE_BOLT },
+    { NPC_GILNEAN_DRUID,                 SPELL_WRATH          },
+    { NPC_IRONFORGE_CANNONEER,           SPELL_SHOOT          },
+    { NPC_GNOMEREGAN_TINKERER,           SPELL_ZAPMASTER_9000 },
+    { NPC_GNOMEREGAN_TINKERER_2,         SPELL_ZAPMASTER_9000 },
+    { NPC_GNOMEREGAN_TINKERER_3,         SPELL_ZAPMASTER_9000 },
+    { NPC_GNOMEREGAN_TINKERER_4,         SPELL_ZAPMASTER_9000 },
+    { NPC_STORMWIND_PRIEST,              SPELL_HOLY_SMITE     }
+};
+
+// The abilities of the fighters, how long after the start of a fight they first cast each and how often from
+// then on. Who casts what and how often is from a retail sniff (12.1.7.71586) of one run.
+enum BrokenShoreAbilityTarget
+{
+    ABILITY_TARGET_VICTIM,
+    ABILITY_TARGET_SELF,
+    ABILITY_TARGET_WOUNDED // whoever on their side misses the most health
+};
+
+struct BrokenShoreFighterAbility
+{
+    uint32 Entry;
+    uint32 Spell;
+    BrokenShoreAbilityTarget Target;
+    Milliseconds PeriodMin;
+    Milliseconds PeriodMax;
+};
+
+static constexpr BrokenShoreFighterAbility FighterAbilities[] =
+{
+    { NPC_LADY_JAINA_PROUDMOORE,         SPELL_GLACIAL_SPIKE,    ABILITY_TARGET_VICTIM,   3s,  11s },
+    { NPC_GENN_GREYMANE,                 SPELL_FOR_THE_ALLIANCE, ABILITY_TARGET_SELF,    90s,  91s },
+    { NPC_GENN_GREYMANE,                 SPELL_SWIPE,            ABILITY_TARGET_VICTIM,  10s,  42s },
+    { NPC_KING_VARIAN_WRYNN,             SPELL_WHIRLWIND,        ABILITY_TARGET_SELF,     8s,  33s },
+    { NPC_GELBIN_MEKKATORQUE,            SPELL_THUNDERCLAP,      ABILITY_TARGET_SELF,    11s,  40s },
+    { NPC_KIRIN_TOR_BATTLE_MAGE_1,       SPELL_ARCANE_MISSILES,  ABILITY_TARGET_VICTIM,  11s,  40s },
+    { NPC_KIRIN_TOR_BATTLE_MAGE_2,       SPELL_ARCANE_MISSILES,  ABILITY_TARGET_VICTIM,  11s,  40s },
+    { NPC_KIRIN_TOR_BATTLE_MAGE_3,       SPELL_ARCANE_MISSILES,  ABILITY_TARGET_VICTIM,  11s,  40s },
+    { NPC_KIRIN_TOR_BATTLE_MAGE_4,       SPELL_ARCANE_MISSILES,  ABILITY_TARGET_VICTIM,  11s,  40s },
+    { NPC_GILNEAN_DRUID,                 SPELL_REJUVENATION,     ABILITY_TARGET_WOUNDED, 20s,  40s },
+    { NPC_GILNEAN_ROYAL_GUARD,           SPELL_LEAPING_RUSH,     ABILITY_TARGET_VICTIM,  10s,  40s },
+    { NPC_GILNEAN_ROYAL_GUARD,           SPELL_SWIPE,            ABILITY_TARGET_VICTIM,  10s,  40s },
+    { NPC_GILNEAN_ROYAL_GUARD_2,         SPELL_LEAPING_RUSH,     ABILITY_TARGET_VICTIM,  10s,  40s },
+    { NPC_GILNEAN_ROYAL_GUARD_2,         SPELL_SWIPE,            ABILITY_TARGET_VICTIM,  10s,  40s },
+    { NPC_GILNEAN_ROYAL_GUARD_WORGEN_1,  SPELL_LEAPING_RUSH,     ABILITY_TARGET_VICTIM,  10s,  40s },
+    { NPC_GILNEAN_ROYAL_GUARD_WORGEN_1,  SPELL_SWIPE,            ABILITY_TARGET_VICTIM,  10s,  40s },
+    { NPC_GILNEAN_ROYAL_GUARD_WORGEN_2,  SPELL_LEAPING_RUSH,     ABILITY_TARGET_VICTIM,  10s,  40s },
+    { NPC_GILNEAN_ROYAL_GUARD_WORGEN_2,  SPELL_SWIPE,            ABILITY_TARGET_VICTIM,  10s,  40s },
+    { NPC_STORMWIND_PRIEST,              SPELL_HEAL,             ABILITY_TARGET_WOUNDED, 20s,  40s },
+    { NPC_VINDICATOR,                    SPELL_CRUSADER_STRIKE,  ABILITY_TARGET_VICTIM,   4s,   5s },
+    { NPC_ARGENT_DAWNBRINGER_1,          SPELL_CRUSADER_STRIKE,  ABILITY_TARGET_VICTIM,   4s,   5s },
+    { NPC_ARGENT_DAWNBRINGER_2,          SPELL_CRUSADER_STRIKE,  ABILITY_TARGET_VICTIM,   4s,   5s },
+    { NPC_STORMWIND_KNIGHT_1,            SPELL_SHIELD_BLOCK,     ABILITY_TARGET_SELF,    30s,  60s },
+    { NPC_STORMWIND_KNIGHT_2,            SPELL_SHIELD_BLOCK,     ABILITY_TARGET_SELF,    30s,  60s },
+    { NPC_STORMWIND_KNIGHT_3,            SPELL_SHIELD_BLOCK,     ABILITY_TARGET_SELF,    30s,  60s },
+    { NPC_STORMWIND_KNIGHT_4,            SPELL_SHIELD_BLOCK,     ABILITY_TARGET_SELF,    30s,  60s }
+};
+
+// An ability that cannot be cast just then, because its target is too far or the fighter casts something else,
+// is tried again after this long
+static constexpr uint32 AbilityRetryTime = 500;
+
+// How soon in a fight a fighter may cast its first abilities
+static constexpr Milliseconds FirstAbilityMin = 2s;
+static constexpr Milliseconds FirstAbilityMax = 8s;
+
+// How far a healer looks for the wounded
+static constexpr float HealDistance = 40.0f;
 
 enum BrokenShoreFighterPoints
 {
@@ -110,22 +202,48 @@ enum BrokenShoreFighterBridge
     BRIDGE_BEHIND                       = 2
 };
 
-// 92074 - Alliance Priest
-// 92122 - Gnomeregan Tinkerer
-// 92123 - Stormwind Guard
-// 97486 - Gilnean Royal Guard
+// 91949, 92122, 110631, 110632 - Gnomeregan Tinkerer
+// 94209, 97503, 110633, 110634 - Stormwind Knight
+// 110628 - Stormwind Priest
+// 114469 - Vindicator
+// 92586 - Ironforge Cannoneer
+// 91353, 97496, 110629, 110630 - Kirin Tor Battle-Mage
+// 93219, 97486, 101056, 101057 - Gilnean Royal Guard
+// 110627 - Gilnean Druid
 // 114466 - Darnassus Sentinel
 // The Alliance's forces. While the instance script has them charge they go for a Spire of Woe and fight the
 // demons around it, and move on to the next when it has fallen. The Anchoring Crystals that hold it are
 // left to players. When the demons' commander has come they go for him. Where no spire stands they fight
-// the demons around them, and gather where the instance script has them when there are none.
-// TODO: their weapons and abilities.
+// the demons around them, and gather where the instance script has them when there are none. Some fight from
+// afar (RangedFighters), and most have abilities (FighterAbilities).
 struct npc_broken_shore_alliance_soldier : public ScriptedAI
 {
     npc_broken_shore_alliance_soldier(Creature* creature) : ScriptedAI(creature),
         _direction(Position::NormalizeOrientation(float(creature->GetGUID().GetCounter() % 1000) * FighterDirectionStep)),
         _standDistance(frand(SpireStandDistanceMin, SpireStandDistanceMax)), _thinkTimer(0), _rallyPoint(RALLY_POINT_NONE),
-        _throughTheGateway(true), _bridge(BRIDGE_AHEAD), _bridgeRallyPoint(RALLY_POINT_NONE) { }
+        _throughTheGateway(true), _bridge(BRIDGE_AHEAD), _bridgeRallyPoint(RALLY_POINT_NONE), _ranged(nullptr), _worgenForm(false)
+    {
+        for (BrokenShoreRangedFighter const& ranged : RangedFighters)
+            if (ranged.Entry == creature->GetEntry())
+                _ranged = &ranged;
+
+        for (BrokenShoreFighterAbility const& ability : FighterAbilities)
+            if (ability.Entry == creature->GetEntry())
+                _abilities.push_back({ &ability, urand(FirstAbilityMin.count(), FirstAbilityMax.count()) });
+    }
+
+    // They go from stage to stage ahead of players or behind them, which takes the map around them to be awake
+    void JustAppeared() override
+    {
+        ScriptedAI::JustAppeared();
+        me->setActive(true);
+    }
+
+    void DoAction(int32 action) override
+    {
+        if (action == ACTION_WORGEN_FORM)
+            _worgenForm = true;
+    }
 
     // A fighter picks its own fights
     void MoveInLineOfSight(Unit* /*who*/) override { }
@@ -136,9 +254,17 @@ struct npc_broken_shore_alliance_soldier : public ScriptedAI
         _EnterEvadeMode(why);
     }
 
-    // A fighter comes at a demon from its own side, so that several of them surround it
+    // A fighter comes at a demon from its own side, so that several of them surround it. One that fights from
+    // afar keeps its distance.
     void AttackStart(Unit* who) override
     {
+        if (_ranged)
+        {
+            if (who && me->Attack(who, false))
+                me->GetMotionMaster()->MoveChase(who, ChaseRange(CasterDistance), ChaseAngle((GetDirectionFraction() - 0.5f) * CasterArc, FightAngleTolerance));
+            return;
+        }
+
         if (who && me->Attack(who, true))
             me->GetMotionMaster()->MoveChase(who, {}, ChaseAngle(float(M_PI) + (GetDirectionFraction() - 0.5f) * MeleeArc, FightAngleTolerance));
     }
@@ -152,6 +278,17 @@ struct npc_broken_shore_alliance_soldier : public ScriptedAI
 
     void UpdateAI(uint32 diff) override
     {
+        for (Ability& ability : _abilities)
+            ability.Timer -= std::min(ability.Timer, diff);
+
+        // Jaina, while she makes a bridge of ice
+        if (me->HasReactState(REACT_PASSIVE))
+            return;
+
+        // They stand ready where they are until the charge has them run or fight
+        if (me->GetEmoteState() != EMOTE_ONESHOT_NONE && IsCharging() && (me->GetVictim() || (me->isMoving() && !HoldsTheCamp())))
+            me->SetEmoteState(EMOTE_ONESHOT_NONE);
+
         if (UpdateVictim())
         {
             UpdateFight();
@@ -165,6 +302,8 @@ struct npc_broken_shore_alliance_soldier : public ScriptedAI
         }
 
         _thinkTimer = FighterThinkInterval;
+
+        KeepWorgenForm();
 
         if (!IsCharging())
             return;
@@ -188,20 +327,45 @@ struct npc_broken_shore_alliance_soldier : public ScriptedAI
             if (me->GetExactDist2d(place) > SpireStandTolerance && me->GetMotionMaster()->GetCurrentMovementGeneratorType() != POINT_MOTION_TYPE)
                 me->GetMotionMaster()->MovePoint(POINT_SPIRE, place, true, place.GetAbsoluteAngle(spire));
         }
+        else if (HoldsTheCamp())
+            ReturnToPost();
         else if (BrokenShoreRallyPoint const* rally = GetRallyPoint())
         {
             Position place = GetNextPlaceTo(*rally);
             if (me->GetExactDist2d(place) > SpireStandTolerance && me->GetMotionMaster()->GetCurrentMovementGeneratorType() != POINT_MOTION_TYPE)
             {
+                // Those who join Varian look the way his forces do, at the demons' portal
+                Optional<float> facing;
+                if (rally == &AllianceRallyPoints[RALLY_POINT_VARIAN] && place.GetExactDist2d(rally->X, rally->Y) <= CampDistance)
+                    facing = CampFacing;
+
                 me->SetWalk(false);
-                me->GetMotionMaster()->MovePoint(POINT_RALLY, place);
+                me->GetMotionMaster()->MovePoint(POINT_RALLY, place, true, facing);
             }
         }
     }
 
 protected:
     // In a fight the core does the hitting; this is for what else a fighter does
-    virtual void UpdateFight() { }
+    void UpdateFight()
+    {
+        if (me->HasUnitState(UNIT_STATE_CASTING))
+            return;
+
+        for (Ability& ability : _abilities)
+        {
+            if (ability.Timer)
+                continue;
+
+            bool cast = CastAbility(*ability.Info);
+            ability.Timer = cast ? urand(ability.Info->PeriodMin.count(), ability.Info->PeriodMax.count()) : AbilityRetryTime;
+            if (cast)
+                return;
+        }
+
+        if (_ranged && _ranged->Spell)
+            DoSpellAttackIfReady(_ranged->Spell);
+    }
 
     // Starts the fight with the demon the fighter has picked
     virtual void TakeOn(Unit* demon)
@@ -216,10 +380,82 @@ protected:
     }
 
 private:
+    struct Ability
+    {
+        BrokenShoreFighterAbility const* Info;
+        uint32 Timer;
+    };
+
+    bool CastAbility(BrokenShoreFighterAbility const& ability)
+    {
+        Unit* target = me;
+        if (ability.Target == ABILITY_TARGET_VICTIM)
+            target = me->GetVictim();
+        else if (ability.Target == ABILITY_TARGET_WOUNDED)
+            target = DoSelectLowestHpFriendly(HealDistance);
+
+        return target && DoCast(target, ability.Spell) == SPELL_CAST_OK;
+    }
+
+    // Genn Greymane and the Gilnean Royal Guards take their worgen form before the charge and keep it: it is
+    // taken up again when the end of a fight has cost them it
+    void KeepWorgenForm()
+    {
+        uint32 spell = 0;
+        switch (me->GetEntry())
+        {
+            case NPC_GENN_GREYMANE:
+                spell = SPELL_WORGEN_TRANSFORM_GENN;
+                break;
+            case NPC_GILNEAN_ROYAL_GUARD_2:
+                spell = SPELL_WORGEN_TRANSFORM_GUARD_1;
+                break;
+            case NPC_GILNEAN_ROYAL_GUARD:
+                spell = SPELL_WORGEN_TRANSFORM_GUARD_2;
+                break;
+            default:
+                return;
+        }
+
+        InstanceScript const* instance = me->GetInstanceScript();
+        if ((_worgenForm || (instance && instance->GetData(DATA_WORGEN_FORM))) && !me->HasAura(spell))
+            DoCastSelf(spell);
+    }
+
     bool IsCharging() const
     {
         InstanceScript const* instance = me->GetInstanceScript();
         return instance && instance->GetData(DATA_ALLIANCE_FORCES_CHARGING);
+    }
+
+    // Whether the fighter is one of those who hold out with Varian before the demons' portal, and still does
+    bool HoldsTheCamp() const
+    {
+        InstanceScript const* instance = me->GetInstanceScript();
+        if (!instance || instance->GetData(DATA_ALLIANCE_RALLY_POINT) != RALLY_POINT_VARIAN)
+            return false;
+
+        BrokenShoreRallyPoint const& camp = AllianceRallyPoints[RALLY_POINT_VARIAN];
+        return me->GetHomePosition().GetExactDist2d(camp.X, camp.Y) <= CampDistance;
+    }
+
+    // Between the demons that come out of the portal those who hold the camp go back to where they stood, look at the
+    // portal again and stand ready. From a retail sniff (12.1.7.71586).
+    void ReturnToPost()
+    {
+        if (CreatureAddon const* addon = me->GetCreatureAddon())
+            if (me->GetEmoteState() != Emote(addon->emote))
+                me->SetEmoteState(Emote(addon->emote));
+
+        if (me->GetMotionMaster()->GetCurrentMovementGeneratorType() == POINT_MOTION_TYPE)
+            return;
+
+        Position const& post = me->GetHomePosition();
+        if (me->GetExactDist2d(post) > PostTolerance)
+        {
+            me->SetWalk(false);
+            me->GetMotionMaster()->MovePoint(POINT_RALLY, post, true, post.GetOrientation());
+        }
     }
 
     // Dread Commander Arganoth, once he can be fought
@@ -230,14 +466,12 @@ private:
         return commander && commander->IsAlive() && me->IsValidAttackTarget(commander) ? commander : nullptr;
     }
 
-    // The Spire of Woe to go for: of those that still stand, the one nearest to where players land, so
-    // that all fighters go for the same spire and take them in the same order
+    // The Spire of Woe to go for: of those that still stand, the one nearest to where the charge goes, so
+    // that all fighters go for the same spire, the middle one first, and take them in the same order
     GameObject* FindNextSpire() const
     {
         std::vector<GameObject*> spires;
         me->GetGameObjectListWithEntryInGrid(spires, GO_SPIRE_OF_WOE, SpireSearchDistance);
-
-        WorldSafeLocsEntry const* landing = sWorldSafeLocsStore.AssertEntry(WORLD_SAFE_LOC_ALLIANCE_BEACH);
 
         GameObject* next = nullptr;
         float nextDistance = 0.0f;
@@ -246,7 +480,7 @@ private:
             if (spire->GetGoState() != GO_STATE_READY)
                 continue;
 
-            float distance = spire->GetExactDist2d(landing->Loc.X, landing->Loc.Y);
+            float distance = spire->GetExactDist2d(ChargePosition);
             if (!next || distance < nextDistance)
             {
                 next = spire;
@@ -295,7 +529,7 @@ private:
     {
         switch (rallyPoint)
         {
-            case RALLY_POINT_BRIDGE:
+            case RALLY_POINT_TIRION:
                 return HighlordBridgeWay;
             case RALLY_POINT_GULDAN:
                 return GuldanBridgeWay;
@@ -380,32 +614,77 @@ private:
         if (point == RALLY_POINT_NONE || point >= RALLY_POINT_MAX)
             return nullptr;
 
+        // Some of those who land stay on the beach
+        if (point <= RALLY_POINT_VARIAN && StaysOnTheBeach())
+            return nullptr;
+
         BrokenShoreRallyPoint const& rally = AllianceRallyPoints[point];
-        return me->GetExactDist2d(rally.X, rally.Y) <= rally.JoinDistance ? &rally : nullptr;
+        float distance = me->GetExactDist2d(rally.X, rally.Y);
+
+        // Those who are with Varian stay where they are when the others come
+        if (point == RALLY_POINT_VARIAN && distance <= CampDistance)
+            return nullptr;
+
+        return distance <= rally.JoinDistance ? &rally : nullptr;
+    }
+
+    bool StaysOnTheBeach() const
+    {
+        switch (me->GetEntry())
+        {
+            case NPC_GILNEAN_ROYAL_GUARD:
+            case NPC_GILNEAN_ROYAL_GUARD_2:
+            case NPC_KIRIN_TOR_BATTLE_MAGE_1:
+            case NPC_KIRIN_TOR_BATTLE_MAGE_2:
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    // The way that leads to where the forces gather, if there is one
+    static std::span<BrokenShoreRallyPoint const> GetWayTo(uint32 rallyPoint)
+    {
+        switch (rallyPoint)
+        {
+            case RALLY_POINT_HILLTOP:
+                return HilltopWay;
+            case RALLY_POINT_VARIAN:
+                return VarianWay;
+            case RALLY_POINT_BLACK_CITY_GATE:
+                return BlackCityGateWay;
+            case RALLY_POINT_TIRION:
+                return TirionWay;
+            case RALLY_POINT_GULDAN:
+                return GuldanWay;
+            default:
+                return {};
+        }
     }
 
     // Where the fighter goes next to get there: the first place on the way that is still ahead of it, if
     // there is a way, or its place there
     Position GetNextPlaceTo(BrokenShoreRallyPoint const& rally) const
     {
-        if (&rally == &AllianceRallyPoints[RALLY_POINT_BLACK_CITY_GATE])
+        float left = me->GetExactDist2d(rally.X, rally.Y);
+        for (BrokenShoreRallyPoint const& via : GetWayTo(uint32(&rally - AllianceRallyPoints)))
         {
-            float left = me->GetExactDist2d(rally.X, rally.Y);
-            for (BrokenShoreRallyPoint const& via : BlackCityGateWay)
-            {
-                float x = via.X + RallyWayDistance * std::cos(_direction);
-                float y = via.Y + RallyWayDistance * std::sin(_direction);
-                if (left > Position(x, y).GetExactDist2d(rally.X, rally.Y) + RallyWayAhead)
-                    return Position(x, y, me->GetMapHeight(x, y, via.Z + 5.0f));
-            }
+            float x = via.X + RallyWayDistance * std::cos(_direction);
+            float y = via.Y + RallyWayDistance * std::sin(_direction);
+            if (left > Position(x, y).GetExactDist2d(rally.X, rally.Y) + RallyWayAhead)
+                return Position(x, y, me->GetMapHeight(x, y, via.Z + 5.0f));
         }
 
         return GetRallyPlace(rally);
     }
 
-    // Where the fighter waits there: a few yards from it, on its own side
+    // Where the fighter waits there: a few yards from it, on its own side. Each leader has a place.
     Position GetRallyPlace(BrokenShoreRallyPoint const& rally) const
     {
+        for (BrokenShoreLeaderPlace const& place : AllianceLeaderPlaces)
+            if (place.Entry == me->GetEntry() && &rally == &AllianceRallyPoints[place.RallyPoint])
+                return Position(place.X, place.Y, me->GetMapHeight(place.X, place.Y, place.Z + 5.0f));
+
         float distance = RallyStandDistanceMin + _standDistance - SpireStandDistanceMin;
         float x = rally.X + distance * std::cos(_direction);
         float y = rally.Y + distance * std::sin(_direction);
@@ -441,7 +720,7 @@ private:
         float nearestDistance = 0.0f;
         for (Unit* unit : units)
         {
-            if (unit->GetEntry() == NPC_ANCHORING_CRYSTAL || unit->GetEntry() == NPC_SHIELDED_ANCHOR || !me->IsValidAttackTarget(unit))
+            if (unit->GetEntry() == NPC_ANCHORING_CRYSTAL || unit->GetEntry() == NPC_SHIELDED_ANCHOR || unit->GetEntry() == NPC_ANCHORING_CRYSTAL_CITY || !me->IsValidAttackTarget(unit))
                 continue;
 
             float distance = me->GetExactDist2d(unit);
@@ -462,6 +741,9 @@ private:
     bool _throughTheGateway;
     BrokenShoreFighterBridge _bridge;
     uint32 _bridgeRallyPoint;
+    BrokenShoreRangedFighter const* _ranged;
+    std::vector<Ability> _abilities;
+    bool _worgenForm;
 };
 
 // 90713 - King Varian Wrynn
@@ -469,7 +751,6 @@ private:
 // 90716 - Gelbin Mekkatorque
 // 90717 - Genn Greymane
 // The Alliance's leaders: fighters that yell now and then, and that hold the demons they attack.
-// TODO: their abilities and Genn's worgen form.
 struct npc_broken_shore_alliance_leader : public npc_broken_shore_alliance_soldier
 {
     npc_broken_shore_alliance_leader(Creature* creature) : npc_broken_shore_alliance_soldier(creature), _yellTimer(0) { }
@@ -505,13 +786,15 @@ private:
     uint32 _yellTimer;
 };
 
-// 110615 - Argent Dawnbringer
-// Caged in and before the Black City, or dead there. One that a player frees joins the Alliance's forces
-// and fights the city's demons with them. That it runs into the city to fight is from a video of the
-// retail scenario.
+// How long an Argent Dawnbringer who has been freed takes to get out of the cage
+static constexpr uint32 LeaveCageTime = 1500;
+
+// 94223, 97502 - Argent Dawnbringer
+// Caged in the Black City. One that a player frees joins the Alliance's forces and fights the city's demons with
+// them.
 struct npc_broken_shore_argent_dawnbringer : public npc_broken_shore_alliance_soldier
 {
-    npc_broken_shore_argent_dawnbringer(Creature* creature) : npc_broken_shore_alliance_soldier(creature), _freed(false) { }
+    npc_broken_shore_argent_dawnbringer(Creature* creature) : npc_broken_shore_alliance_soldier(creature), _freed(false), _leaveCageTimer(0) { }
 
     void DoAction(int32 action) override
     {
@@ -519,48 +802,34 @@ struct npc_broken_shore_argent_dawnbringer : public npc_broken_shore_alliance_so
             return;
 
         _freed = true;
-        me->SetFaction(FACTION_BROKEN_SHORE_ALLIANCE);
+        _leaveCageTimer = LeaveCageTime;
+        me->SetImmuneToAll(false);
+        DoCastSelf(SPELL_CHARM_RESCUE, true);
+    }
+
+    // There is no way out of the cage that the core can find, so nothing keeps the prisoner from the straight one
+    void AttackStart(Unit* who) override
+    {
+        if (!_leaveCageTimer)
+            npc_broken_shore_alliance_soldier::AttackStart(who);
     }
 
     void UpdateAI(uint32 diff) override
     {
-        if (_freed)
+        _leaveCageTimer -= std::min(_leaveCageTimer, diff);
+
+        if (_freed && !_leaveCageTimer)
             npc_broken_shore_alliance_soldier::UpdateAI(diff);
     }
 
 private:
     bool _freed;
-};
-
-// 91353, 97496 - Kirin Tor Battle-Mage
-// 110627 - Gilnean Druid
-// Fighters that keep their distance and cast one spell at what they fight: Frostfire Bolt for the mages,
-// Wrath for the druids.
-struct npc_broken_shore_alliance_caster : public npc_broken_shore_alliance_soldier
-{
-    npc_broken_shore_alliance_caster(Creature* creature) : npc_broken_shore_alliance_soldier(creature),
-        _spellId(creature->GetEntry() == NPC_GILNEAN_DRUID ? SPELL_WRATH : SPELL_FROSTFIRE_BOLT) { }
-
-    void AttackStart(Unit* who) override
-    {
-        if (who && me->Attack(who, false))
-            me->GetMotionMaster()->MoveChase(who, ChaseRange(CasterDistance), ChaseAngle((GetDirectionFraction() - 0.5f) * CasterArc, FightAngleTolerance));
-    }
-
-protected:
-    void UpdateFight() override
-    {
-        DoSpellAttackIfReady(_spellId);
-    }
-
-private:
-    uint32 _spellId;
+    uint32 _leaveCageTimer;
 };
 
 void AddSC_broken_shore_alliance_forces()
 {
     RegisterBrokenShoreCreatureAI(npc_broken_shore_alliance_soldier);
     RegisterBrokenShoreCreatureAI(npc_broken_shore_alliance_leader);
-    RegisterBrokenShoreCreatureAI(npc_broken_shore_alliance_caster);
     RegisterBrokenShoreCreatureAI(npc_broken_shore_argent_dawnbringer);
 }

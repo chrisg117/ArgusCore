@@ -18,7 +18,9 @@
 #include "ScriptMgr.h"
 #include "CellImpl.h"
 #include "Containers.h"
+#include "Conversation.h"
 #include "DB2Stores.h"
+#include "DynamicObject.h"
 #include "GameEventSender.h"
 #include "GameObject.h"
 #include "GameObjectAI.h"
@@ -28,18 +30,20 @@
 #include "Log.h"
 #include "Map.h"
 #include "MotionMaster.h"
+#include "MoveSplineInit.h"
 #include "ObjectAccessor.h"
 #include "PassiveAI.h"
-#include "PathGenerator.h"
+#include "PhasingHandler.h"
 #include "Player.h"
 #include "Random.h"
 #include "ScriptedCreature.h"
 #include "ScriptedGossip.h"
+#include "SpellInfo.h"
 #include "SpellMgr.h"
 #include "SpellScript.h"
 #include "TaskScheduler.h"
 #include "TemporarySummon.h"
-#include "World.h"
+#include "Transport.h"
 #include "broken_shore.h"
 #include <span>
 
@@ -61,140 +65,181 @@ ObjectData const creatureData[] =
 // How close a player has to come to King Varian Wrynn to have found him
 static constexpr float VarianFoundDistance = 30.0f;
 
-// How far into "Find Varian" its cutscene starts. All that is known of it is that on retail players have the
-// time to ride all the way to Varian before it does.
-static constexpr Seconds FindVarianSceneDelay = 60s;
+// How near to where the cutscene of "Find Varian" takes players one of them has to come for it to start. A
+// retail sniff (12.1.7.71586) has it start as the player gets to that hilltop.
+static constexpr float FindVarianSceneDistance = 20.0f;
+
+// How long after "Find Varian" starts the leaders set off for the hilltop, and what happens there from when the
+// first player has been taken to it. The times here and below are from the same sniff.
+static constexpr Milliseconds LeadersSetOffDelay = 22s;
+static constexpr Milliseconds HellfireCannonsDelay = 2s;
+static constexpr Milliseconds HilltopTalkDelay = 5s;
+static constexpr Milliseconds LeadersGoOnDelay = 9s;
+static constexpr Milliseconds PainbringerFirstDelay = 10500ms;
+
+// Where players are when the ship has landed: on its wreck, at the south end of the beach
+Position const LandingPosition = { 441.2f, 2023.75f, 4.44f, 0.46f };
+
+// Where the Command Ship that fires the Hellfire Cannons is spawned
+Position const CommandShipPosition = { 1075.8f, 2291.6f, 150.1f, 0.0f };
+
+// A leader who is farther than this from where the others are by then has been held up and is put there
+static constexpr float LeaderLostDistance = 40.0f;
 
 // The cutscene lasts 20 seconds. A player whose client has not said by then that it is over is taken out of it.
 static constexpr Seconds FindVarianSceneTimeout = 30s;
 
-// Where Jaina and Genn are put on the hilltop and at Varian's side: this far from where players arrive or
-// from Varian, and at this angle to either side
-static constexpr float LeaderPlaceDistance = 6.0f;
-static constexpr float LeaderPlaceAngle = 0.6f;
-
-// The Fel Meteors on the way from the hilltop to Varian come from stalkers in the air above it. The stalkers
-// are this far apart along the way and this high above it, and none of them is this close to the hilltop,
-// where players arrive, or to Varian. All of that is a guess: a video of the retail scenario shows several
-// meteors at a time on the way, which come from high up.
-static constexpr float FelMeteorSpacing = 15.0f;
-static constexpr float FelMeteorHeight = 40.0f;
-static constexpr float FelMeteorHilltopDistance = 25.0f;
-static constexpr float FelMeteorVarianDistance = 45.0f;
-
-// A stalker sends a meteor down this often, to land this far at most from the ground below it, after this
-// long a wait and a flight at this speed, in yards a second. The spells that the core does not have say
-// every three seconds and ten yards a second; with those a player on foot does not get through, so there
-// are half as many meteors and they take twice as long to come down. Each stalker starts at a moment of its
-// own, so that the meteors do not all land at once.
-static constexpr Milliseconds FelMeteorPeriod = 6s;
-static constexpr float FelMeteorSpread = 10.0f;
-static constexpr Milliseconds FelMeteorLaunchDelay = 2s;
-static constexpr float FelMeteorSpeed = 5.0f;
-
-// What a Fel Meteor costs a player, in percent of the player's health
-static constexpr int32 FelMeteorDamagePct = 200;
-
-// The map's navigation mesh gives a long way a part at a time; no more parts than this are asked for
-static constexpr uint8 WayToVarianParts = 8;
 
 // How far from an Eredar Chaos Guard the Shielded Anchor it shields is at most. They are spawned four yards
 // apart, and the next anchor is more than seven yards away.
 static constexpr float ChaosGuardAnchorDistance = 6.0f;
 
-// Varian's forces stand behind him in two rows, this far from him and from each other, and Gelbin
-// Mekkatorque at his side. Who they are is from videos of the retail scenario; how many and where is not
-// known.
-static constexpr float VarianForcesRowDistance = 7.0f;
-static constexpr float VarianForcesRowSpacing = 4.0f;
-static constexpr float VarianForcesSpacing = 3.5f;
-static constexpr float GelbinPlaceDistance = 4.0f;
-
-static constexpr std::size_t VarianForcesRowSize = 6;
-static constexpr uint32 VarianForces[][VarianForcesRowSize] =
-{
-    { NPC_STORMWIND_GUARD, NPC_GILNEAN_ROYAL_GUARD, NPC_STORMWIND_GUARD, NPC_DARNASSUS_SENTINEL, NPC_GILNEAN_ROYAL_GUARD, NPC_STORMWIND_GUARD },
-    { NPC_GNOMEREGAN_TINKERER, NPC_ALLIANCE_PRIEST, NPC_KIRIN_TOR_BATTLE_MAGE_1, NPC_GILNEAN_DRUID, NPC_ALLIANCE_PRIEST, NPC_GNOMEREGAN_TINKERER }
-};
-
 // How long the cutscene after "Raze the Black City" may take before players are moved on without it having
 // said so. How long it is, is not known.
 static constexpr Seconds BlackCitySceneTimeout = 120s;
 
-// Where the leaders are when players come out of that cutscene. Jaina's place, from which she makes the
-// bridge of ice, is from a video of the retail scenario and was taken in game; the others' are guesses.
-Position const JainaBridgePosition  = { 1415.3f, 2137.7f, 21.8f, 4.78f };
-Position const VarianBridgePosition = { 1406.5f, 2146.0f, 21.5f, 4.78f };
-Position const GennBridgePosition   = { 1419.5f, 2147.5f, 21.5f, 4.78f };
-Position const GelbinBridgePosition = { 1412.0f, 2149.5f, 21.5f, 4.78f };
+// The longest that a player sees from where a cutscene is. The end of the cutscene ends it.
+static constexpr Seconds FarSightTimeout = 120s;
+
+// The cutscene of the landing starts by fading to black, and then its camera flies past where the players are
+static constexpr Milliseconds LandingSceneFadeDelay = 900ms;
+static constexpr uint32 DisplayIdInvisible = 11686;
+static constexpr float LandedDistance = 30.0f;
+
+// How long after a player has come back into the scenario out at sea they are taken to the wreck
+static constexpr Seconds SeaReturnDelay = 2s;
+
+static constexpr uint32 LandingScenePackageId = 1531;
+
+// How long after the cutscene of the ship that leaves Stormwind Harbor players are on their way to the ship at sea
+static constexpr Milliseconds BoardingDelay = 200ms;
+
+// Where on that ship they are then
+Position const ShipDeckPosition = { 2.39f, 1.69f, 5.21f, 3.16f };
+
+// The ride. The ship sets sail as the first player gets there: on retail it first lies still for three seconds, but
+// this client shows a ship that waits where its path begins at its next stop instead. The times are from when it sets
+// sail. They are from a retail sniff (12.1.7.71586), as is where on the ship its crew goes. It stops off the beach,
+// and a while later the cutscene of the landing plays.
+static constexpr Milliseconds ShipFirstTalkDelay = 6500ms;
+static constexpr Milliseconds ShipSecondTalkDelay = 16600ms;
+static constexpr Milliseconds ShipTidesongGoesDelay = 21500ms;
+static constexpr Milliseconds ShipUnderFireDelay = 63900ms;
+static constexpr Milliseconds ShipAngelicaRunsDelay = 85800ms;
+static constexpr Milliseconds ShipLandingDelay = 96700ms;
+
+Position const ShipAngelicaPath[] = { { 0.42f, -0.78f, 5.37f }, { -3.58f, 3.22f, 5.37f }, { -4.06f, 8.44f, 5.10f } };
+Position const ShipAngelicaLastPath[] = { { -6.15f, 2.72f, 5.34f }, { -14.75f, 2.50f, 5.58f } };
+Position const ShipTidesongPath[] = { { -4.23f, -0.37f, 5.47f }, { -9.57f, 8.53f, 5.20f } };
+Position const ShipLorcanPath[] = { { 8.58f, 3.45f, 5.39f }, { 5.38f, 8.16f, 5.03f } };
+
+// A Deck Hand goes back and forth between two places and works a while at each
+Position const ShipDeckHandPathThere[] = { { -12.19f, -1.92f, 5.53f }, { -12.44f, 4.08f, 5.53f }, { -14.80f, 5.68f, 5.50f } };
+Position const ShipDeckHandPathBack[] = { { -12.69f, 2.83f, 5.53f }, { -13.44f, -2.92f, 5.78f }, { -15.08f, -4.03f, 5.55f } };
+static constexpr Milliseconds ShipDeckHandWalkTime = 5s;
+static constexpr Milliseconds ShipDeckHandPeriodMin = 15800ms;
+static constexpr Milliseconds ShipDeckHandPeriodMax = 19400ms;
+
+// Players who have landed have reached the Broken Shore when one of them leaves the wreck for the beach, which
+// is east of this
+static constexpr float ShipwreckEndX = 460.0f;
+
+// How long after that cutscene has started the leaders and the forces are at the edge of the city, a moment before it
+// asks for the player to be taken there. From a retail sniff (12.1.7.71586).
+static constexpr Milliseconds ForcesAtTheBridgeDelay = 21500ms;
+
+// Where the leaders are when players come out of that cutscene
+Position const VarianBridgePosition = { 1410.5f, 2152.0f, 21.5f, 4.78f };
+Position const GennBridgePosition   = { 1417.0f, 2150.0f, 21.5f, 4.78f };
+Position const GelbinBridgePosition = { 1414.0f, 2145.0f, 21.5f, 4.78f };
+
+// Where Jaina stands as she makes each of her bridges of ice, facing the gap it goes over. From a retail sniff
+// (12.1.7.71586).
+Position const JainaFirstIcePosition  = { 1413.35f, 2137.95f, 21.84f, 4.974f };
+Position const JainaSecondIcePosition = { 1522.84f, 1802.42f, 37.33f, 5.393f };
+static constexpr float JainaIceTolerance = 1.0f;
+static constexpr Milliseconds JainaPlacedDelay = 200ms;
 
 // Varian's forces stand in rows behind them: where the middle of the first row is, and how far apart the
 // fighters of a row and the rows are
-Position const ForcesBridgePosition = { 1411.0f, 2153.0f, 21.5f, 4.78f };
+Position const ForcesBridgePosition = { 1411.0f, 2156.0f, 21.5f, 4.78f };
 static constexpr float ForcesBridgeSpacing = 4.0f;
 static constexpr std::size_t ForcesBridgeRowSize = 6;
 
-// How long after the first player has come out of the cutscene Jaina makes the bridge, how long after
-// that the forces make for its far end, and how long after that they are put on the ledge before Tirion
-static constexpr Milliseconds JainaBridgeDelay = 6500ms;
-static constexpr Milliseconds ForcesCrossDelay = 3s;
-static constexpr Milliseconds ForcesLedgeDelay = 17s;
+// The beach is west of this
+static constexpr float BeachEndX = 650.0f;
 
-// Where the leaders are on that ledge, from a video of the retail scenario and taken in game, and how far
-// apart they and the forces behind them are put
-Position const TirionLedgePosition = { 1495.8f, 1813.7f, 37.4f, 4.71f };
-static constexpr float TirionLedgeSpacing = 3.5f;
+// How long after the first player has come out of the cutscene Gelbin asks how to get across, the bridge that Jaina
+// has started on by then is there, and the forces cross it
+static constexpr Milliseconds GelbinAsksDelay = 11500ms;
+static constexpr Milliseconds JainaBridgeDelay = 17200ms;
+static constexpr Milliseconds ForcesCrossDelay = 24s;
 
-// How often the script sees to it that Gul'dan holds Tirion
-static constexpr uint32 GuldanChannelCheckInterval = 1000;
+// How near to the middle of the ledge before the pool a player has to come for what happens there to start
+static constexpr float TirionFoundDistance = 25.0f;
 
-// How far and how fast Tirion falls into the pool, and how long after that he is gone
-static constexpr float TirionFallDistance = 25.0f;
-static constexpr float TirionFallSpeed = 18.0f;
-static constexpr Milliseconds TirionFallTime = 2s;
+// What happens there, from then on: Krosus rises, Gul'dan has him destroy Tirion, Krosus breathes on Tirion, who
+// falls into the pool two seconds after he last speaks and lies there, unseen, until he is gone. Krosus is sent at
+// the leaders, and that ends the stage.
+static constexpr Milliseconds KrosusEmergeDelay = 35200ms;
+static constexpr Milliseconds GuldanDestroyHimDelay = 41500ms;
+static constexpr Milliseconds KrosusBreathDelay = 43700ms;
+static constexpr Milliseconds TirionLastWordsDelay = 48700ms;
+static constexpr Milliseconds TirionFallDelay = 54600ms;
+static constexpr Milliseconds TirionFallsTalkDelay = 56200ms;
+static constexpr Milliseconds TirionGoneDelay = 67200ms;
+static constexpr Milliseconds GuldanDestroyThemDelay = 73s;
+static constexpr Milliseconds TirionStageEndDelay = 75300ms;
 
-// How far into "Krosus" he rises from the pool, breathes on Tirion, Tirion falls, and Krosus can be fought.
-// What is said before, between and after is spaced by the length of the lines.
-// His breath takes four and a half seconds to cast. He goes to the Alliance's ledge once he has spoken, and
-// can be fought when he is there.
-static constexpr Milliseconds KrosusEmergeDelay = 19s;
-static constexpr Milliseconds KrosusBreathDelay = 24s;
-static constexpr Milliseconds TirionFallDelay = 30s;
-static constexpr Milliseconds KrosusSentDelay = 56s;
-static constexpr Milliseconds KrosusWalkDelay = 4500ms;
+// How often Gul'dan casts what holds Tirion
+static constexpr uint32 GuldanChannelInterval = 10900;
 
-// The Argent Dawnbringer in the cage before the gate of the Black City, which Varian talks with (creature.guid)
-static constexpr ObjectGuid::LowType GateDawnbringerSpawnId = 14605060;
+// How far and how fast Tirion falls
+static constexpr float TirionFallDistance = 37.8f;
+static constexpr float TirionFallSpeed = 19.0f;
+
+// "Krosus": when he goes to the Alliance's ledge, and when Gul'dan leaves for the tomb
+static constexpr Milliseconds KrosusWalkDelay = 3500ms;
+static constexpr Milliseconds GuldanLeavesDelay = 3600ms;
 
 // How far from a Legion Cage the Argent Dawnbringer inside it is at most
 static constexpr float LegionCageDistance = 3.0f;
+
+// How far from the cage the freed Argent Dawnbringer goes first, towards the player who opened it
+static constexpr float LegionCageExitDistance = 5.0f;
 
 // How near to where the forces gather before the gate of the Black City Varian has to be for the talk
 // there to start
 static constexpr float VarianAtTheGateDistance = 14.0f;
 
-// How near to where the forces gather among the anchors Jaina has to be to tell them what to go for
-static constexpr float JainaAtAnchorsDistance = 15.0f;
+// "Destroy the Portal": when the forces charge the anchors, and when Jaina tells them what to go for
+static constexpr Milliseconds PortalChargeDelay = 20s;
+static constexpr Milliseconds JainaCrystalsDelay = 32s;
 
-// How long into "Destroy the Portal" players get their second stack of "For the Alliance!": when the last
-// of the lines has been said
-static constexpr Seconds ForTheAllianceAtThePortalDelay = 24s;
+// "Raze the Black City": when the talk where the portal was starts, and when they leave for the gate. From when
+// the talk at the gate starts, when they go into the city.
+static constexpr Milliseconds PortalDestroyedTalkDelay = 6500ms;
+static constexpr Milliseconds LeaveForTheGateDelay = 35s;
+static constexpr Milliseconds IntoTheCityDelay = 24700ms;
 
-// How many of the Black City's 300 points earn the fourth stack of "For the Alliance!": half of them
-static constexpr uint32 ForTheAllianceBlackCityPoints = 150;
+// How many of the Black City's 300 points make Varian say that it is halfway done
+static constexpr uint32 BlackCityHalfwayPoints = 150;
 
-// How near the portal a player has to be for the Mo'arg Painbringer to appear in it, which is a guess. The
-// anchors are up to 55 yards from the portal.
-static constexpr float PainbringerAppearDistance = 70.0f;
+// How long what the blast of the falling portal comes from stays
+static constexpr Seconds GatewayBlastTime = 10s;
 
-// How long the Mo'arg Painbringer takes to appear: "Legion Invasion Spawn" stuns it for two seconds
-static constexpr Milliseconds PainbringerAppearTime = 2500ms;
+// When the wreck of an Unattended Cannon is hidden, and when it is gone. From a retail sniff (12.1.7.71586).
+static constexpr Milliseconds CannonHideDelay = 1200ms;
+static constexpr Milliseconds CannonWreckTime = 2500ms;
 
-// How far around King Varian Wrynn the Mo'arg Painbringer is looked for
-static constexpr float PainbringerSearchDistance = 250.0f;
+// How long a stage's demons take to be gone when it has ended
+static constexpr Milliseconds LegionByeTime = 2s;
 
-// The same for Highlord Tirion Fordring, who hangs about 27 yards out from the ledge players arrive on
-static constexpr float TirionFoundDistance = 40.0f;
+// The Mo'arg Painbringers come out of the portal one after the other: where, how long one lies dead, and how long
+// after that the next comes
+Position const PainbringerPosition = { 1254.5f, 2438.9f, 47.1f, 2.95f };
+static constexpr Seconds PainbringerCorpseTime = 4s;
+static constexpr Milliseconds PainbringerNextDelay = 1500ms;
 
 // How close to Gul'dan a player dies
 static constexpr float GuldanDeathDistance = 5.0f;
@@ -202,25 +247,19 @@ static constexpr float GuldanDeathDistance = 5.0f;
 // How long after a bridge of ice of Jaina's appears it starts to form
 static constexpr Milliseconds BridgeFormDelay = 500ms;
 
-// "Stop Gul'dan". What Varian and Sylvanas say when Krosus has fallen is spaced by the length of the lines.
-// When they have said it the Horde's leaders, who are within this distance of Sylvanas, leave for the ridge.
-// Where that is is not known: they run this far back from the pool and are gone this long after they set off.
-static constexpr Milliseconds HordeLeavesDelay = 24s;
-static constexpr float HordeLeadersDistance = 30.0f;
-static constexpr float HordeLeaveDistance = 45.0f;
-static constexpr Milliseconds HordeGoneDelay = 7s;
+// "Stop Gul'dan". When Jaina walks to where she makes her second bridge of ice, when she starts on it, when it is
+// there, and the Horde's with it, when the Horde leaves its ledge over that and when the forces cross Jaina's.
+// Varian and Sylvanas talk once more when he is this near to its far end.
+static constexpr Milliseconds HordeLeavesDelay = 10900ms;
+static constexpr Milliseconds JainaToSecondIceDelay = 1200ms;
+static constexpr Milliseconds JainaSecondIceDelay = 4s;
+static constexpr Milliseconds SecondBridgeDelay = 10100ms;
+static constexpr Milliseconds SecondCrossDelay = 13s;
+static constexpr float VarianAtTheChasmDistance = 15.0f;
 
-// Once Varian has sent everyone across, Jaina makes her second bridge of ice when the demons that Krosus's
-// Fel Storms brought to the ledge are dead. They are looked for this far around her.
-static constexpr Milliseconds AcrossTheChasmDelay = 13s;
-static constexpr float LedgeDemonDistance = 100.0f;
-
-// Where she makes it from, taken in game, and facing along it. She has to come this near to that place, is
-// given this many seconds to, and does not go there at all from farther away than this.
-Position const JainaSecondBridgePosition = { 1528.8f, 1805.6f, 37.3f, 5.07f };
-static constexpr float JainaSecondBridgeTolerance = 2.0f;
-static constexpr uint32 JainaSecondBridgeChecks = 15;
-static constexpr float JainaSecondBridgeMaxDistance = 150.0f;
+// How far around Sylvanas those of the Horde are looked for, and how long after one another they set off at most
+static constexpr float HordeForcesDistance = 80.0f;
+static constexpr Milliseconds HordeSetOffSpread = 4s;
 
 // Which way the Alliance faces where it gathers before Gul'dan: towards him. Varian speaks to him once a
 // player is this near to that place and Varian this near to it. When the player has waited this many
@@ -229,92 +268,48 @@ static constexpr float GuldanGatherOrientation = 5.31f;
 static constexpr float GuldanConfrontDistance = 45.0f;
 static constexpr float VarianConfrontDistance = 15.0f;
 static constexpr uint32 VarianConfrontWait = 20;
+static constexpr float GuldanForcesSpacing = 3.5f;
 
-// One of the demons Gul'dan brings before him, and where it stands from where he does: so many yards ahead
-// of him, which is towards the Alliance, and so many to his left
-struct GuldanDemon
-{
-    uint32 Entry;
-    float Ahead;
-    float Side;
-};
+// Where Gul'dan is spawned, over the pool
+Position const GuldanPoolPosition = { 1537.4f, 1743.3f, 53.0f, 2.7f };
 
-// The first row: Felguard Invaders with Felstalker Dreadhounds between them. That, the row behind it and the
-// Legion that comes after them are from a video of the retail scenario; how many there are of each is counted
-// from it as well as it shows, and where they stand is by eye.
-static constexpr GuldanDemon GuldanFirstRow[] =
-{
-    { NPC_FELGUARD_INVADER_TOMB,      12.0f, -20.0f }, { NPC_FELSTALKER_DREADHOUND_TOMB, 14.0f, -17.5f },
-    { NPC_FELGUARD_INVADER_TOMB,      12.0f, -15.0f }, { NPC_FELSTALKER_DREADHOUND_TOMB, 14.0f, -12.5f },
-    { NPC_FELGUARD_INVADER_TOMB,      12.0f, -10.0f }, { NPC_FELSTALKER_DREADHOUND_TOMB, 14.0f,  -7.5f },
-    { NPC_FELGUARD_INVADER_TOMB,      12.0f,  -5.0f }, { NPC_FELSTALKER_DREADHOUND_TOMB, 14.0f,  -2.5f },
-    { NPC_FELGUARD_INVADER_TOMB,      12.0f,   0.0f }, { NPC_FELSTALKER_DREADHOUND_TOMB, 14.0f,   2.5f },
-    { NPC_FELGUARD_INVADER_TOMB,      12.0f,   5.0f }, { NPC_FELSTALKER_DREADHOUND_TOMB, 14.0f,   7.5f },
-    { NPC_FELGUARD_INVADER_TOMB,      12.0f,  10.0f }, { NPC_FELSTALKER_DREADHOUND_TOMB, 14.0f,  12.5f },
-    { NPC_FELGUARD_INVADER_TOMB,      12.0f,  15.0f }, { NPC_FELSTALKER_DREADHOUND_TOMB, 14.0f,  17.5f },
-    { NPC_FELGUARD_INVADER_TOMB,      12.0f,  20.0f }
-};
+// Where Gul'dan stands before the tomb, and how far from it he may be without being put there
+Position const GuldanTombPosition = { 1660.16f, 1655.85f, 79.33f, 2.3387f };
+static constexpr float GuldanTombDistance = 60.0f;
 
-// The second row, behind Gul'dan: Wrathguard Dreadblades with a Mo'arg Spinebreaker at each end
-static constexpr GuldanDemon GuldanSecondRow[] =
-{
-    { NPC_MOARG_SPINEBREAKER,         -3.0f, -24.0f },
-    { NPC_WRATHGUARD_DREADBLADE_TOMB, -3.0f, -17.5f }, { NPC_WRATHGUARD_DREADBLADE_TOMB, -3.0f, -12.5f },
-    { NPC_WRATHGUARD_DREADBLADE_TOMB, -3.0f,  -7.5f }, { NPC_WRATHGUARD_DREADBLADE_TOMB, -3.0f,  -2.5f },
-    { NPC_WRATHGUARD_DREADBLADE_TOMB, -3.0f,   2.5f }, { NPC_WRATHGUARD_DREADBLADE_TOMB, -3.0f,   7.5f },
-    { NPC_WRATHGUARD_DREADBLADE_TOMB, -3.0f,  12.5f }, { NPC_WRATHGUARD_DREADBLADE_TOMB, -3.0f,  17.5f },
-    { NPC_MOARG_SPINEBREAKER,         -3.0f,  24.0f }
-};
+// Where what he summons his demons with goes
+Position const GuldanSummonPosition = { 1782.2f, 1483.3f, 103.5f, 0.0f };
 
-// The Legion, which is not fought. It stands to both sides of a way that is left open behind Gul'dan. What
-// comes first is a row of Felguard Legionnaires on each side with lords of the Legion behind them.
-static constexpr GuldanDemon GuldansLegionFirst[] =
-{
-    { NPC_FELGUARD_LEGIONNAIRE_1,    -9.0f, -31.0f }, { NPC_FELGUARD_LEGIONNAIRE_2,    -9.0f, -26.0f },
-    { NPC_FELGUARD_LEGIONNAIRE_3,    -9.0f, -21.0f }, { NPC_FELGUARD_LEGIONNAIRE_1,    -9.0f, -16.0f },
-    { NPC_FELGUARD_LEGIONNAIRE_2,    -9.0f, -11.0f }, { NPC_FELGUARD_LEGIONNAIRE_3,    -9.0f,  -6.0f },
-    { NPC_FELGUARD_LEGIONNAIRE_1,    -9.0f,   6.0f }, { NPC_FELGUARD_LEGIONNAIRE_2,    -9.0f,  11.0f },
-    { NPC_FELGUARD_LEGIONNAIRE_3,    -9.0f,  16.0f }, { NPC_FELGUARD_LEGIONNAIRE_1,    -9.0f,  21.0f },
-    { NPC_FELGUARD_LEGIONNAIRE_2,    -9.0f,  26.0f }, { NPC_FELGUARD_LEGIONNAIRE_3,    -9.0f,  31.0f },
-    { NPC_TICHONDRIUS_THE_DARKENER, -16.0f, -20.0f }, { NPC_IMP_MOTHER_FECUNDA,      -16.0f,   9.0f },
-    { NPC_FEL_COMMANDER_AZGALOR,    -20.0f,  20.0f }, { NPC_JAILER_ZERUS,            -15.0f,  31.0f }
-};
-
-// What comes when the second row has fallen: a row of Felguard Legionnaires on each side where that row
-// stood, and Brutallus on the way behind Gul'dan
-static constexpr GuldanDemon GuldansLegionSecond[] =
-{
-    { NPC_FELGUARD_LEGIONNAIRE_3,    -3.0f, -31.0f }, { NPC_FELGUARD_LEGIONNAIRE_1,    -3.0f, -26.0f },
-    { NPC_FELGUARD_LEGIONNAIRE_2,    -3.0f, -21.0f }, { NPC_FELGUARD_LEGIONNAIRE_3,    -3.0f, -16.0f },
-    { NPC_FELGUARD_LEGIONNAIRE_1,    -3.0f, -11.0f }, { NPC_FELGUARD_LEGIONNAIRE_2,    -3.0f,  -6.0f },
-    { NPC_FELGUARD_LEGIONNAIRE_3,    -3.0f,   6.0f }, { NPC_FELGUARD_LEGIONNAIRE_1,    -3.0f,  11.0f },
-    { NPC_FELGUARD_LEGIONNAIRE_2,    -3.0f,  16.0f }, { NPC_FELGUARD_LEGIONNAIRE_3,    -3.0f,  21.0f },
-    { NPC_FELGUARD_LEGIONNAIRE_1,    -3.0f,  26.0f }, { NPC_FELGUARD_LEGIONNAIRE_2,    -3.0f,  31.0f },
-    { NPC_BRUTALLUS,                 -9.0f,   0.0f }
-};
-
-// How far above Gul'dan the ground is looked for where his demons are put: the steps behind him rise
+// Where his rows of demons run when they are sent: at the Alliance, spread out by how far apart they stand
+Position const GuldanRowDestination = { 1617.0f, 1711.0f, 77.5f, 0.0f };
+static constexpr float GuldanRowSpread = 0.4f;
 static constexpr float GuldanGroundSearchHeight = 10.0f;
 
-// His demons appear in fel fire this long after they are there, because a client shows nothing at a creature
-// it does not know yet; the fire burns this long. A fallen demon lies this long.
-static constexpr Milliseconds GuldanDemonAppearDelay = 500ms;
-static constexpr uint32 GuldanDemonFireTime = 3000;
-static constexpr Milliseconds GuldanDemonCorpseTime = 60s;
-
-// How far a row that is sent at the Alliance runs if it meets nobody, and how many seconds a row is fought
-// before what follows it starts anyway
-static constexpr float GuldanRowAdvance = 34.0f;
+// How many seconds a row is fought before what follows it starts anyway
 static constexpr uint32 GuldanRowTimeout = 120;
 
-// How far into what Varian and Gul'dan say the first two rows appear and the first is sent. The times, here
-// and of what follows a row, are those of a video of the retail scenario.
-static constexpr Milliseconds GuldanFirstRowsDelay = 22s;
-static constexpr Milliseconds GuldanChargeDelay = 28s;
+// What happens from when Varian speaks to Gul'dan
+static constexpr Milliseconds GuldanAnswersDelay = 5700ms;
+static constexpr Milliseconds GuldanFirstRowDelay = 19700ms;
+static constexpr Milliseconds VarianHoldSteadyDelay = 22700ms;
+static constexpr Milliseconds GuldanSecondRowDelay = 23300ms;
+static constexpr Milliseconds GuldanFirstChargeDelay = 26100ms;
 
-// How far the Legion's front line walks towards the Alliance when Gul'dan has said his last; the cinematic
-// starts while it is on its way
-static constexpr float LegionAdvanceDistance = 12.0f;
+// From when the first row has fallen
+static constexpr Milliseconds GuldanLegionDelay = 13700ms;
+static constexpr Milliseconds GuldanSecondChargeDelay = 16200ms;
+static constexpr Milliseconds CommandShipsDelay = 18s;
+static constexpr Milliseconds CommandShipsFireDelay = 30500ms;
+static constexpr Milliseconds CommandShipsFireAgainDelay = 53600ms;
+
+// The Command Ships that come then, behind the tomb. In the sniff they are 620 to 680 yards from where the forces
+// gather, and nothing is seen farther away than 533 here, so they are nearer, in the same directions.
+Position const FinaleShipPositions[] =
+{
+    { 1721.2f, 1230.6f, 172.9f, 2.2f },
+    { 1602.5f, 1220.6f, 168.9f, 1.7f },
+    { 1476.5f, 1240.2f, 166.7f, 1.2f }
+};
 
 // Where a player is taken when the cinematic is over: the deck of the gunship over Stormwind Harbor. The
 // place is where the spell after "Broken Shore Complete" (208514) teleports to. The client has that spell's
@@ -337,6 +332,13 @@ enum GuldanFight
     GULDAN_FIGHT_SECOND_ROW             = 2
 };
 
+// How long a Spire of Woe or a cannon of the Legion's takes to fall, after which it is gone, how long a portal of
+// the Black City takes to close, and how far from its portal a Shielded Anchor is at most
+static constexpr Milliseconds SpireFallTime = 3s;
+static constexpr Milliseconds SiegeCannonFallTime = 2s;
+static constexpr Milliseconds PortalCloseTime = 2s;
+static constexpr float PortalAnchorDistance = 25.0f;
+
 // How far from a Spire of Woe its Anchoring Crystals are at most, and the other way round. They circle it
 // about 15 yards out, and the spires stand more than 50 yards apart.
 static constexpr float SpireCrystalDistance = 30.0f;
@@ -349,48 +351,98 @@ static constexpr uint8 CrystalCircleSteps = 32;
 // The core ends a circle after one lap unless it is told how long the circling is to last
 static constexpr Milliseconds CrystalCirclingTime = 12h;
 
-// How long the arrows over the Anchoring Crystals stay if none of the crystals is destroyed before that. A
-// video of the retail scenario shows them from when Jaina speaks of the crystals, for about this long.
-static constexpr Seconds CrystalArrowTime = 60s;
+// "Storm the Beach": when what is said and done happens, counted from when the stage starts. These times and
+// those of the next stage are from a retail sniff (12.1.7.71586) of one run.
+static constexpr Milliseconds GennWorgenFormDelay = 18s;
+static constexpr Milliseconds GuardsWorgenFormDelay = 20s;
+static constexpr Milliseconds BeachChargeDelay = 29s;
+static constexpr Milliseconds BeachCrystalsDelay = 41800ms;
+static constexpr Milliseconds CrystalArrowsRepeatDelay = 4300ms;
 
-// A Spire of Woe fires a beam at the ground for this long, with a pause of this length between two beams;
-// both are guesses from a video of the retail scenario. A beam's target is there a moment before the beam,
-// because a client shows nothing at a creature it does not know yet.
-static constexpr Milliseconds SpireBeamTime = 3s;
-static constexpr Milliseconds SpireBeamPauseMin = 6s;
-static constexpr Milliseconds SpireBeamPauseMax = 10s;
-static constexpr Milliseconds SpireBeamAimTime = 500ms;
+// "Defeat the Commander": the same for Dread Commander Arganoth. He is heard, flies to where he comes down,
+// drops and is there to be fought.
+static constexpr Milliseconds ArganothFlyDelay = 6s;
+static constexpr Milliseconds ArganothLandDelay = 11500ms;
+static constexpr Milliseconds ArganothFightDelay = 14s;
 
-// How far from its spire a beam comes down, and how wide the arc towards the landing is in which it does
-// when it has no one to fire at
-static constexpr float SpireBeamDistanceMin = 12.0f;
-static constexpr float SpireBeamDistanceMax = 40.0f;
-static constexpr float SpireBeamArc = 2.0f * float(M_PI) / 3.0f;
+// A Spire of Woe fires its beam this often. The beam takes three seconds to cast and lasts five. The sniff has
+// it every 14.5 to 18 seconds for all three spires.
+static constexpr Milliseconds SpireBeamPeriodMin = 14500ms;
+static constexpr Milliseconds SpireBeamPeriodMax = 18s;
+
+// How often a cannon of the Legion's in the Black City fires, and where to
+static constexpr Milliseconds SiegeCannonFirstMin = 9s;
+static constexpr Milliseconds SiegeCannonPeriodMin = 11s;
+static constexpr Milliseconds SiegeCannonPeriodMax = 19s;
+Position const SiegeCannonTarget = { 749.02f, 2158.18f, 116.26f, 0.0f };
+
+// How far around Jaina the cannons and the demons they fire at are looked for
+static constexpr float CannonSearchDistance = 150.0f;
+
+// The spawn of what a spire's beam comes from and that of what it is aimed at are this far apart (creature.guid)
+static constexpr ObjectGuid::LowType SpireBeamTargetSpawnOffset = 3;
 
 // How far the creature at the top of a Spire of Woe is from the spire at most
 static constexpr float SpireTopDistance = 40.0f;
 
-// Where the Mo'arg Painbringer of "Destroy the Portal" goes when it has come out of the portal: in front of
-// King Varian Wrynn, which is where it was sniffed
-Position const PainbringerFightPosition = { 1137.1f, 2469.0f, 35.2f, 2.22f };
-
 // Where players are taken when the Black City has been razed: the edge of the city, facing the gap to the crevasse
-Position const BlackCityRazedPosition = { 1410.2959f, 2162.2405f, 21.252392f, 4.92f };
+Position const BlackCityRazedPosition = { 1408.14f, 2159.62f, 21.48f, 4.92f };
+
+// Takes a player to the deck of the Alliance's ship at sea
+static void BoardTheShip(Player* player)
+{
+    player->TeleportTo({ .Location = WorldLocation(MAP_BROKEN_SHORE_SCENARIO, ShipDeckPosition),
+        .TransportGuid = ObjectGuid::Create<HighGuid::Transport>(SPAWN_ID_ALLIANCE_BATTLESHIP) });
+}
+
+// Has the player see what is to be seen from somewhere else, for a cutscene there. "Stage 2 Far Sight" does the same for
+// the cutscene of "Find Varian". It is not cast, as it would look at Varian's camp and end before others do.
+static void LookFrom(Player* player, Position const& where)
+{
+    SpellInfo const* farSight = sSpellMgr->GetSpellInfo(SPELL_STAGE_2_FAR_SIGHT, DIFFICULTY_NONE);
+    if (!farSight || !player->IsInWorld())
+        return;
+
+    player->RemoveDynObject(SPELL_STAGE_2_FAR_SIGHT);
+
+    DynamicObject* view = new DynamicObject(true);
+    if (!view->CreateDynamicObject(player->GetMap()->GenerateLowGuid<HighGuid::DynamicObject>(), player, farSight,
+        where, 0.0f, DYNAMIC_OBJECT_FARSIGHT_FOCUS, {}))
+    {
+        delete view;
+        return;
+    }
+
+    view->SetDuration(int32(Milliseconds(FarSightTimeout).count()));
+    view->SetCasterViewpoint();
+
+    // Otherwise only the client's answer has the core look again at what the player sees
+    player->UpdateVisibilityForPlayer();
+}
+
+// Starts the cutscene of the landing: the Legion fires at the ship and the beach comes into sight. Before it ends it
+// has the player taken there (scene_broken_shore_alliance_intro).
+// It is the client's own, and a video from 2016 has it. The client's "Intro Scene" (199357) plays a movie of the landing
+// instead, as retail does now, but a 7.3.5 client may not have that movie's files.
+static void LandOnTheBeach(Player* player)
+{
+    if (!player->GetSceneMgr().PlayScene(SCENE_BROKEN_SHORE_ALLIANCE_INTRO))
+        player->CastSpell(player, SPELL_STAGE_1_PORT, true);
+}
 
 // The scheduled tasks that can be called off
 enum BrokenShoreTaskGroups
 {
+    TASK_GROUP_SHIP                     = 14, // the ride to the Broken Shore
     TASK_GROUP_BEACH                    = 1, // what the leaders say and do on the beach
     TASK_GROUP_CRYSTALS                 = 2, // what they make of the Anchoring Crystals, which is late once a spire has fallen
-    TASK_GROUP_CRYSTAL_ARROWS           = 3, // the arrows over the Anchoring Crystals, which go when the first of them is destroyed
     TASK_GROUP_COMMANDER                = 4, // how Dread Commander Arganoth arrives
-    TASK_GROUP_COMMANDER_SLAIN          = 5, // what the leaders say when he has fallen, which nothing calls off
-    TASK_GROUP_FIND_VARIAN              = 6, // the way over the hill to King Varian Wrynn, its cutscene and its Fel Meteors
-    TASK_GROUP_VARIAN_FOUND             = 7, // what is said when he is found, which nothing calls off
-    TASK_GROUP_DESTROY_THE_PORTAL       = 8, // what is said at the portal, and the Mo'arg Painbringer setting off
+    TASK_GROUP_FIND_VARIAN              = 6, // the way over the hill to King Varian Wrynn, and its cutscene
+    TASK_GROUP_DESTROY_THE_PORTAL       = 8, // what is said and done at the portal
     TASK_GROUP_RAZE_THE_BLACK_CITY      = 9, // what is said before the forces go into the Black City
     TASK_GROUP_BLACK_CITY_SCENE         = 10, // the end of the cutscene after it, which nothing calls off
     TASK_GROUP_TIRION                   = 11, // what is said before the pool, Tirion's fall and Krosus rising
+    TASK_GROUP_PAINBRINGERS             = 13, // the Mo'arg Painbringers coming out of the portal
     TASK_GROUP_STOP_GULDAN              = 12  // what is said when Krosus has fallen and before Gul'dan, and Jaina's second bridge
 };
 
@@ -405,9 +457,9 @@ public:
     struct instance_broken_shore_scenario_InstanceMapScript : public InstanceScript
     {
         instance_broken_shore_scenario_InstanceMapScript(InstanceMap* map) : InstanceScript(map), _currentStep(nullptr), _checkTimer(0),
-            _spiresDestroyed(0), _forTheAllianceStacks(1), _allianceRallyPoint(RALLY_POINT_NONE), _blackCityPoints(0),
+            _spiresDestroyed(0), _allianceRallyPoint(RALLY_POINT_NONE), _blackCityPoints(0),
             _allianceForcesCharging(false), _commanderArrived(false),
-            _varianCanBeFound(false)
+            _varianCanBeFound(false), _shipLanded(false), _deckHandIsThere(false), _painbringerSlain(false), _varianFound(false)
         {
             SetHeaders(DataHeader);
             LoadObjectData(creatureData, nullptr);
@@ -453,6 +505,9 @@ public:
                 case STAGE_FIND_VARIAN:
                     UpdateFindVarian(diff);
                     break;
+                case STAGE_RAZE_THE_BLACK_CITY:
+                    UpdateGuldanHoldsTirion(diff);
+                    break;
                 case STAGE_THE_HIGHLORD:
                     UpdateTheHighlord(diff);
                     break;
@@ -486,43 +541,58 @@ public:
                 case NPC_ANCHORING_CRYSTAL:
                     CrystalDestroyed(creature);
                     break;
+                case NPC_UNATTENDED_CANNON:
+                    CannonDestroyed(creature);
+                    break;
                 case NPC_DREAD_COMMANDER_ARGANOTH:
                     SendScenarioEvent(GAME_EVENT_ARGANOTH_SLAIN);
-                    CommanderSlain();
                     break;
                 case NPC_SHIELDED_ANCHOR:
-                    SendScenarioEvent(GAME_EVENT_ANCHOR_SHATTERED);
+                    // There are more of them in the Black City
+                    if (_currentStep && _currentStep->OrderIndex == STAGE_RAZE_THE_BLACK_CITY)
+                    {
+                        AddBlackCityPoints(2);
+                        ClosePortal(creature);
+                    }
+                    else
+                        SendScenarioEvent(GAME_EVENT_ANCHOR_SHATTERED);
                     break;
-                // The demons of the Black City, by how much health they have
-                case NPC_GRINNING_SHADOWSTALKER:
+                // The Black City. What each is worth is from a retail sniff (12.1.7.71586), but for Mother Virila,
+                // the Fiery Trickster and the Shadowflame Imp, whose deaths are not in it.
+                case NPC_ANCHORING_CRYSTAL_CITY:
+                    CityCrystalDestroyed(creature);
+                    [[fallthrough]];
                 case NPC_FELFIRE_IMP:
+                case NPC_FELFIRE_IMP_2:
+                case NPC_FELSLAG_IMP:
                 case NPC_FIERY_TRICKSTER:
                 case NPC_SHADOWFLAME_IMP:
-                    SendScenarioEvent(GAME_EVENT_BLACK_CITY_1);
-                    AddBlackCityPoints(1);
-                    break;
+                case NPC_GRINNING_SHADOWSTALKER:
                 case NPC_FELGUARD_INVADER:
-                case NPC_LIVING_FELBLAZE:
                 case NPC_BURNING_TERRORHOUND:
                 case NPC_WRATHGUARD_DREADBLADE:
-                    SendScenarioEvent(GAME_EVENT_BLACK_CITY_2);
-                    AddBlackCityPoints(2);
+                    AddBlackCityPoints(1);
                     break;
-                case NPC_BURNING_SENTRY:
+                case NPC_EREDAR_CHAOS_GUARD:
+                    if (_currentStep && _currentStep->OrderIndex == STAGE_RAZE_THE_BLACK_CITY)
+                        AddBlackCityPoints(1);
+                    break;
+                case NPC_LIVING_FELBLAZE:
                 case NPC_SOULBOUND_DESTRUCTOR:
                 case NPC_DARK_WORSHIPPER:
                 case NPC_SHADOWSWORN_HARBINGER:
-                    SendScenarioEvent(GAME_EVENT_BLACK_CITY_3);
+                    AddBlackCityPoints(2);
+                    break;
+                case NPC_BURNING_SENTRY:
+                case NPC_MOARG_PAINBRINGER:
                     AddBlackCityPoints(5);
                     break;
                 case NPC_INFERNAL_SIEGEBREAKER:
                 case NPC_MOTHER_VIRILA:
-                case NPC_MOARG_PAINBRINGER:
                 case NPC_FEL_LORD_DUKAZ:
                 case NPC_FEL_LORD_ZARNOZ:
                 case NPC_FEL_LORD_RAKAZ:
                 case NPC_MALIFICUS:
-                    SendScenarioEvent(GAME_EVENT_BLACK_CITY_4);
                     AddBlackCityPoints(10);
                     break;
                 case NPC_KROSUS:
@@ -543,20 +613,27 @@ public:
                     return _commanderArrived ? 1 : 0;
                 case DATA_ALLIANCE_RALLY_POINT:
                     return _allianceRallyPoint;
+                case DATA_WORGEN_FORM:
+                    return _worgenForm ? 1 : 0;
                 default:
                     return 0;
             }
         }
 
-        // A freed Argent Dawnbringer is worth a point of the Black City's. That is how a video of the retail
-        // scenario has it.
-        void SetData(uint32 type, uint32 /*data*/) override
+        // A freed Argent Dawnbringer is worth two of the Black City's points, from the same sniff
+        void SetData(uint32 type, uint32 data) override
         {
-            if (type != DATA_DAWNBRINGER_FREED)
-                return;
-
-            SendScenarioEvent(GAME_EVENT_BLACK_CITY_1);
-            AddBlackCityPoints(1);
+            switch (type)
+            {
+                case DATA_DAWNBRINGER_FREED:
+                    AddBlackCityPoints(2);
+                    break;
+                case DATA_START_CONVERSATION:
+                    StartConversation(data);
+                    break;
+                default:
+                    break;
+            }
         }
 
         void SetGuidData(uint32 type, ObjectGuid data) override
@@ -587,6 +664,12 @@ public:
             if (creature->GetEntry() == NPC_UNATTENDED_CANNON)
                 creature->AddExtraUnitMovementFlag(MOVEMENTFLAG2_NO_STRAFE | MOVEMENTFLAG2_NO_JUMPING);
 
+            // Those who go with the leaders from stage to stage
+            if (CreatureData const* data = creature->GetCreatureData())
+                if (data->spawnGroupData->groupId == SPAWN_GROUP_FIND_VARIAN || data->spawnGroupData->groupId == SPAWN_GROUP_ALLIANCE_LANDING_FORCE)
+                    if (creature->GetEntry() != NPC_KING_VARIAN_WRYNN && creature->GetEntry() != NPC_GELBIN_MEKKATORQUE)
+                        _allianceForces.push_back(creature->GetGUID());
+
             // Krosus fights nobody until Gul'dan sends him
             if (creature->GetEntry() == NPC_KROSUS)
             {
@@ -601,12 +684,24 @@ public:
 
             switch (go->GetEntry())
             {
+                case GO_ALLIANCE_BATTLESHIP:
+                case GO_HORDE_BATTLESHIP:
+                    // It sails on to the end of its path, on the beach, unless it is told to stop where it can next,
+                    // which is off the beach
+                    if (Transport* ship = dynamic_cast<Transport*>(go))
+                        ship->EnableMovement(false);
+                    if (go->GetEntry() == GO_ALLIANCE_BATTLESHIP)
+                        StartTheRide();
+                    break;
                 // A fallen spire that is loaded again, as happens when players leave the scenario and come
                 // back, would stand
                 case GO_SPIRE_OF_WOE:
                     _spireGUIDs.push_back(go->GetGUID());
                     if (_fallenSpires.contains(go->GetSpawnId()))
+                    {
                         go->SetGoState(GO_STATE_DESTROYED);
+                        go->DespawnOrUnsummon(SpireFallTime);
+                    }
                     break;
                 // A bridge of ice is spawned as a closed door and opened a moment after it appears. The
                 // model's animation for a door that opens is the ice forming, and a client only plays it
@@ -687,44 +782,51 @@ public:
             }
         }
 
-        // "For the Alliance!" is given at the start of every stage from the beach on to players who do not
-        // have it, or have fewer stacks than the scenario has got to. It lasts an hour and is lost on death.
-        // Videos of the retail scenario show one stack on the beach and five at the end. On retail someone
-        // casts it; they do not show who.
-        void GiveForTheAlliance()
-        {
-            instance->DoOnPlayers([this](Player* player)
-            {
-                if (!player->IsAlive())
-                    return;
-
-                Aura* aura = player->GetAura(SPELL_FOR_THE_ALLIANCE);
-                if (!aura)
-                    aura = player->AddAura(SPELL_FOR_THE_ALLIANCE, player);
-
-                if (aura && aura->GetStackAmount() < _forTheAllianceStacks)
-                    aura->SetStackAmount(_forTheAllianceStacks);
-            });
-        }
-
-        // The stacks of "For the Alliance!" the scenario has got to, as videos of the retail scenario show
-        // them: a second when the lines at the portal have been said, a third when the forces go into the
-        // Black City, a fourth halfway through it and a fifth when Krosus comes.
-        void RaiseForTheAlliance(uint8 stacks)
-        {
-            _forTheAllianceStacks = std::max(_forTheAllianceStacks, stacks);
-            GiveForTheAlliance();
-        }
-
-        // Keeps count of the Black City's points, which the scenario's criteria count for themselves
+        // Gives points of the Black City's, which the scenario's criteria count for themselves
         void AddBlackCityPoints(uint32 points)
         {
+            SendScenarioEvent(points >= 10 ? GAME_EVENT_BLACK_CITY_4 : points >= 5 ? GAME_EVENT_BLACK_CITY_3 : points >= 2 ? GAME_EVENT_BLACK_CITY_2 : GAME_EVENT_BLACK_CITY_1);
+
             _blackCityPoints += points;
-            if (_blackCityPoints >= ForTheAllianceBlackCityPoints && _blackCityPoints - points < ForTheAllianceBlackCityPoints)
-            {
-                RaiseForTheAlliance(4);
+            if (_blackCityPoints >= BlackCityHalfwayPoints && _blackCityPoints - points < BlackCityHalfwayPoints)
                 if (Creature* varian = GetCreature(DATA_KING_VARIAN_WRYNN))
                     varian->AI()->Talk(SAY_VARIAN_HALFWAY_THERE);
+        }
+
+        // A cannon of the Legion's in the Black City is lost with the last of the three crystals that hold it
+        void CityCrystalDestroyed(Creature const* crystal)
+        {
+            std::vector<Creature*> crystals;
+            crystal->GetCreatureListWithEntryInGrid(crystals, NPC_ANCHORING_CRYSTAL_CITY, SpireCrystalDistance);
+            for (Creature const* other : crystals)
+                if (other != crystal && other->IsAlive())
+                    return;
+
+            AddBlackCityPoints(5);
+
+            if (GameObject* cannon = crystal->FindNearestGameObject(GO_LEGION_SIEGE_CANNON, SpireCrystalDistance))
+            {
+                cannon->SetGoState(GO_STATE_DESTROYED);
+                cannon->DespawnOrUnsummon(SiegeCannonFallTime);
+            }
+        }
+
+        // The portal that a Shielded Anchor in the Black City keeps open closes when the anchor is destroyed
+        void ClosePortal(Creature const* anchor)
+        {
+            for (uint32 entry : { GO_LEGION_PORTAL_1, GO_LEGION_PORTAL_2, GO_LEGION_PORTAL_3, GO_LEGION_PORTAL_4 })
+            {
+                GameObject* portal = anchor->FindNearestGameObject(entry, PortalAnchorDistance);
+                if (!portal || portal->GetGoState() != GO_STATE_ACTIVE)
+                    continue;
+
+                portal->SetGoState(GO_STATE_READY);
+                _scheduler.Schedule(PortalCloseTime, [this, guid = portal->GetGUID()](TaskContext /*context*/)
+                {
+                    if (GameObject* closed = instance->GetGameObject(guid))
+                        closed->SetGoState(GO_STATE_DESTROYED);
+                });
+                return;
             }
         }
 
@@ -738,24 +840,40 @@ public:
             });
         }
 
-        // Puts Jaina or Genn on the ground a few yards from somewhere, in the given direction from there, to
-        // stay. TODO: they should walk.
-        void PlaceLeader(uint32 creatureDataType, Position const& from, float angle, float orientation)
+        // Every player hears a conversation
+        void StartConversation(uint32 conversationId)
+        {
+            instance->DoOnPlayers([conversationId](Player* player)
+            {
+                Conversation::CreateConversation(conversationId, player, *player, player->GetGUID());
+            });
+        }
+
+        void StartConversationLater(Milliseconds delay, uint32 taskGroup, uint32 conversationId)
+        {
+            _scheduler.Schedule(delay, taskGroup, [this, conversationId](TaskContext /*context*/)
+            {
+                StartConversation(conversationId);
+            });
+        }
+
+        // Has one of the creatures the script keeps track of do something
+        void DoCreatureAction(uint32 creatureDataType, int32 action)
+        {
+            if (Creature* creature = GetCreature(creatureDataType))
+                creature->AI()->DoAction(action);
+        }
+
+        // Puts a leader where the forces gather if something has held the leader up on the way there
+        void FetchLeader(uint32 creatureDataType, BrokenShoreRallyPoints rallyPoint)
         {
             Creature* leader = GetCreature(creatureDataType);
-            if (!leader || !leader->IsAlive())
+            if (!leader)
                 return;
 
-            float x = from.GetPositionX() + LeaderPlaceDistance * std::cos(angle);
-            float y = from.GetPositionY() + LeaderPlaceDistance * std::sin(angle);
-
-            // A creature that is moved to where nothing is loaded is put back where it spawned
-            instance->LoadGrid(x, y);
-
-            Position place(x, y, leader->GetMapHeight(x, y, MAX_HEIGHT), orientation);
-            leader->GetMotionMaster()->Clear();
-            leader->NearTeleportTo(place);
-            leader->SetHomePosition(place);
+            for (BrokenShoreLeaderPlace const& place : AllianceLeaderPlaces)
+                if (place.RallyPoint == uint32(rallyPoint) && place.Entry == leader->GetEntry() && leader->GetExactDist2d(place.X, place.Y) > LeaderLostDistance)
+                    PlaceAt(leader, Position(place.X, place.Y, place.Z, leader->GetOrientation()));
         }
 
         // The Anchoring Crystals that circle a Spire of Woe. A gameobject measures a distance from the edges
@@ -769,33 +887,22 @@ public:
             return crystals;
         }
 
-        // Puts an arrow over every Anchoring Crystal, or takes the arrows away again
-        void ShowCrystalArrows(bool show)
+        // Puts an arrow over every Anchoring Crystal for ten seconds
+        void ShowCrystalArrows()
         {
             for (ObjectGuid const& guid : _spireGUIDs)
-            {
-                GameObject* spire = instance->GetGameObject(guid);
-                if (!spire)
-                    continue;
-
-                for (Creature* crystal : GetCrystals(spire))
-                {
-                    if (!show)
-                        crystal->RemoveAurasDueToSpell(SPELL_GREEN_CAT_MARK_STATE);
-                    else if (crystal->IsAlive())
-                        crystal->AddAura(SPELL_GREEN_CAT_MARK_STATE, crystal);
-                }
-            }
+                if (GameObject const* spire = instance->GetGameObject(guid))
+                    for (Creature* crystal : GetCrystals(spire))
+                        if (crystal->IsAlive())
+                            crystal->CastSpell(crystal, SPELL_ATTACK_ME_COSMETIC, true);
         }
 
         // A Spire of Woe is held in place by the Anchoring Crystals that circle it and falls with the last
-        // of them: its model has an animation of that, which a client plays for a destroyed gameobject.
+        // of them: its model has an animation of that, which a client plays for a destroyed gameobject. When it
+        // lies there it is taken away, or what is left of it would still be in the way.
         // A crystal without a spire counts as one, so that the stage can still be finished.
         void CrystalDestroyed(Creature* crystal)
         {
-            _scheduler.CancelGroup(TASK_GROUP_CRYSTAL_ARROWS);
-            ShowCrystalArrows(false);
-
             if (GameObject* spire = crystal->FindNearestGameObject(GO_SPIRE_OF_WOE, SpireCrystalDistance))
             {
                 for (Creature const* other : GetCrystals(spire))
@@ -809,23 +916,14 @@ public:
             SpireDestroyed();
         }
 
-        // What the leaders say when Dread Commander Arganoth has fallen, once he has had his last words,
-        // which take him five seconds
-        void CommanderSlain()
-        {
-            TalkLater(6s, TASK_GROUP_COMMANDER_SLAIN, DATA_LADY_JAINA_PROUDMOORE, SAY_JAINA_IS_EVERYONE_ALRIGHT);
-            TalkLater(7500ms, TASK_GROUP_COMMANDER_SLAIN, DATA_GENN_GREYMANE, SAY_GENN_SINGED_BUT_ALIVE);
-            TalkLater(13500ms, TASK_GROUP_COMMANDER_SLAIN, DATA_LADY_JAINA_PROUDMOORE, SAY_JAINA_MOURN_THEM_LATER);
-            TalkLater(18s, TASK_GROUP_COMMANDER_SLAIN, DATA_GENN_GREYMANE, SAY_GENN_AGREED);
-        }
-
         void DestroySpire(GameObject* spire)
         {
             _fallenSpires.insert(spire->GetSpawnId());
             spire->SetGoState(GO_STATE_DESTROYED);
+            spire->DespawnOrUnsummon(SpireFallTime);
         }
 
-        // What the leaders say as the Spires of Woe fall
+        // What the leaders and Dread Commander Arganoth say as the Spires of Woe fall
         void SpireDestroyed()
         {
             _scheduler.CancelGroup(TASK_GROUP_CRYSTALS);
@@ -833,11 +931,12 @@ public:
             switch (++_spiresDestroyed)
             {
                 case 1:
-                    TalkLater(1s, TASK_GROUP_BEACH, DATA_LADY_JAINA_PROUDMOORE, SAY_JAINA_IT_WORKED);
-                    TalkLater(3s, TASK_GROUP_BEACH, DATA_GENN_GREYMANE, SAY_GENN_ONE_DOWN);
+                    StartConversation(CONVERSATION_FIRST_SPIRE);
+                    StartConversationLater(7s, TASK_GROUP_BEACH, CONVERSATION_FIRST_SPIRE_ARGANOTH);
                     break;
                 case 2:
-                    TalkLater(1s, TASK_GROUP_BEACH, DATA_GENN_GREYMANE, SAY_GENN_ONE_MORE);
+                    StartConversation(CONVERSATION_SECOND_SPIRE);
+                    StartConversationLater(5s, TASK_GROUP_BEACH, CONVERSATION_SECOND_SPIRE_ARGANOTH);
                     break;
                 default:
                     break;
@@ -847,9 +946,6 @@ public:
         void StartStage(BrokenShoreStages stage)
         {
             TC_LOG_DEBUG("scripts", "Broken Shore scenario: stage {} started (instance {})", uint32(stage), instance->GetInstanceId());
-
-            if (stage >= STAGE_STORM_THE_BEACH)
-                GiveForTheAlliance();
 
             switch (stage)
             {
@@ -889,12 +985,11 @@ public:
         {
             switch (stage)
             {
-                // The Alliance's forces stay where they are. TODO: what they do in the stages that follow.
+                // The Alliance's forces stay where they are
                 case STAGE_STORM_THE_BEACH:
                     instance->SpawnGroupDespawn(SPAWN_GROUP_STORM_THE_BEACH, true);
                     _scheduler.CancelGroup(TASK_GROUP_BEACH);
                     _scheduler.CancelGroup(TASK_GROUP_CRYSTALS);
-                    _scheduler.CancelGroup(TASK_GROUP_CRYSTAL_ARROWS);
                     _allianceForcesCharging = false;
 
                     // A spire that still stands, which takes a GM skipping the stage, falls with the rest
@@ -910,18 +1005,23 @@ public:
                     break;
                 case STAGE_FIND_VARIAN:
                     _scheduler.CancelGroup(TASK_GROUP_FIND_VARIAN);
-                    StopFelMeteors();
-                    VarianFound();
+                    FetchLeader(DATA_LADY_JAINA_PROUDMOORE, RALLY_POINT_VARIAN);
+                    FetchLeader(DATA_GENN_GREYMANE, RALLY_POINT_VARIAN);
                     break;
                 // The forces fall back from the anchors
                 case STAGE_DESTROY_THE_PORTAL:
+                    CollapseTheGateway();
                     instance->SpawnGroupDespawn(SPAWN_GROUP_DESTROY_THE_PORTAL, true);
+                    instance->SpawnGroupDespawn(SPAWN_GROUP_COMMAND_SHIP, true);
                     _scheduler.CancelGroup(TASK_GROUP_DESTROY_THE_PORTAL);
+                    _scheduler.CancelGroup(TASK_GROUP_PAINBRINGERS);
+                    if (Creature* painbringer = instance->GetCreature(_painbringer))
+                        painbringer->DespawnOrUnsummon();
                     _allianceForcesCharging = true;
                     _allianceRallyPoint = RALLY_POINT_PORTAL_DESTROYED;
                     break;
                 case STAGE_RAZE_THE_BLACK_CITY:
-                    instance->SpawnGroupDespawn(SPAWN_GROUP_RAZE_THE_BLACK_CITY, true);
+                    ClearTheBlackCity();
                     _scheduler.CancelGroup(TASK_GROUP_RAZE_THE_BLACK_CITY);
                     _allianceRallyPoint = RALLY_POINT_NONE;
                     break;
@@ -929,10 +1029,9 @@ public:
                 // is left of the talk before him, which takes a GM skipping the stage, is called off.
                 case STAGE_KROSUS:
                     _scheduler.CancelGroup(TASK_GROUP_TIRION);
-                    instance->SpawnGroupDespawn(SPAWN_GROUP_THE_HIGHLORD, true);
                     instance->SetSpawnGroupInactive(SPAWN_GROUP_KROSUS);
                     break;
-                // The same goes for the Mo'arg Spinebreaker, and Gul'dan stays as well
+                // Gul'dan stays, as do his demons
                 case STAGE_STOP_GULDAN:
                     _scheduler.CancelGroup(TASK_GROUP_STOP_GULDAN);
                     instance->SetSpawnGroupInactive(SPAWN_GROUP_STOP_GULDAN);
@@ -946,114 +1045,276 @@ public:
         // TODO: the faction ship and its arrival; players currently land straight on the beach.
         void StartTheBrokenShore() { }
 
-        // Until there is a ship to arrive on, a player being on the map counts as having arrived
+        // Players who fall off the ship are put back on it, but not during the cutscene of the landing: the ship is out of
+        // sight then, and a client does not answer being taken to a ship that it does not have. Once one who has landed
+        // leaves the wreck for the beach the stage is over.
         void UpdateTheBrokenShore(uint32 diff)
         {
-            if (IsTimeToCheckPlayers(diff))
+            if (!IsTimeToCheckPlayers(diff))
+                return;
+
+            bool arrived = false;
+            instance->DoOnPlayers([&arrived](Player* player)
+            {
+                if (player->HasAura(SPELL_LANDED_PHASE_UPDATE))
+                    arrived = arrived || (player->IsAlive() && player->GetPositionX() > ShipwreckEndX);
+                else if (!player->GetTransport() && player->IsInWater() && !player->IsBeingTeleported()
+                    && !player->GetSceneMgr().GetActiveSceneCount(LandingScenePackageId))
+                    BoardTheShip(player);
+            });
+
+            if (arrived)
                 SendScenarioEvent(GAME_EVENT_ARRIVED_AT_BROKEN_SHORE);
+        }
+
+        // What happens on the Alliance's ship
+        void StartTheRide()
+        {
+            _scheduler.Schedule(ShipFirstTalkDelay, TASK_GROUP_SHIP, [this](TaskContext /*context*/)
+            {
+                StartShipConversation(CONVERSATION_SHIP_1);
+            });
+
+            _scheduler.Schedule(ShipSecondTalkDelay, TASK_GROUP_SHIP, [this](TaskContext /*context*/)
+            {
+                StartShipConversation(CONVERSATION_SHIP_2);
+                MoveOnShip(SPAWN_ID_SHIP_CAPTAIN_ANGELICA, ShipAngelicaPath, true);
+                SetShipCrewEmote(SPAWN_ID_SHIP_FIRST_MATE_TIDESONG, EMOTE_ONESHOT_NONE);
+            });
+
+            _scheduler.Schedule(ShipTidesongGoesDelay, TASK_GROUP_SHIP, [this](TaskContext /*context*/)
+            {
+                MoveOnShip(SPAWN_ID_SHIP_FIRST_MATE_TIDESONG, ShipTidesongPath, true);
+            });
+
+            _scheduler.Schedule(ShipUnderFireDelay, TASK_GROUP_SHIP, [this](TaskContext /*context*/)
+            {
+                StartShipConversation(CONVERSATION_SHIP_3);
+                DoOnRiders([](Player* player) { player->CastSpell(player, SPELL_CANNONBALLS_SCENE, true); });
+                MoveOnShip(SPAWN_ID_SHIP_LORCAN_FLINTEDGE, ShipLorcanPath, false);
+                SetShipCrewEmote(SPAWN_ID_SHIP_CAPTAIN_ANGELICA, EMOTE_STATE_READY1H);
+                SetShipCrewEmote(SPAWN_ID_SHIP_FIRST_MATE_TIDESONG, EMOTE_STATE_READY1H);
+            });
+
+            _scheduler.Schedule(ShipAngelicaRunsDelay, TASK_GROUP_SHIP, [this](TaskContext /*context*/)
+            {
+                MoveOnShip(SPAWN_ID_SHIP_CAPTAIN_ANGELICA, ShipAngelicaLastPath, false);
+            });
+
+            _scheduler.Schedule(ShipLandingDelay, TASK_GROUP_SHIP, [this](TaskContext /*context*/)
+            {
+                _shipLanded = true;
+                _scheduler.CancelGroup(TASK_GROUP_SHIP);
+                SpawnTheBeach();
+                DoOnRiders([](Player* player) { LandOnTheBeach(player); });
+            });
+
+            _scheduler.Schedule(1s, TASK_GROUP_SHIP, [this](TaskContext context)
+            {
+                if (_deckHandIsThere)
+                    MoveOnShip(SPAWN_ID_SHIP_DECK_HAND, ShipDeckHandPathBack, true);
+                else
+                    MoveOnShip(SPAWN_ID_SHIP_DECK_HAND, ShipDeckHandPathThere, true);
+
+                _deckHandIsThere = !_deckHandIsThere;
+                SetShipCrewEmote(SPAWN_ID_SHIP_DECK_HAND, EMOTE_ONESHOT_NONE);
+
+                context.Schedule(ShipDeckHandWalkTime, TASK_GROUP_SHIP, [this](TaskContext /*context*/)
+                {
+                    SetShipCrewEmote(SPAWN_ID_SHIP_DECK_HAND, EMOTE_STATE_USE_STANDING);
+                });
+
+                context.Repeat(ShipDeckHandPeriodMin, ShipDeckHandPeriodMax);
+            });
+        }
+
+        // The players who have not landed yet
+        template<typename Do>
+        void DoOnRiders(Do&& action)
+        {
+            instance->DoOnPlayers([&action](Player* player)
+            {
+                if (!player->HasAura(SPELL_LANDED_PHASE_UPDATE))
+                    action(player);
+            });
+        }
+
+        void StartShipConversation(uint32 conversationId)
+        {
+            DoOnRiders([conversationId](Player* player)
+            {
+                Conversation::CreateConversation(conversationId, player, *player, player->GetGUID());
+            });
+        }
+
+        void SetShipCrewEmote(ObjectGuid::LowType spawnId, Emote emote)
+        {
+            if (Creature* creature = instance->GetCreatureBySpawnId(spawnId))
+                creature->SetEmoteState(emote);
+        }
+
+        // Has one of the crew go somewhere on the ship. The path is relative to the ship, which sails meanwhile.
+        void MoveOnShip(ObjectGuid::LowType spawnId, std::span<Position const> path, bool walk)
+        {
+            Creature* creature = instance->GetCreatureBySpawnId(spawnId);
+            if (!creature || !creature->GetTransport())
+                return;
+
+            creature->GetMotionMaster()->LaunchMoveSpline([creature, path, walk](Movement::MoveSplineInit& init)
+            {
+                Movement::PointsArray points;
+                points.emplace_back(creature->GetTransOffsetX(), creature->GetTransOffsetY(), creature->GetTransOffsetZ());
+                for (Position const& point : path)
+                    points.emplace_back(point.GetPositionX(), point.GetPositionY(), point.GetPositionZ());
+
+                init.DisableTransportPathTransformations();
+                init.MovebyPath(points);
+                init.SetWalk(walk);
+            });
+        }
+
+        // The wreck that players land on, and all who are on the beach. They are there before the stage begins: on retail
+        // (12.1.7.71586) they come as the landing starts, so that players have a deck to land on.
+        void SpawnTheBeach()
+        {
+            if (_beachSpawned)
+                return;
+
+            _beachSpawned = true;
+            instance->SpawnGroupSpawn(SPAWN_GROUP_SPIRES_OF_WOE, true);
+            instance->SpawnGroupSpawn(SPAWN_GROUP_STORM_THE_BEACH, true);
+            instance->SpawnGroupSpawn(SPAWN_GROUP_BEACH_SCENERY, true);
+            instance->SpawnGroupSpawn(SPAWN_GROUP_ALLIANCE_LEADERS, true);
+            instance->SpawnGroupSpawn(SPAWN_GROUP_ALLIANCE_LANDING_FORCE, true);
+            instance->SpawnGroupSpawn(SPAWN_GROUP_DEFEAT_THE_COMMANDER, true);
         }
 
         // "Destroy all demons and structures on the beach." Needs 33 GAME_EVENT_BEACH_DEMON_SLAIN,
         // 3 GAME_EVENT_FEL_LORD_SLAIN and 3 GAME_EVENT_SPIRE_OF_WOE_DESTROYED, sent from OnUnitDeath.
-        // Jaina and Genn greet the players and then charge the spires with the forces they landed with.
-        // When they say what is a guess at retail's pacing.
-        // TODO: the Alliance's cannons, and the demons' abilities.
-        // The beach demons respawn in place of the reinforcements that should keep arriving.
+        // Jaina and Genn greet the players and then charge the spires with the forces they landed with, as the
+        // cannons fire. Dread Commander Arganoth flies over the beach meanwhile. The beach demons respawn in
+        // place of the reinforcements that should keep arriving.
         void StartStormTheBeach()
         {
-            instance->SpawnGroupSpawn(SPAWN_GROUP_SPIRES_OF_WOE, true);
-            instance->SpawnGroupSpawn(SPAWN_GROUP_STORM_THE_BEACH, true);
-            instance->SpawnGroupSpawn(SPAWN_GROUP_ALLIANCE_LEADERS, true);
-            instance->SpawnGroupSpawn(SPAWN_GROUP_ALLIANCE_LANDING_FORCE, true);
+            SpawnTheBeach();
 
-            TalkLater(2s, TASK_GROUP_BEACH, DATA_LADY_JAINA_PROUDMOORE, SAY_JAINA_REINFORCEMENTS);
-            TalkLater(5s, TASK_GROUP_BEACH, DATA_GENN_GREYMANE, SAY_GENN_JUST_IN_TIME);
-            TalkLater(11s, TASK_GROUP_BEACH, DATA_LADY_JAINA_PROUDMOORE, SAY_JAINA_NOW_OR_NEVER);
-            TalkLater(14s, TASK_GROUP_BEACH, DATA_GENN_GREYMANE, SAY_GENN_CHARGE);
-            _scheduler.Schedule(22s, TASK_GROUP_BEACH, [this](TaskContext /*context*/)
+            TalkLater(2600ms, TASK_GROUP_BEACH, DATA_LADY_JAINA_PROUDMOORE, SAY_JAINA_REINFORCEMENTS);
+            TalkLater(6300ms, TASK_GROUP_BEACH, DATA_GENN_GREYMANE, SAY_GENN_JUST_IN_TIME);
+            TalkLater(13600ms, TASK_GROUP_BEACH, DATA_LADY_JAINA_PROUDMOORE, SAY_JAINA_NOW_OR_NEVER);
+            TalkLater(18400ms, TASK_GROUP_BEACH, DATA_GENN_GREYMANE, SAY_GENN_CHARGE);
+            _scheduler.Schedule(GennWorgenFormDelay, TASK_GROUP_BEACH, [this](TaskContext /*context*/)
             {
+                DoCreatureAction(DATA_GENN_GREYMANE, ACTION_WORGEN_FORM);
+            });
+            _scheduler.Schedule(GuardsWorgenFormDelay, TASK_GROUP_BEACH, [this](TaskContext /*context*/)
+            {
+                _worgenForm = true;
+            });
+            _scheduler.Schedule(BeachChargeDelay, TASK_GROUP_BEACH, [this](TaskContext /*context*/)
+            {
+                StartConversation(CONVERSATION_CHARGE);
+                FireTheCannons();
                 _allianceForcesCharging = true;
             });
 
-            // By then they are among the spires
-            TalkLater(36s, TASK_GROUP_CRYSTALS, DATA_LADY_JAINA_PROUDMOORE, SAY_JAINA_CRYSTALS);
-            TalkLater(43s, TASK_GROUP_CRYSTALS, DATA_GENN_GREYMANE, SAY_GENN_HOPE_YOU_ARE_RIGHT);
-
-            // As Jaina speaks of the crystals, arrows point them out for a while
-            _scheduler.Schedule(36s, TASK_GROUP_CRYSTAL_ARROWS, [this](TaskContext /*context*/)
+            // By then they are among the spires. As Jaina speaks of the crystals, arrows point them out.
+            _scheduler.Schedule(BeachCrystalsDelay, TASK_GROUP_CRYSTALS, [this](TaskContext /*context*/)
             {
-                ShowCrystalArrows(true);
+                StartConversation(CONVERSATION_CRYSTALS);
+                ShowCrystalArrows();
             });
-            _scheduler.Schedule(36s + CrystalArrowTime, TASK_GROUP_CRYSTAL_ARROWS, [this](TaskContext /*context*/)
+            _scheduler.Schedule(BeachCrystalsDelay + CrystalArrowsRepeatDelay, TASK_GROUP_CRYSTALS, [this](TaskContext /*context*/)
             {
-                ShowCrystalArrows(false);
+                ShowCrystalArrows();
             });
         }
 
+        // The cannons on the beach fire once, each at one of the demons before it
+        void FireTheCannons()
+        {
+            Creature const* jaina = GetCreature(DATA_LADY_JAINA_PROUDMOORE);
+            if (!jaina)
+                return;
+
+            std::vector<Creature*> cannons;
+            std::vector<Creature*> demons;
+            jaina->GetCreatureListWithEntryInGrid(cannons, NPC_ALLIANCE_CANNON, CannonSearchDistance);
+            jaina->GetCreatureListWithEntryInGrid(demons, NPC_FELSTALKER_DREADHOUND, CannonSearchDistance);
+            std::erase_if(demons, [](Creature const* demon) { return !demon->IsAlive(); });
+            for (Creature* cannon : cannons)
+                if (!demons.empty())
+                    cannon->CastSpell(Trinity::Containers::SelectRandomContainerElement(demons), SPELL_CANNONBALL, true);
+        }
+
         // "Slay Dread Commander Arganoth." Needs GAME_EVENT_ARGANOTH_SLAIN, sent from OnUnitDeath.
-        // He is heard before he is seen: he is there from the start, unseen, and crashes down on the beach
-        // when he has said his piece, which takes him ten seconds. Genn has an answer to it, and with what
-        // Jaina says next he can be fought and the Alliance's forces go for him. That is how a video of the
-        // retail scenario has it; how long the pauses are is a guess.
+        // He speaks from the air as he flies to the middle of the beach, drops down on it, and can be fought
+        // as Genn answers him.
         // TODO: Fel Commander Azgalor for the Horde.
         void StartDefeatTheCommander()
         {
-            instance->SpawnGroupSpawn(SPAWN_GROUP_DEFEAT_THE_COMMANDER, true);
-
-            TalkLater(2s, TASK_GROUP_COMMANDER, DATA_DREAD_COMMANDER_ARGANOTH, SAY_ARGANOTH_ARRIVES);
-            _scheduler.Schedule(12500ms, TASK_GROUP_COMMANDER, [this](TaskContext /*context*/)
+            StartConversation(CONVERSATION_ARGANOTH_COMES);
+            _scheduler.Schedule(ArganothFlyDelay, TASK_GROUP_COMMANDER, [this](TaskContext /*context*/)
             {
-                if (Creature* arganoth = GetCreature(DATA_DREAD_COMMANDER_ARGANOTH))
-                    arganoth->AI()->DoAction(ACTION_ARGANOTH_CRASH_DOWN);
+                DoCreatureAction(DATA_DREAD_COMMANDER_ARGANOTH, ACTION_ARGANOTH_FLY_TO_THE_BEACH);
             });
-            TalkLater(15500ms, TASK_GROUP_COMMANDER, DATA_GENN_GREYMANE, SAY_GENN_ENOUGH_OF_YOUR_CHATTER);
-            TalkLater(19s, TASK_GROUP_COMMANDER, DATA_LADY_JAINA_PROUDMOORE, SAY_JAINA_FOCUS_ON_THE_COMMANDER);
-            _scheduler.Schedule(19s, TASK_GROUP_COMMANDER, [this](TaskContext /*context*/)
+            _scheduler.Schedule(ArganothLandDelay, TASK_GROUP_COMMANDER, [this](TaskContext /*context*/)
+            {
+                DoCreatureAction(DATA_DREAD_COMMANDER_ARGANOTH, ACTION_ARGANOTH_LAND);
+                StartConversation(CONVERSATION_ARGANOTH_LANDS);
+            });
+            _scheduler.Schedule(ArganothFightDelay, TASK_GROUP_COMMANDER, [this](TaskContext /*context*/)
             {
                 _commanderArrived = true;
                 _allianceForcesCharging = true;
-                if (Creature* arganoth = GetCreature(DATA_DREAD_COMMANDER_ARGANOTH))
-                    arganoth->AI()->DoAction(ACTION_ARGANOTH_FIGHT);
+                DoCreatureAction(DATA_DREAD_COMMANDER_ARGANOTH, ACTION_ARGANOTH_FIGHT);
             });
         }
 
         // "Locate King Varian Wrynn." Needs GAME_EVENT_VARIAN_FOUND, sent when a player reaches him once the
-        // stage's cutscene has been seen: players can ride all the way to him before it starts, which does
-        // not count, and it leaves them on the hilltop between the beach and him. He stays where he is
-        // afterwards, because the next stage opens with him.
-        // The cutscene, what it asks for and where it leaves players are Blizzard's. That it only counts
-        // afterwards, what is said outside the cutscene, and that Fel Meteors come down on the way from the
-        // hilltop, is from a video of the retail scenario; when the cutscene starts is a guess. The player in
-        // that video skips the cutscene, as every other of the scenario. When the meteors start on retail is
-        // not known for certain; here it is with the cutscene, so that a player who skips it finds them.
-        // TODO: Genn and Jaina leading the way over the hill (they are put on the hilltop while the cutscene
-        // plays, and at Varian's side when he is found), the forces fighting at Varian's side and the
-        // Horde's "Find The Others".
+        // stage's cutscene has been seen. He stays where he is afterwards, because the next stage opens with him.
+        // The leaders have their say over the fallen commander and lead the way over the hill. The cutscene starts
+        // when a player gets to the hilltop, or to Varian by another way, and leaves players on the hilltop. From
+        // then on a Command Ship fires at the way ahead, demons come out of the portal at Varian's forces, and the
+        // leaders run on to him. All of that is from a retail sniff (12.1.7.71586).
+        // TODO: the Horde's "Find The Others".
         void StartFindVarian()
         {
             instance->SpawnGroupSpawn(SPAWN_GROUP_FIND_VARIAN, true);
+            instance->SpawnGroupSpawn(SPAWN_GROUP_CAMP_SCENERY, true);
 
-            // By then the leaders have said their piece over the fallen commander
-            TalkLater(20500ms, TASK_GROUP_FIND_VARIAN, DATA_GENN_GREYMANE, SAY_GENN_AROUND_THIS_HILL);
+            // Nobody lands any more
+            instance->SetSpawnGroupInactive(SPAWN_GROUP_ALLIANCE_LANDING_FORCE);
 
-            _scheduler.Schedule(FindVarianSceneDelay, TASK_GROUP_FIND_VARIAN, [this](TaskContext context)
+            StartConversation(CONVERSATION_ARGANOTH_SLAIN);
+            _scheduler.Schedule(LeadersSetOffDelay, TASK_GROUP_FIND_VARIAN, [this](TaskContext /*context*/)
             {
-                // It waits for someone to see it
-                if (instance->GetPlayers().empty())
-                {
-                    context.Repeat(5s);
-                    return;
-                }
-
-                PlayFindVarianScene();
+                _allianceForcesCharging = true;
+                _allianceRallyPoint = RALLY_POINT_HILLTOP;
             });
+            StartConversationLater(36900ms, TASK_GROUP_FIND_VARIAN, CONVERSATION_AROUND_THIS_HILL);
+        }
+
+        // Whether a player has come far enough for the cutscene
+        bool HasPlayerReachedTheHilltop() const
+        {
+            SpellTargetPosition const* hilltop = sSpellMgr->GetSpellTargetPosition(SPELL_STAGE_2_TELEPORT, EFFECT_0);
+            Creature const* varian = instance->GetCreature(GetObjectGuid(DATA_KING_VARIAN_WRYNN));
+            for (MapReference const& ref : instance->GetPlayers())
+            {
+                Player const* player = ref.GetSource();
+                if (!player || player->IsGameMaster() || !player->IsAlive())
+                    continue;
+
+                if ((hilltop && player->GetExactDist2d(hilltop) <= FindVarianSceneDistance) || (varian && player->IsWithinDist(varian, VarianFoundDistance)))
+                    return true;
+            }
+
+            return false;
         }
 
         void PlayFindVarianScene()
         {
-            // A player who skips the cutscene finds the Fel Meteors on the way already
-            StartFelMeteors();
-
+            _findVarianScenePlayed = true;
             instance->DoOnPlayers([](Player* player)
             {
                 player->CastSpell(player, SPELL_STAGE_2_SCENE, true);
@@ -1079,320 +1340,93 @@ public:
             if (!_varianCanBeFound)
             {
                 _varianCanBeFound = true;
-                PutLeadersOnTheHilltop();
-                TalkLater(2s, TASK_GROUP_FIND_VARIAN, DATA_LADY_JAINA_PROUDMOORE, SAY_JAINA_VARIAN);
-                TalkLater(3200ms, TASK_GROUP_FIND_VARIAN, DATA_GENN_GREYMANE, SAY_GENN_LETS_GO);
+                FetchLeader(DATA_LADY_JAINA_PROUDMOORE, RALLY_POINT_HILLTOP);
+                FetchLeader(DATA_GENN_GREYMANE, RALLY_POINT_HILLTOP);
+
+                _scheduler.Schedule(HellfireCannonsDelay, TASK_GROUP_FIND_VARIAN, [this](TaskContext /*context*/)
+                {
+                    // It is seen from the hilltop, from where nothing has loaded the place it is at
+                    instance->LoadGrid(CommandShipPosition.GetPositionX(), CommandShipPosition.GetPositionY());
+                    instance->SpawnGroupSpawn(SPAWN_GROUP_COMMAND_SHIP, true);
+                });
+                StartConversationLater(HilltopTalkDelay, TASK_GROUP_FIND_VARIAN, CONVERSATION_ON_THE_HILLTOP);
+
+                // Not while the cutscene plays: it shows Varian at his post, which he would leave to fight them
+                _scheduler.Schedule(PainbringerFirstDelay, TASK_GROUP_PAINBRINGERS, [this](TaskContext context)
+                {
+                    context.Repeat(UpdatePainbringers());
+                });
+                _scheduler.Schedule(LeadersGoOnDelay, TASK_GROUP_FIND_VARIAN, [this](TaskContext /*context*/)
+                {
+                    _allianceRallyPoint = RALLY_POINT_VARIAN;
+                });
             }
 
             player->CastSpell(player, SPELL_STAGE_2_TELEPORT, true);
         }
 
-        // Jaina and Genn stand in front of where players arrive, to either side of the way to Varian's
-        // forces, which is where the cutscene had players look
-        void PutLeadersOnTheHilltop()
+        // Sees to it that a Mo'arg Painbringer comes out of the portal when the last one is gone. Returns when to
+        // look again.
+        Milliseconds UpdatePainbringers()
         {
-            SpellTargetPosition const* hilltop = sSpellMgr->GetSpellTargetPosition(SPELL_STAGE_2_TELEPORT, EFFECT_0);
-            SpellTargetPosition const* view = sSpellMgr->GetSpellTargetPosition(SPELL_STAGE_2_FAR_SIGHT, EFFECT_0);
-            if (!hilltop || !view)
-                return;
+            if (instance->GetCreature(_painbringer))
+                return 500ms;
 
-            float direction = hilltop->GetAbsoluteAngle(view);
-            PlaceLeader(DATA_LADY_JAINA_PROUDMOORE, *hilltop, direction + LeaderPlaceAngle, direction);
-            PlaceLeader(DATA_GENN_GREYMANE, *hilltop, direction - LeaderPlaceAngle, direction);
-        }
-
-        // The way a player takes from the hilltop to King Varian Wrynn: its corners, the hilltop first, from
-        // the map's navigation mesh. Where the mesh has no way, the rest is a straight line.
-        std::vector<Position> GetWayToVarian(Creature const* varian)
-        {
-            std::vector<Position> way;
-
-            SpellTargetPosition const* hilltop = sSpellMgr->GetSpellTargetPosition(SPELL_STAGE_2_TELEPORT, EFFECT_0);
-            if (!hilltop)
-                return way;
-
-            // The mesh is loaded with the map
-            instance->LoadGrid(hilltop->GetPositionX(), hilltop->GetPositionY());
-            instance->LoadGrid(varian->GetPositionX(), varian->GetPositionY());
-
-            way.push_back(hilltop->GetPosition());
-            for (uint8 part = 0; part < WayToVarianParts; ++part)
+            if (!_painbringer.IsEmpty())
             {
-                Position from = way.back();
-
-                PathGenerator path(varian);
-                path.SetUseStraightPath(true);
-                path.CalculatePath(from.GetPositionX(), from.GetPositionY(), from.GetPositionZ(), varian->GetPositionX(), varian->GetPositionY(), varian->GetPositionZ());
-
-                uint32 type = path.GetPathType();
-                Movement::PointsArray const& corners = path.GetPath();
-                if (!(type & (PATHFIND_NORMAL | PATHFIND_INCOMPLETE)) || (type & (PATHFIND_SHORTCUT | PATHFIND_NOPATH | PATHFIND_NOT_USING_PATH | PATHFIND_SHORT)) || corners.size() < 2)
-                    break;
-
-                for (std::size_t i = 1; i < corners.size(); ++i)
-                    way.emplace_back(corners[i].x, corners[i].y, corners[i].z);
-
-                if (!(type & PATHFIND_INCOMPLETE))
-                    return way;
-
-                // A part that leads nowhere is the last
-                if (way.back().GetExactDist2d(from) < 1.0f)
-                    break;
+                _painbringer.Clear();
+                _painbringerSlain = true;
+                return PainbringerNextDelay;
             }
 
-            way.push_back(varian->GetPosition());
-            return way;
-        }
+            // The first is dead sooner than on retail, where the second is on its way as players find Varian and his
+            // forces are back at their posts
+            if (_painbringerSlain && !_varianFound)
+                return 500ms;
 
-        // Fel Meteors come down on the way from the hilltop to Varian until he is found. The stalkers that
-        // send them are put in the air above the way.
-        void StartFelMeteors()
-        {
-            Creature* varian = GetCreature(DATA_KING_VARIAN_WRYNN);
-            if (!varian || !_felMeteorStalkers.empty())
-                return;
-
-            SummonVariansForces();
-
-            std::vector<Position> way = GetWayToVarian(varian);
-
-            float length = 0.0f;
-            for (std::size_t i = 1; i < way.size(); ++i)
-                length += way[i - 1].GetExactDist2d(way[i]);
-
-            // How far along the way the part at hand starts, and how far along it the next stalker goes
-            float start = 0.0f;
-            float next = FelMeteorHilltopDistance;
-            for (std::size_t i = 1; i < way.size(); ++i)
+            instance->LoadGrid(PainbringerPosition.GetPositionX(), PainbringerPosition.GetPositionY());
+            if (TempSummon* painbringer = instance->SummonCreature(NPC_MOARG_PAINBRINGER_PORTAL, PainbringerPosition))
             {
-                float part = way[i - 1].GetExactDist2d(way[i]);
-                for (; part > 0.0f && next <= start + part && next <= length - FelMeteorVarianDistance; next += FelMeteorSpacing)
-                {
-                    float along = (next - start) / part;
-                    SummonFelMeteorStalker(varian,
-                        way[i - 1].GetPositionX() + along * (way[i].GetPositionX() - way[i - 1].GetPositionX()),
-                        way[i - 1].GetPositionY() + along * (way[i].GetPositionY() - way[i - 1].GetPositionY()));
-                }
-
-                start += part;
+                painbringer->SetCorpseDelay(uint32(PainbringerCorpseTime.count()), true);
+                painbringer->setActive(true);
+                painbringer->CastSpell(painbringer, SPELL_PORTAL_SPAWNED_DEMON_VISUAL, true);
+                painbringer->SetWalk(false);
+                painbringer->GetMotionMaster()->MovePath(PATH_PAINBRINGER, false);
+                _painbringer = painbringer->GetGUID();
             }
 
-        }
-
-        void SummonFelMeteorStalker(Creature const* varian, float x, float y)
-        {
-            TempSummon* stalker = instance->SummonCreature(NPC_FEL_METEOR_STALKER, { x, y, varian->GetMapHeight(x, y, MAX_HEIGHT) + FelMeteorHeight });
-            if (!stalker)
-                return;
-
-            // It is of level 1, and would miss players for theirs
-            stalker->SetLevel(uint8(sWorld->getIntConfig(CONFIG_MAX_PLAYER_LEVEL)));
-
-            _felMeteorStalkers.push_back(stalker->GetGUID());
-            _scheduler.Schedule(randtime(0ms, FelMeteorPeriod), TASK_GROUP_FIND_VARIAN, [this, guid = stalker->GetGUID()](TaskContext context)
-            {
-                Creature* stalker = instance->GetCreature(guid);
-                if (!stalker)
-                    return;
-
-                // Nobody is there to see it
-                if (!instance->GetPlayers().empty())
-                    SendFelMeteor(stalker);
-
-                context.Repeat(FelMeteorPeriod);
-            });
-        }
-
-        // The stalker sends a Fel Meteor down to somewhere on the ground below it: first what the meteor
-        // looks like on its way, then what it does where it lands
-        void SendFelMeteor(Creature* stalker)
-        {
-            float angle = frand(0.0f, 2.0f * float(M_PI));
-            float distance = FelMeteorSpread * std::sqrt(frand(0.0f, 1.0f));
-            float x = stalker->GetPositionX() + distance * std::cos(angle);
-            float y = stalker->GetPositionY() + distance * std::sin(angle);
-            Position place(x, y, stalker->GetMapHeight(x, y, MAX_HEIGHT));
-
-            Milliseconds flight = Milliseconds(int64(stalker->GetExactDist(place) / FelMeteorSpeed * float(IN_MILLISECONDS)));
-            _scheduler.Schedule(FelMeteorLaunchDelay, TASK_GROUP_FIND_VARIAN, [this, guid = stalker->GetGUID(), place, flight](TaskContext /*context*/)
-            {
-                Creature* stalker = instance->GetCreature(guid);
-                if (!stalker)
-                    return;
-
-                stalker->SendPlaySpellVisual(place, SPELL_VISUAL_FEL_METEOR, 0, 0, FelMeteorSpeed);
-                _scheduler.Schedule(flight, TASK_GROUP_FIND_VARIAN, [this, guid, place](TaskContext /*context*/)
-                {
-                    if (Creature* stalker = instance->GetCreature(guid))
-                        stalker->CastSpell(place, SPELL_FEL_METEOR, true);
-                });
-            });
-        }
-
-        void StopFelMeteors()
-        {
-            for (ObjectGuid const& guid : _felMeteorStalkers)
-                if (Creature* stalker = instance->GetCreature(guid))
-                    stalker->DespawnOrUnsummon();
-
-            _felMeteorStalkers.clear();
-        }
-
-        // Gelbin Mekkatorque and the forces that are with Varian. They are put there when the way to him
-        // opens, and stay for the rest of the scenario.
-        void SummonVariansForces()
-        {
-            Creature* varian = GetCreature(DATA_KING_VARIAN_WRYNN);
-            if (!varian || !_variansForces.empty())
-                return;
-
-            float behind = varian->GetOrientation() + float(M_PI);
-            float aside = varian->GetOrientation() - float(M_PI) / 2.0f;
-
-            SummonAtVarian(varian, NPC_GELBIN_MEKKATORQUE, GelbinPlaceDistance * std::cos(aside), GelbinPlaceDistance * std::sin(aside));
-
-            for (std::size_t row = 0; row < std::size(VarianForces); ++row)
-            {
-                float back = VarianForcesRowDistance + float(row) * VarianForcesRowSpacing;
-                for (std::size_t i = 0; i < VarianForcesRowSize; ++i)
-                {
-                    float side = (float(i) - float(VarianForcesRowSize - 1) / 2.0f) * VarianForcesSpacing;
-                    SummonAtVarian(varian, VarianForces[row][i],
-                        back * std::cos(behind) + side * std::cos(aside),
-                        back * std::sin(behind) + side * std::sin(aside));
-                }
-            }
-        }
-
-        void SummonAtVarian(Creature const* varian, uint32 entry, float offsetX, float offsetY)
-        {
-            float x = varian->GetPositionX() + offsetX;
-            float y = varian->GetPositionY() + offsetY;
-            instance->LoadGrid(x, y);
-
-            Position place(x, y, varian->GetMapHeight(x, y, varian->GetPositionZ() + 10.0f), varian->GetOrientation());
-            if (TempSummon* fighter = instance->SummonCreature(entry, place))
-            {
-                fighter->SetHomePosition(place);
-                _variansForces.push_back(fighter->GetGUID());
-            }
-        }
-
-        // Jaina and Genn stand in front of Varian, to either side, facing him, and he greets them
-        void VarianFound()
-        {
-            if (Creature* varian = GetCreature(DATA_KING_VARIAN_WRYNN))
-            {
-                float jaina = varian->GetOrientation() + LeaderPlaceAngle;
-                float genn = varian->GetOrientation() - LeaderPlaceAngle;
-                PlaceLeader(DATA_LADY_JAINA_PROUDMOORE, *varian, jaina, Position::NormalizeOrientation(jaina + float(M_PI)));
-                PlaceLeader(DATA_GENN_GREYMANE, *varian, genn, Position::NormalizeOrientation(genn + float(M_PI)));
-            }
-
-            TalkLater(1s, TASK_GROUP_VARIAN_FOUND, DATA_KING_VARIAN_WRYNN, SAY_VARIAN_GOOD_TO_SEE_YOU_SAFE);
-            TalkLater(5s, TASK_GROUP_VARIAN_FOUND, DATA_GENN_GREYMANE, SAY_GENN_AND_YOU);
+            return 500ms;
         }
 
         void UpdateFindVarian(uint32 diff)
         {
             if (_varianCanBeFound)
                 SendScenarioEventWhenFound(diff, DATA_KING_VARIAN_WRYNN, VarianFoundDistance, GAME_EVENT_VARIAN_FOUND);
+            else if (!_findVarianScenePlayed && IsTimeToCheckPlayers(diff) && HasPlayerReachedTheHilltop())
+                PlayFindVarianScene();
         }
 
         // "Destroy the demon portal to stop reinforcements." Needs 4 GAME_EVENT_ANCHOR_SHATTERED,
         // sent from OnUnitDeath.
         // Each Shielded Anchor has an Eredar Chaos Guard that shields it, which the guard's script sees to.
-        // A Mo'arg Painbringer appears in the portal when players come near and makes for Varian. That it
-        // appears there and comes forth is how a video of the retail scenario has it; what makes it appear
-        // is a guess. The lines are the next four of the scenario's; that the first and third
-        // are Varian's, and when they are said, is a guess.
-        // When Varian has them form up, the leaders and the forces at his camp advance on the anchors, and
-        // Jaina says her last line when she is among them. They fall back when the stage ends. That is how
-        // videos of the retail scenario have it.
-        // TODO: that another Mo'arg Painbringer follows when the first has died.
+        // Varian greets those who have come and has them form up, and with that they charge. The Mo'arg
+        // Painbringers and the Hellfire Cannons go on until the portal is destroyed, and then the forces fall back.
         void StartDestroyThePortal()
         {
+            _varianFound = true;
             instance->SpawnGroupSpawn(SPAWN_GROUP_DESTROY_THE_PORTAL, true);
 
-            // They are there already unless a GM skipped the stage before
-            SummonVariansForces();
-            _allianceForcesCharging = false;
-            _allianceRallyPoint = RALLY_POINT_NONE;
-
             // Players who release from here on go to the graveyard at Varian's camp. Until he was found it
-            // was still the one on the beach: his camp is where the way under the Fel Meteors leads.
+            // was still the one on the beach: his camp is where the way under the Hellfire Cannons leads.
             SetEntranceLocation(WORLD_SAFE_LOC_ALLIANCE_PORTAL);
 
-            // By then Varian has greeted Jaina and Genn
-            TalkLater(8s, TASK_GROUP_DESTROY_THE_PORTAL, DATA_KING_VARIAN_WRYNN, SAY_VARIAN_TAKE_DOWN_THIS_PORTAL);
-            TalkLater(10500ms, TASK_GROUP_DESTROY_THE_PORTAL, DATA_LADY_JAINA_PROUDMOORE, SAY_JAINA_CRYSTALS_ARE_THE_KEY);
-            TalkLater(15500ms, TASK_GROUP_DESTROY_THE_PORTAL, DATA_KING_VARIAN_WRYNN, SAY_VARIAN_FORM_UP);
-            _scheduler.Schedule(15500ms, TASK_GROUP_DESTROY_THE_PORTAL, [this](TaskContext /*context*/)
+            StartConversation(CONVERSATION_VARIAN_FOUND);
+            _scheduler.Schedule(PortalChargeDelay, TASK_GROUP_DESTROY_THE_PORTAL, [this](TaskContext /*context*/)
             {
                 _allianceForcesCharging = true;
                 _allianceRallyPoint = RALLY_POINT_ANCHORS;
             });
-            _scheduler.Schedule(16500ms, TASK_GROUP_DESTROY_THE_PORTAL, [this](TaskContext context)
-            {
-                BrokenShoreRallyPoint const& anchors = AllianceRallyPoints[RALLY_POINT_ANCHORS];
-                Creature* jaina = GetCreature(DATA_LADY_JAINA_PROUDMOORE);
-                if (jaina && jaina->IsAlive() && (jaina->IsInCombat() || jaina->GetExactDist2d(anchors.X, anchors.Y) <= JainaAtAnchorsDistance))
-                    jaina->AI()->Talk(SAY_JAINA_FOCUS_ON_THE_CRYSTALS);
-                else
-                    context.Repeat(1s);
-            });
-
-            _scheduler.Schedule(ForTheAllianceAtThePortalDelay, TASK_GROUP_DESTROY_THE_PORTAL, [this](TaskContext /*context*/)
-            {
-                RaiseForTheAlliance(2);
-            });
-
-            _scheduler.Schedule(0s, TASK_GROUP_DESTROY_THE_PORTAL, [this](TaskContext context)
-            {
-                if (!UpdatePainbringer())
-                    context.Repeat(1s);
-            });
-        }
-
-        // The Mo'arg Painbringer is spawned at the portal and is not seen until a player is near it. Then it
-        // appears, runs to where Varian is and stays there. Returns whether it has appeared.
-        bool UpdatePainbringer()
-        {
-            Creature* varian = GetCreature(DATA_KING_VARIAN_WRYNN);
-            if (!varian)
-                return false;
-
-            Creature* painbringer = varian->FindNearestCreature(NPC_MOARG_PAINBRINGER_PORTAL, PainbringerSearchDistance);
-            if (!painbringer)
-                return false;
-
-            bool playerNear = false;
-            for (MapReference const& ref : instance->GetPlayers())
-                if (Player const* player = ref.GetSource())
-                    if (player->IsAlive() && painbringer->IsWithinDist(player, PainbringerAppearDistance))
-                        playerNear = true;
-
-            if (!playerNear)
-            {
-                painbringer->SetVisible(false);
-                return false;
-            }
-
-            painbringer->SetVisible(true);
-            painbringer->CastSpell(painbringer, SPELL_LEGION_INVASION_SPAWN, true);
-
-            ObjectGuid guid = painbringer->GetGUID();
-            _scheduler.Schedule(PainbringerAppearTime, TASK_GROUP_DESTROY_THE_PORTAL, [this, guid](TaskContext /*context*/)
-            {
-                Creature* painbringer = instance->GetCreature(guid);
-                if (!painbringer || !painbringer->IsAlive() || painbringer->IsInCombat())
-                    return;
-
-                painbringer->SetWalk(false);
-                painbringer->SetHomePosition(PainbringerFightPosition);
-                painbringer->GetMotionMaster()->MovePoint(0, PainbringerFightPosition);
-            });
-            return true;
+            StartConversationLater(JainaCrystalsDelay, TASK_GROUP_DESTROY_THE_PORTAL, CONVERSATION_FOCUS_ON_THE_CRYSTALS);
         }
 
         // "Assault the demon city." A progress bar: 300 points from GAME_EVENT_BLACK_CITY_1 to _4,
@@ -1401,85 +1435,145 @@ public:
         // can fight from are spawned with them and need no scripting.
         // The leaders talk where the forces fell back to when the portal was destroyed. With Varian's last
         // line there the forces go to the city's gate, where an Argent Dawnbringer is caged. Varian talks
-        // with it, and then the forces go into the city and players get their third stack of "For the
-        // Alliance!". That is how videos of the retail scenario have it. The lines are the scenario's next;
-        // who says those that have a man's voice, and when, is a guess.
-        // TODO: the city's Anchoring Crystals.
+        // with her, and then the forces go into the city. The cannons of the Legion's in the city, each held by
+        // three Anchoring Crystals, fire at the fleet meanwhile.
         void StartRazeTheBlackCity()
         {
             instance->SpawnGroupSpawn(SPAWN_GROUP_RAZE_THE_BLACK_CITY, true);
+            SpawnGuldanAndTirion();
 
             _blackCityPoints = 0;
 
-            TalkLater(8s, TASK_GROUP_RAZE_THE_BLACK_CITY, DATA_KING_VARIAN_WRYNN, SAY_VARIAN_HEAL_THE_WOUNDED);
-            TalkLater(12s, TASK_GROUP_RAZE_THE_BLACK_CITY, DATA_LADY_JAINA_PROUDMOORE, SAY_JAINA_WHAT_HAPPENED_HERE);
-            TalkLater(14500ms, TASK_GROUP_RAZE_THE_BLACK_CITY, DATA_GELBIN_MEKKATORQUE, SAY_GELBIN_IT_HAPPENED_IN_SECONDS);
-            TalkLater(26s, TASK_GROUP_RAZE_THE_BLACK_CITY, DATA_KING_VARIAN_WRYNN, SAY_VARIAN_WITH_ME_ALLIANCE);
-            _scheduler.Schedule(26s, TASK_GROUP_RAZE_THE_BLACK_CITY, [this](TaskContext /*context*/)
+            StartConversationLater(PortalDestroyedTalkDelay, TASK_GROUP_RAZE_THE_BLACK_CITY, CONVERSATION_PORTAL_DESTROYED);
+            _scheduler.Schedule(LeaveForTheGateDelay, TASK_GROUP_RAZE_THE_BLACK_CITY, [this](TaskContext /*context*/)
             {
                 _allianceForcesCharging = true;
                 _allianceRallyPoint = RALLY_POINT_BLACK_CITY_GATE;
             });
-            _scheduler.Schedule(27s, TASK_GROUP_RAZE_THE_BLACK_CITY, [this](TaskContext context)
+            _scheduler.Schedule(LeaveForTheGateDelay + 1s, TASK_GROUP_RAZE_THE_BLACK_CITY, [this](TaskContext context)
             {
                 BrokenShoreRallyPoint const& gate = AllianceRallyPoints[RALLY_POINT_BLACK_CITY_GATE];
                 Creature* varian = GetCreature(DATA_KING_VARIAN_WRYNN);
-                if (varian && varian->IsAlive() && varian->GetExactDist2d(gate.X, gate.Y) <= VarianAtTheGateDistance)
-                    TalkAtTheGate();
-                else
+                if (!varian || !varian->IsAlive() || varian->GetExactDist2d(gate.X, gate.Y) > VarianAtTheGateDistance)
+                {
                     context.Repeat(1s);
+                    return;
+                }
+
+                StartConversation(CONVERSATION_AT_THE_GATE);
+                _scheduler.Schedule(IntoTheCityDelay, TASK_GROUP_RAZE_THE_BLACK_CITY, [this](TaskContext /*context*/)
+                {
+                    _allianceRallyPoint = RALLY_POINT_BLACK_CITY;
+                });
             });
 
             // Players who release from here on go to the graveyard at the edge of the city
             SetEntranceLocation(WORLD_SAFE_LOC_ALLIANCE_CITY);
         }
 
-        void TalkAtTheGate()
+        // The demons' portal goes down with a blast, and does so for the client as well: an object that is only removed
+        // is gone at once
+        void CollapseTheGateway()
         {
-            TalkLater(2s, TASK_GROUP_RAZE_THE_BLACK_CITY, DATA_KING_VARIAN_WRYNN, SAY_VARIAN_WHERE_IS_TIRION);
-            _scheduler.Schedule(7s, TASK_GROUP_RAZE_THE_BLACK_CITY, [this](TaskContext /*context*/)
+            GameObject* gateway = instance->GetGameObjectBySpawnId(SPAWN_ID_LEGION_GATEWAY);
+            if (!gateway)
+                return;
+
+            if (Creature* blast = instance->SummonCreature(NPC_GENERAL_PURPOSE_BUNNY, gateway->GetPosition(), nullptr, GatewayBlastTime))
+                blast->CastSpell(blast, SPELL_GATEWAY_DESTRUCTION_VISUAL, true);
+
+            gateway->Delete();
+        }
+
+        // The wreck of an Unattended Cannon is hidden a moment after it is destroyed, and then gone
+        void CannonDestroyed(Creature* cannon)
+        {
+            cannon->DespawnOrUnsummon(CannonWreckTime);
+            _scheduler.Schedule(CannonHideDelay, [this, guid = cannon->GetGUID()](TaskContext /*context*/)
             {
-                auto bounds = instance->GetCreatureBySpawnIdStore().equal_range(GateDawnbringerSpawnId);
-                if (bounds.first != bounds.second && bounds.first->second->IsAlive())
-                    bounds.first->second->AI()->Talk(SAY_DAWNBRINGER_FELFIRE_EVERYWHERE);
-            });
-            TalkLater(12s, TASK_GROUP_RAZE_THE_BLACK_CITY, DATA_KING_VARIAN_WRYNN, SAY_VARIAN_SAVE_YOUR_STRENGTH);
-            TalkLater(15500ms, TASK_GROUP_RAZE_THE_BLACK_CITY, DATA_LADY_JAINA_PROUDMOORE, SAY_JAINA_SURVIVORS);
-            _scheduler.Schedule(17s, TASK_GROUP_RAZE_THE_BLACK_CITY, [this](TaskContext /*context*/)
-            {
-                RaiseForTheAlliance(3);
-                _allianceRallyPoint = RALLY_POINT_BLACK_CITY;
+                if (Creature* wreck = instance->GetCreature(guid))
+                    wreck->SetDisplayId(DISPLAY_INVISIBLE);
             });
         }
 
-        // "Get to Tirion." Needs GAME_EVENT_TIRION_FOUND, sent when a player reaches the ledge he hangs
-        // in front of. He stays where he is until the next stage starts.
-        // Players start the stage together at the edge of the city, where a bridge of ice forms across the
-        // gap to the crevasse.
-        // A cutscene plays first, "Stage 3 Scene", in which Jaina finds Tirion across the chasm. Each player
-        // is taken to the edge of the city when it is over for them, where the leaders and Varian's forces
-        // are by then. That is how videos of the retail scenario have it. Gul'dan holds Tirion over the
-        // pool, and the Horde's leaders watch from their own ledge.
-        // TODO: the demons on the way from the city, and the way the forces take, who are put on the ledge
-        // before Tirion once they have reached the far end of the bridge.
+        // The demons who are left in the Black City are taken away, and everything else in it is gone after them
+        void ClearTheBlackCity()
+        {
+            for (auto const& [spawnId, creature] : instance->GetCreatureBySpawnIdStore())
+            {
+                CreatureData const* data = creature->GetCreatureData();
+                if (data && data->spawnGroupData->groupId == SPAWN_GROUP_RAZE_THE_BLACK_CITY && creature->IsAlive() && creature->GetFaction() == FACTION_BROKEN_SHORE_DEMONS)
+                    creature->CastSpell(creature, SPELL_LEGION_BYE, true);
+            }
+
+            _scheduler.Schedule(LegionByeTime, [this](TaskContext /*context*/)
+            {
+                instance->SpawnGroupDespawn(SPAWN_GROUP_RAZE_THE_BLACK_CITY, true);
+            });
+        }
+
+        // Gul'dan holds Tirion over the pool from before players see them there: the cutscene that ends the Black
+        // City shows them, and has nobody of its own to show
+        void SpawnGuldanAndTirion()
+        {
+            // Those who are far from players are not loaded until something has them
+            instance->LoadGrid(GuldanPoolPosition.GetPositionX(), GuldanPoolPosition.GetPositionY());
+            instance->SpawnGroupSpawn(SPAWN_GROUP_THE_HIGHLORD, true);
+            instance->SpawnGroupSpawn(SPAWN_GROUP_STOP_GULDAN, true);
+
+            for (uint32 creatureDataType : { DATA_GULDAN, DATA_HIGHLORD_TIRION_FORDRING })
+                if (Creature* creature = GetCreature(creatureDataType))
+                    creature->setActive(true);
+
+            _tirionFallen = false;
+        }
+
+        // "Get to Tirion." Needs GAME_EVENT_TIRION_FOUND, sent when what happens on the ledge he hangs in front of
+        // is over.
+        // A cutscene plays first, "Stage 3 Scene", in which Jaina finds Tirion across the chasm. Players stay where they
+        // are in the city until it asks for them to be taken to the edge, or they would stand in the picture. Most of the
+        // city is too far from Tirion for the core to let a client see him, so until then they have the view from the
+        // edge, the way the cutscene of "Find Varian" has them look at his forces. The leaders and the forces stay until
+        // the cutscene is nearly over, or they would be seen in it at the edge while Jaina is still up in the city. Then
+        // Jaina makes a bridge of ice across the gap to the crevasse. Gul'dan holds Tirion over the pool behind it.
+        // When players get to the ledge before the pool Tirion warns them, Krosus rises and breathes on him, and
+        // he falls. Gul'dan sends Krosus at the leaders of both factions, and that ends the stage.
         void StartTheHighlord()
         {
-            instance->SpawnGroupSpawn(SPAWN_GROUP_THE_HIGHLORD, true);
+            // Those who are far from players are not loaded until something has them
+            instance->LoadGrid(GuldanTombPosition.GetPositionX(), GuldanTombPosition.GetPositionY());
+
+            SpawnGuldanAndTirion();
             instance->SpawnGroupSpawn(SPAWN_GROUP_HORDE_LEADERS, true);
+            instance->SpawnGroupSpawn(SPAWN_GROUP_CREVASSE_SCENERY, true);
 
             // Players who release from here on go to the graveyard at the crevasse
             SetEntranceLocation(WORLD_SAFE_LOC_ALLIANCE_CREVASSE);
 
             _playersAtTheCityEdge.clear();
+            _tirionFound = false;
+            instance->LoadGrid(BlackCityRazedPosition.GetPositionX(), BlackCityRazedPosition.GetPositionY());
             instance->DoOnPlayers([](Player* player)
             {
+                player->ExitVehicle();
+                LookFrom(player, BlackCityRazedPosition);
                 player->CastSpell(player, SPELL_STAGE_3_SCENE, true);
             });
 
-            PlaceForcesAtTheBridge();
+            _allianceForcesCharging = false;
+            _allianceRallyPoint = RALLY_POINT_NONE;
+            _forcesAtTheBridge = false;
+            _scheduler.Schedule(ForcesAtTheBridgeDelay, TASK_GROUP_BLACK_CITY_SCENE, [this](TaskContext /*context*/)
+            {
+                PlaceForcesAtTheBridge();
+            });
 
             _scheduler.Schedule(BlackCitySceneTimeout, TASK_GROUP_BLACK_CITY_SCENE, [this](TaskContext /*context*/)
             {
+                // Those who joined the scenario after the cutscene have not left it, and are not taken back for that
+                if (!_currentStep || _currentStep->OrderIndex != STAGE_THE_HIGHLORD)
+                    return;
+
                 instance->DoOnPlayers([this](Player* player)
                 {
                     player->RemoveAurasDueToSpell(SPELL_STAGE_3_SCENE);
@@ -1488,56 +1582,54 @@ public:
             });
         }
 
-        // Puts the leaders and those of Varian's forces that still live at the edge of the city, to stay
+        // Puts the leaders and those of the forces that still live at the edge of the city, to stay until the bridge
+        // is there, which Jaina starts on. They would run back into the city after demons that others there summoned.
         void PlaceForcesAtTheBridge()
         {
+            if (_forcesAtTheBridge)
+                return;
+
+            _forcesAtTheBridge = true;
+            _allianceForcesCharging = false;
             _allianceRallyPoint = RALLY_POINT_NONE;
 
-            PlaceAt(GetCreature(DATA_LADY_JAINA_PROUDMOORE), JainaBridgePosition);
             PlaceAt(GetCreature(DATA_KING_VARIAN_WRYNN), VarianBridgePosition);
             PlaceAt(GetCreature(DATA_GENN_GREYMANE), GennBridgePosition);
             PlaceAt(GetCreature(DATA_GELBIN_MEKKATORQUE), GelbinBridgePosition);
 
-            PlaceForcesInRows(ForcesBridgePosition, ForcesBridgeSpacing, 1.0f);
-        }
-
-        // Puts them on the ledge before the pool that Tirion hangs over, where they gather
-        void PlaceForcesOnTheLedge()
-        {
-            PlaceForcesBehindTheLeaders(TirionLedgePosition);
-
-            _allianceRallyPoint = RALLY_POINT_TIRION;
+            PlaceForcesInRows(ForcesBridgePosition, ForcesBridgeSpacing);
+            MakeIce(JainaFirstIcePosition, TASK_GROUP_BLACK_CITY_SCENE);
         }
 
         // Puts the leaders in a row that runs from north to south, with its middle at the given place, and
-        // those of Varian's forces that still live in rows to the west of them
+        // those of the forces that still live in rows to the west of them
         void PlaceForcesBehindTheLeaders(Position const& where)
         {
             static constexpr uint32 Leaders[] = { DATA_KING_VARIAN_WRYNN, DATA_LADY_JAINA_PROUDMOORE, DATA_GENN_GREYMANE, DATA_GELBIN_MEKKATORQUE };
             for (std::size_t i = 0; i < std::size(Leaders); ++i)
             {
-                float side = (float(i) - float(std::size(Leaders) - 1) / 2.0f) * TirionLedgeSpacing;
+                float side = (float(i) - float(std::size(Leaders) - 1) / 2.0f) * GuldanForcesSpacing;
                 PlaceAt(GetCreature(Leaders[i]), Position(where.GetPositionX() + side, where.GetPositionY(),
                     where.GetPositionZ(), where.GetOrientation()));
             }
 
-            Position rows(where.GetPositionX(), where.GetPositionY() + TirionLedgeSpacing, where.GetPositionZ(), where.GetOrientation());
-            PlaceForcesInRows(rows, TirionLedgeSpacing, 1.0f);
+            Position rows(where.GetPositionX(), where.GetPositionY() + GuldanForcesSpacing, where.GetPositionZ(), where.GetOrientation());
+            PlaceForcesInRows(rows, GuldanForcesSpacing);
         }
 
-        // Puts those of Varian's forces that still live in rows that run from east to west. The first row's
-        // middle is at the given place, and each further one is further north (1) or south (-1) of it.
-        void PlaceForcesInRows(Position const& first, float spacing, float direction)
+        // Puts those of the forces that still live in rows that run from east to west. The first row's middle is at
+        // the given place, and each further one is further north. Those who have stayed on the beach stay there.
+        void PlaceForcesInRows(Position const& first, float spacing)
         {
             std::size_t placed = 0;
-            for (ObjectGuid const& guid : _variansForces)
+            for (ObjectGuid const& guid : _allianceForces)
             {
                 Creature* fighter = instance->GetCreature(guid);
-                if (!fighter || fighter->GetEntry() == NPC_GELBIN_MEKKATORQUE)
+                if (!fighter || fighter->GetPositionX() < BeachEndX)
                     continue;
 
                 float side = (float(placed % ForcesBridgeRowSize) - float(ForcesBridgeRowSize - 1) / 2.0f) * spacing;
-                float back = float(placed / ForcesBridgeRowSize) * spacing * direction;
+                float back = float(placed / ForcesBridgeRowSize) * spacing;
                 if (PlaceAt(fighter, Position(first.GetPositionX() + side, first.GetPositionY() + back,
                     first.GetPositionZ(), first.GetOrientation())))
                     ++placed;
@@ -1563,9 +1655,11 @@ public:
         }
 
         // The cutscene is over for the player, who is taken to the edge of the city. The first one to get
-        // there has Gelbin ask how to get across, and Jaina make the bridge of ice.
+        // there has Gelbin ask how to get across, and the bridge of ice appear. One who skips the cutscene gets there
+        // before the leaders do, who then come at once.
         void LeaveBlackCityScene(Player* player)
         {
+            player->RemoveDynObject(SPELL_STAGE_2_FAR_SIGHT);
             if (!_playersAtTheCityEdge.insert(player->GetGUID()).second)
                 return;
 
@@ -1575,118 +1669,203 @@ public:
             if (_playersAtTheCityEdge.size() > 1)
                 return;
 
-            TalkLater(2s, TASK_GROUP_BLACK_CITY_SCENE, DATA_GELBIN_MEKKATORQUE, SAY_GELBIN_HOW_TO_GET_ACROSS);
-            TalkLater(5s, TASK_GROUP_BLACK_CITY_SCENE, DATA_LADY_JAINA_PROUDMOORE, SAY_JAINA_IVE_GOT_THIS);
+            PlaceForcesAtTheBridge();
+            TalkLater(GelbinAsksDelay, TASK_GROUP_BLACK_CITY_SCENE, DATA_GELBIN_MEKKATORQUE, SAY_GELBIN_HOW_TO_GET_ACROSS);
+            TalkLater(GelbinAsksDelay + 1500ms, TASK_GROUP_BLACK_CITY_SCENE, DATA_LADY_JAINA_PROUDMOORE, SAY_JAINA_IVE_GOT_THIS);
             _scheduler.Schedule(JainaBridgeDelay, TASK_GROUP_BLACK_CITY_SCENE, [this](TaskContext /*context*/)
             {
-                if (Creature* jaina = GetCreature(DATA_LADY_JAINA_PROUDMOORE))
-                    jaina->CastSpell(jaina, SPELL_DUMMY_CONE_OF_COLD, false);
-
+                EndIceSpell();
                 instance->SpawnGroupSpawn(SPAWN_GROUP_BRIDGE_TO_THE_HIGHLORD, true);
             });
 
-            _scheduler.Schedule(JainaBridgeDelay + ForcesCrossDelay, TASK_GROUP_BLACK_CITY_SCENE, [this](TaskContext /*context*/)
+            _scheduler.Schedule(ForcesCrossDelay, TASK_GROUP_BLACK_CITY_SCENE, [this](TaskContext /*context*/)
             {
-                _allianceRallyPoint = RALLY_POINT_BRIDGE;
+                StopIce();
+                _allianceForcesCharging = true;
+                _allianceRallyPoint = RALLY_POINT_TIRION;
             });
+        }
 
-            _scheduler.Schedule(JainaBridgeDelay + ForcesCrossDelay + ForcesLedgeDelay, TASK_GROUP_BLACK_CITY_SCENE, [this](TaskContext /*context*/)
+        // Jaina leaves whatever she is fighting, and fights nothing until the bridge of ice she is to make is there.
+        // Returns her if she lives.
+        Creature* CallJainaFromFight()
+        {
+            Creature* jaina = GetCreature(DATA_LADY_JAINA_PROUDMOORE);
+            if (!jaina || !jaina->IsAlive())
+                return nullptr;
+
+            jaina->SetReactState(REACT_PASSIVE);
+            jaina->InterruptNonMeleeSpells(false);
+            jaina->CombatStop(true);
+            jaina->GetMotionMaster()->Clear();
+            return jaina;
+        }
+
+        // What Jaina casts as she makes a bridge of ice, until it is there. She does it at the gap, facing it.
+        // When she is not there yet she is put there first. The core only moves her in its next update, and what turns
+        // her before that would show her to clients where she was.
+        void MakeIce(Position const& where, uint32 taskGroup)
+        {
+            Creature* jaina = CallJainaFromFight();
+            if (!jaina)
+                return;
+
+            if (jaina->GetExactDist2d(where) > JainaIceTolerance)
             {
-                PlaceForcesOnTheLedge();
-            });
+                PlaceAt(jaina, where);
+                _scheduler.Schedule(JainaPlacedDelay, taskGroup, [this, where, taskGroup](TaskContext /*context*/)
+                {
+                    MakeIce(where, taskGroup);
+                });
+                return;
+            }
+
+            jaina->SetFacingTo(where.GetOrientation());
+            jaina->CastSpell(jaina, SPELL_SUMMON_ICE, true);
+        }
+
+        // The bridge forms as she ends the spell
+        void EndIceSpell()
+        {
+            if (Creature* jaina = GetCreature(DATA_LADY_JAINA_PROUDMOORE))
+                jaina->RemoveAurasDueToSpell(SPELL_SUMMON_ICE);
+        }
+
+        // She fights again
+        void StopIce()
+        {
+            EndIceSpell();
+            if (Creature* jaina = GetCreature(DATA_LADY_JAINA_PROUDMOORE))
+                jaina->SetReactState(REACT_AGGRESSIVE);
         }
 
         void UpdateTheHighlord(uint32 diff)
         {
-            SendScenarioEventWhenFound(diff, DATA_HIGHLORD_TIRION_FORDRING, TirionFoundDistance, GAME_EVENT_TIRION_FOUND);
-
-            if (_guldanChannelTimer > diff)
+            if (!_tirionFound && IsTimeToCheckPlayers(diff))
             {
-                _guldanChannelTimer -= diff;
-                return;
+                BrokenShoreRallyPoint const& ledge = AllianceRallyPoints[RALLY_POINT_TIRION];
+                for (MapReference const& ref : instance->GetPlayers())
+                {
+                    Player const* player = ref.GetSource();
+                    if (!player || player->IsGameMaster() || !player->IsAlive() || player->GetExactDist2d(ledge.X, ledge.Y) > TirionFoundDistance)
+                        continue;
+
+                    TirionFound();
+                    break;
+                }
             }
 
-            _guldanChannelTimer = GuldanChannelCheckInterval;
-            HoldTirion();
+            UpdateGuldanHoldsTirion(diff);
         }
 
-        // Gul'dan holds Tirion over the pool. They are there once someone is near enough for the map to
-        // have them, which is when this starts.
-        void HoldTirion()
+        void UpdateGuldanHoldsTirion(uint32 diff)
+        {
+            if (_guldanChannelTimer > diff)
+                _guldanChannelTimer -= diff;
+            else if (HoldTirion())
+                _guldanChannelTimer = GuldanChannelInterval;
+        }
+
+        // Gul'dan holds Tirion over the pool until Krosus breathes on him. Returns whether they are there.
+        bool HoldTirion()
         {
             Creature* guldan = GetCreature(DATA_GULDAN);
             Creature* tirion = GetCreature(DATA_HIGHLORD_TIRION_FORDRING);
             if (!guldan || !tirion)
-                return;
+                return false;
 
-            if (!guldan->HasUnitState(UNIT_STATE_CASTING))
-                guldan->CastSpell(tirion, SPELL_GULDAN_CORRUPTION_BEAM, TRIGGERED_FULL_MASK);
+            if (!_tirionFallen && !tirion->HasAura(SPELL_BAD_BREATH_TIRION))
+                guldan->CastSpell(tirion, SPELL_FEL_CHAINS, true);
+
+            return true;
         }
 
-        // Gul'dan lets go of Tirion, who falls into the pool and is gone
-        void DropTirion()
+        // What happens on the ledge before the pool, from when a player gets there
+        void TirionFound()
         {
-            if (Creature* guldan = GetCreature(DATA_GULDAN))
-                guldan->InterruptNonMeleeSpells(false);
+            _tirionFound = true;
 
-            Creature* tirion = GetCreature(DATA_HIGHLORD_TIRION_FORDRING);
-            if (!tirion)
-                return;
-
-            tirion->GetMotionMaster()->MovePoint(0, tirion->GetPositionX(), tirion->GetPositionY(), tirion->GetPositionZ() - TirionFallDistance,
-                false, {}, TirionFallSpeed);
-            tirion->DespawnOrUnsummon(TirionFallTime);
-        }
-
-        // "Kill Krosus." Needs GAME_EVENT_KROSUS_SLAIN, sent from OnUnitDeath.
-        // The stage starts with what is said before the pool: Krosus rises from it and breathes on Tirion,
-        // whom Gul'dan drops into it, and Gul'dan mocks the leaders of both factions and sends Krosus at
-        // them. The lines are Blizzard's and in their order; who says them, and what Krosus does, is from
-        // videos of the retail scenario.
-        // TODO: Krosus's abilities and what is said while he is fought.
-        void StartKrosus()
-        {
-            RaiseForTheAlliance(5);
-
-            TalkLater(1s, TASK_GROUP_TIRION, DATA_KING_VARIAN_WRYNN, SAY_VARIAN_TIRION);
-            TalkLater(3s, TASK_GROUP_TIRION, DATA_LADY_SYLVANAS_WINDRUNNER, SAY_SYLVANAS_YOU_WILL_PAY);
-            TalkLater(6500ms, TASK_GROUP_TIRION, DATA_HIGHLORD_TIRION_FORDRING, SAY_TIRION_STAY_BACK);
-            TalkLater(12500ms, TASK_GROUP_TIRION, DATA_GULDAN, SAY_GULDAN_YOU_FOOL);
+            StartConversation(CONVERSATION_TIRION);
             _scheduler.Schedule(KrosusEmergeDelay, TASK_GROUP_TIRION, [this](TaskContext /*context*/)
             {
                 instance->SpawnGroupSpawn(SPAWN_GROUP_KROSUS, true);
                 if (Creature* krosus = GetCreature(DATA_KROSUS))
                     krosus->CastSpell(krosus, SPELL_KROSUS_EMERGE, true);
             });
-
-            TalkLater(26s, TASK_GROUP_TIRION, DATA_GULDAN, SAY_GULDAN_DESTROY_HIM);
+            TalkLater(GuldanDestroyHimDelay, TASK_GROUP_TIRION, DATA_GULDAN, SAY_GULDAN_DESTROY_HIM);
             _scheduler.Schedule(KrosusBreathDelay, TASK_GROUP_TIRION, [this](TaskContext /*context*/)
             {
-                Creature* krosus = GetCreature(DATA_KROSUS);
-                Creature* tirion = GetCreature(DATA_HIGHLORD_TIRION_FORDRING);
-                if (krosus && tirion)
-                    krosus->CastSpell(tirion, SPELL_FEL_BREATH, false);
+                if (Creature* krosus = GetCreature(DATA_KROSUS))
+                    krosus->CastSpell(krosus, SPELL_BAD_BREATH_KROSUS, true);
+                if (Creature* tirion = GetCreature(DATA_HIGHLORD_TIRION_FORDRING))
+                    tirion->CastSpell(tirion, SPELL_BAD_BREATH_TIRION, true);
             });
-            TalkLater(28s, TASK_GROUP_TIRION, DATA_HIGHLORD_TIRION_FORDRING, SAY_TIRION_THE_LIGHT_WILL);
+            TalkLater(TirionLastWordsDelay, TASK_GROUP_TIRION, DATA_HIGHLORD_TIRION_FORDRING, SAY_TIRION_THE_LIGHT_WILL);
             _scheduler.Schedule(TirionFallDelay, TASK_GROUP_TIRION, [this](TaskContext /*context*/)
             {
                 DropTirion();
             });
-
-            TalkLater(31s, TASK_GROUP_TIRION, DATA_THRALL, SAY_THRALL_FORDRING);
-            TalkLater(32s, TASK_GROUP_TIRION, DATA_LADY_JAINA_PROUDMOORE, SAY_JAINA_NO);
-            TalkLater(34s, TASK_GROUP_TIRION, DATA_GULDAN, SAY_GULDAN_FALL_TO_ASH);
-            TalkLater(43500ms, TASK_GROUP_TIRION, DATA_KING_VARIAN_WRYNN, SAY_VARIAN_NEVER_GIVE_IN);
-            TalkLater(47s, TASK_GROUP_TIRION, DATA_LADY_SYLVANAS_WINDRUNNER, SAY_SYLVANAS_TOGETHER);
-            TalkLater(51500ms, TASK_GROUP_TIRION, DATA_KING_VARIAN_WRYNN, SAY_VARIAN_TOGETHER_FOR_AZEROTH);
-            TalkLater(54s, TASK_GROUP_TIRION, DATA_GULDAN, SAY_GULDAN_DESTROY_THEM);
-            _scheduler.Schedule(KrosusSentDelay, TASK_GROUP_TIRION, [this](TaskContext /*context*/)
+            StartConversationLater(TirionFallsTalkDelay, TASK_GROUP_TIRION, CONVERSATION_TIRION_FALLS);
+            _scheduler.Schedule(TirionGoneDelay, TASK_GROUP_TIRION, [this](TaskContext /*context*/)
             {
                 instance->SpawnGroupDespawn(SPAWN_GROUP_THE_HIGHLORD, true);
             });
+            TalkLater(GuldanDestroyThemDelay, TASK_GROUP_TIRION, DATA_GULDAN, SAY_GULDAN_DESTROY_THEM);
+            _scheduler.Schedule(TirionStageEndDelay, TASK_GROUP_TIRION, [this](TaskContext context)
+            {
+                SendScenarioEvent(GAME_EVENT_TIRION_FOUND);
 
-            TalkLater(KrosusSentDelay + 2s, TASK_GROUP_TIRION, DATA_KROSUS, SAY_KROSUS_YOU_WILL_KNOW_FEAR);
-            _scheduler.Schedule(KrosusSentDelay + KrosusWalkDelay, TASK_GROUP_TIRION, [this](TaskContext context)
+                // There is nobody to send it for while players are away
+                context.Repeat(5s);
+            });
+        }
+
+        // Gul'dan's channel and Krosus's breath have no end of their own, and end as Tirion falls
+        void EndTheHoldOnTirion()
+        {
+            _tirionFallen = true;
+
+            if (Creature* guldan = GetCreature(DATA_GULDAN))
+                guldan->InterruptNonMeleeSpells(true);
+            if (Creature* krosus = GetCreature(DATA_KROSUS))
+                krosus->RemoveAurasDueToSpell(SPELL_BAD_BREATH_KROSUS);
+        }
+
+        // Gul'dan lets go of Tirion, who falls into the pool
+        void DropTirion()
+        {
+            EndTheHoldOnTirion();
+
+            Creature* tirion = GetCreature(DATA_HIGHLORD_TIRION_FORDRING);
+            if (!tirion)
+                return;
+
+            tirion->RemoveAurasDueToSpell(SPELL_FEL_CHAINS);
+            tirion->GetMotionMaster()->MovePoint(0, tirion->GetPositionX(), tirion->GetPositionY(), tirion->GetPositionZ() - TirionFallDistance,
+                false, {}, TirionFallSpeed);
+        }
+
+        // "Kill Krosus." Needs GAME_EVENT_KROSUS_SLAIN, sent from OnUnitDeath.
+        // Krosus speaks and goes to the Alliance's ledge, and Gul'dan walks up to the tomb. The rest is Krosus's own
+        // script's.
+        void StartKrosus()
+        {
+            // What is left of the stage before, which takes a GM skipping it
+            _scheduler.CancelGroup(TASK_GROUP_TIRION);
+            instance->SpawnGroupDespawn(SPAWN_GROUP_THE_HIGHLORD, true);
+            instance->SpawnGroupSpawn(SPAWN_GROUP_KROSUS, true);
+            EndTheHoldOnTirion();
+
+            TalkLater(200ms, TASK_GROUP_TIRION, DATA_KROSUS, SAY_KROSUS_YOU_WILL_KNOW_FEAR);
+            _scheduler.Schedule(GuldanLeavesDelay, TASK_GROUP_TIRION, [this](TaskContext /*context*/)
+            {
+                if (Creature* guldan = GetCreature(DATA_GULDAN))
+                {
+                    guldan->setActive(true);
+                    guldan->GetMotionMaster()->MovePath(PATH_GULDAN, false);
+                }
+            });
+            _scheduler.Schedule(KrosusWalkDelay, TASK_GROUP_TIRION, [this](TaskContext context)
             {
                 // He is not there while nobody is near enough for the map to have him
                 Creature* krosus = GetCreature(DATA_KROSUS);
@@ -1696,7 +1875,6 @@ public:
                     return;
                 }
 
-                // The rest is his own script's
                 if (krosus->IsAlive())
                     krosus->AI()->DoAction(ACTION_KROSUS_ADVANCE);
             });
@@ -1704,19 +1882,20 @@ public:
 
         // "Stop Gul'dan from summoning the Legion." Needs GAME_EVENT_GULDAN_CONFRONTED, which is sent when
         // Gul'dan has said his last. It is the last stage of the scenario.
-        // Varian and Sylvanas talk across the pool, and the Horde's leaders leave for the ridge. Jaina makes
-        // a bridge of ice from the ledge where Krosus was fought to the slope below the height that Gul'dan
-        // stands on; the Alliance crosses it and gathers before him, and Varian and he have their words.
-        // Gul'dan brings two rows of demons before him, which are fought one after the other, and then the
-        // Legion, which is not. The lines are Blizzard's; who says them, and when, is from a video of the
-        // retail scenario, and so is what Gul'dan brings.
-        // TODO: the Horde on the ridge, the cinematic and the return to Stormwind.
+        // Varian and Sylvanas talk across the pool, and the Horde leaves for the ridge. Jaina makes a bridge of ice
+        // from the ledge where Krosus was fought to the slope below the height that Gul'dan stands on; the Alliance
+        // crosses it and gathers before him, and Varian and he have their words. Gul'dan brings two rows of demons
+        // before him, which are fought one after the other, and then the Legion, which is not.
+        // TODO: what the Horde does on the ridge.
         void StartStopGuldan()
         {
-            // Gul'dan stands in another grid than the pool, which nothing has loaded while players are there
-            BrokenShoreRallyPoint const& gather = AllianceRallyPoints[RALLY_POINT_GULDAN];
-            instance->LoadGrid(gather.X, gather.Y);
+            // Gul'dan is on his way here from the pool unless something held him up
+            instance->LoadGrid(GuldanTombPosition.GetPositionX(), GuldanTombPosition.GetPositionY());
+            instance->LoadGrid(GuldanPoolPosition.GetPositionX(), GuldanPoolPosition.GetPositionY());
             instance->SpawnGroupSpawn(SPAWN_GROUP_STOP_GULDAN, true);
+            if (Creature* guldan = GetCreature(DATA_GULDAN))
+                if (guldan->GetExactDist2d(GuldanTombPosition) > GuldanTombDistance)
+                    PlaceAt(guldan, GuldanTombPosition);
 
             // Players who release from here on go to the graveyard before the tomb
             SetEntranceLocation(WORLD_SAFE_LOC_ALLIANCE_TOMB);
@@ -1724,110 +1903,74 @@ public:
             _guldanConfronted = false;
             _varianConfrontWait = 0;
             _guldanFight = GULDAN_FIGHT_NONE;
-            for (GuidVector* demons : { &_guldanFirstRow, &_guldanSecondRow, &_guldansLegion })
-            {
-                for (ObjectGuid const& guid : *demons)
-                    if (Creature* demon = instance->GetCreature(guid))
-                        demon->DespawnOrUnsummon();
 
-                demons->clear();
-            }
-
-            TalkLater(2s, TASK_GROUP_STOP_GULDAN, DATA_KING_VARIAN_WRYNN, SAY_VARIAN_BIGGER_THEY_ARE);
-            TalkLater(5s, TASK_GROUP_STOP_GULDAN, DATA_LADY_SYLVANAS_WINDRUNNER, SAY_SYLVANAS_NO_TIME_TO_GLOAT);
-            TalkLater(11500ms, TASK_GROUP_STOP_GULDAN, DATA_KING_VARIAN_WRYNN, SAY_VARIAN_ACROSS_THE_CHASM);
-            TalkLater(14s, TASK_GROUP_STOP_GULDAN, DATA_LADY_SYLVANAS_WINDRUNNER, SAY_SYLVANAS_TAKE_THE_RIDGE);
-            TalkLater(17500ms, TASK_GROUP_STOP_GULDAN, DATA_KING_VARIAN_WRYNN, SAY_VARIAN_SYLVANAS_THANK_YOU);
-            TalkLater(20s, TASK_GROUP_STOP_GULDAN, DATA_LADY_SYLVANAS_WINDRUNNER, SAY_SYLVANAS_GOOD_LUCK_VARIAN);
-            TalkLater(22s, TASK_GROUP_STOP_GULDAN, DATA_KING_VARIAN_WRYNN, SAY_VARIAN_AND_YOU);
+            StartConversation(CONVERSATION_KROSUS_SLAIN);
             _scheduler.Schedule(HordeLeavesDelay, TASK_GROUP_STOP_GULDAN, [this](TaskContext /*context*/)
             {
                 HordeLeaves();
             });
-
-            _scheduler.Schedule(AcrossTheChasmDelay, TASK_GROUP_STOP_GULDAN, [this](TaskContext context)
+            _scheduler.Schedule(JainaToSecondIceDelay, TASK_GROUP_STOP_GULDAN, [this](TaskContext /*context*/)
             {
-                if (IsLedgeClear())
-                    SendJainaToMakeTheSecondBridge();
-                else
+                _allianceRallyPoint = RALLY_POINT_NONE;
+                if (Creature* jaina = CallJainaFromFight())
+                {
+                    jaina->SetWalk(false);
+                    jaina->GetMotionMaster()->MovePoint(0, JainaSecondIcePosition);
+                }
+            });
+            _scheduler.Schedule(JainaSecondIceDelay, TASK_GROUP_STOP_GULDAN, [this](TaskContext /*context*/)
+            {
+                MakeIce(JainaSecondIcePosition, TASK_GROUP_STOP_GULDAN);
+            });
+            _scheduler.Schedule(SecondBridgeDelay, TASK_GROUP_STOP_GULDAN, [this](TaskContext /*context*/)
+            {
+                EndIceSpell();
+                instance->SpawnGroupSpawn(SPAWN_GROUP_BRIDGE_TO_GULDAN, true);
+            });
+            _scheduler.Schedule(SecondCrossDelay, TASK_GROUP_STOP_GULDAN, [this](TaskContext /*context*/)
+            {
+                StopIce();
+                _allianceForcesCharging = true;
+                _allianceRallyPoint = RALLY_POINT_GULDAN;
+            });
+            _scheduler.Schedule(SecondCrossDelay + 1s, TASK_GROUP_STOP_GULDAN, [this](TaskContext context)
+            {
+                BrokenShoreRallyPoint const& end = GuldanBridgeWay[std::size(GuldanBridgeWay) - 1];
+                Creature const* varian = GetCreature(DATA_KING_VARIAN_WRYNN);
+                if (varian && varian->GetExactDist2d(end.X, end.Y) <= VarianAtTheChasmDistance)
+                    StartConversation(CONVERSATION_ACROSS_THE_CHASM);
+                else if (!_guldanConfronted)
                     context.Repeat(1s);
             });
         }
 
-        // The Horde's leaders run off, away from the pool, and are gone
+        // The Horde's leaders and those with them run from their ledge over a bridge of ice of their own and up to the
+        // ridge, where they stay
         void HordeLeaves()
         {
             Creature* sylvanas = GetCreature(DATA_LADY_SYLVANAS_WINDRUNNER);
             if (!sylvanas)
                 return;
 
-            std::vector<Creature*> leaders = { sylvanas };
-            for (uint32 entry : { NPC_THRALL, NPC_BAINE_BLOODHOOF, NPC_VOLJIN })
-                if (Creature* leader = sylvanas->FindNearestCreature(entry, HordeLeadersDistance))
-                    leaders.push_back(leader);
-
-            for (Creature* leader : leaders)
+            for (auto const& [spawnId, creature] : instance->GetCreatureBySpawnIdStore())
             {
-                leader->SetWalk(false);
-                leader->GetMotionMaster()->MovePoint(0, leader->GetPositionX() - HordeLeaveDistance, leader->GetPositionY(), leader->GetPositionZ());
-            }
+                CreatureData const* data = creature->GetCreatureData();
+                if (!data || data->spawnGroupData->groupId != SPAWN_GROUP_HORDE_LEADERS || creature->HasUnitFlag2(UNIT_FLAG2_FEIGN_DEATH)
+                    || creature->GetExactDist2d(sylvanas) > HordeForcesDistance)
+                    continue;
 
-            _scheduler.Schedule(HordeGoneDelay, [this](TaskContext /*context*/)
-            {
-                instance->SpawnGroupDespawn(SPAWN_GROUP_HORDE_LEADERS, true);
-            });
-        }
-
-        // Whether the demons that Krosus's Fel Storms brought to the ledge before the pool are all dead
-        bool IsLedgeClear()
-        {
-            Creature* jaina = GetCreature(DATA_LADY_JAINA_PROUDMOORE);
-            if (!jaina)
-                return true;
-
-            for (uint32 entry : { NPC_BURNING_TERRORHOUND, NPC_LIVING_FELBLAZE, NPC_BURNING_SENTRY })
-                if (jaina->FindNearestCreature(entry, LedgeDemonDistance))
-                    return false;
-
-            return true;
-        }
-
-        // Jaina runs to where the bridge starts and makes it, as she made the first. The forces stay where
-        // they are until it is there, and cross it then. Where she is not there to make it, which takes a GM
-        // skipping stages, it forms by itself.
-        void SendJainaToMakeTheSecondBridge()
-        {
-            _allianceRallyPoint = RALLY_POINT_NONE;
-
-            Creature* jaina = GetCreature(DATA_LADY_JAINA_PROUDMOORE);
-            if (jaina && jaina->IsAlive() && jaina->GetExactDist2d(JainaSecondBridgePosition) <= JainaSecondBridgeMaxDistance)
-            {
-                jaina->SetWalk(false);
-                jaina->GetMotionMaster()->MovePoint(0, JainaSecondBridgePosition, true, JainaSecondBridgePosition.GetOrientation());
-            }
-
-            _scheduler.Schedule(1s, TASK_GROUP_STOP_GULDAN, [this](TaskContext context)
-            {
-                Creature* jaina = GetCreature(DATA_LADY_JAINA_PROUDMOORE);
-                bool there = jaina && jaina->IsAlive() && jaina->GetExactDist2d(JainaSecondBridgePosition) <= JainaSecondBridgeTolerance;
-                if (!there && jaina && jaina->IsAlive() && jaina->isMoving() && context.GetRepeatCounter() < JainaSecondBridgeChecks)
+                _scheduler.Schedule(randtime(0ms, HordeSetOffSpread), [this, guid = creature->GetGUID()](TaskContext /*context*/)
                 {
-                    context.Repeat(1s);
-                    return;
-                }
+                    Creature* creature = instance->GetCreature(guid);
+                    if (!creature)
+                        return;
 
-                if (there)
-                {
-                    jaina->SetFacingTo(JainaSecondBridgePosition.GetOrientation());
-                    jaina->CastSpell(jaina, SPELL_DUMMY_CONE_OF_COLD, false);
-                }
-
-                instance->SpawnGroupSpawn(SPAWN_GROUP_BRIDGE_TO_GULDAN, true);
-                _scheduler.Schedule(ForcesCrossDelay, TASK_GROUP_STOP_GULDAN, [this](TaskContext /*context*/)
-                {
-                    _allianceRallyPoint = RALLY_POINT_GULDAN;
+                    creature->setActive(true);
+                    creature->SetEmoteState(EMOTE_ONESHOT_NONE);
+                    creature->SetWalk(false);
+                    creature->GetMotionMaster()->MovePath(PATH_HORDE, false);
                 });
-            });
+            }
         }
 
         void UpdateStopGuldan(uint32 diff)
@@ -1880,16 +2023,12 @@ public:
             if (guldan && varian)
                 varian->SetFacingToObject(guldan);
 
-            TalkLater(1s, TASK_GROUP_STOP_GULDAN, DATA_KING_VARIAN_WRYNN, SAY_VARIAN_NOWHERE_TO_RUN);
-            TalkLater(10s, TASK_GROUP_STOP_GULDAN, DATA_GULDAN, SAY_GULDAN_WITNESS_THE_MIGHT);
-            _scheduler.Schedule(GuldanFirstRowsDelay, TASK_GROUP_STOP_GULDAN, [this](TaskContext /*context*/)
-            {
-                SummonGuldansDemons(GuldanFirstRow, _guldanFirstRow);
-                SummonGuldansDemons(GuldanSecondRow, _guldanSecondRow);
-            });
-
-            TalkLater(25s, TASK_GROUP_STOP_GULDAN, DATA_KING_VARIAN_WRYNN, SAY_VARIAN_HOLD_STEADY);
-            _scheduler.Schedule(GuldanChargeDelay, TASK_GROUP_STOP_GULDAN, [this](TaskContext /*context*/)
+            TalkLater(0s, TASK_GROUP_STOP_GULDAN, DATA_KING_VARIAN_WRYNN, SAY_VARIAN_NOWHERE_TO_RUN);
+            TalkLater(GuldanAnswersDelay, TASK_GROUP_STOP_GULDAN, DATA_GULDAN, SAY_GULDAN_WITNESS_THE_MIGHT);
+            SummonGuldansDemonsLater(GuldanFirstRowDelay, SUMMON_GROUP_FIRST_ROW, &_guldanFirstRow);
+            TalkLater(VarianHoldSteadyDelay, TASK_GROUP_STOP_GULDAN, DATA_KING_VARIAN_WRYNN, SAY_VARIAN_HOLD_STEADY);
+            SummonGuldansDemonsLater(GuldanSecondRowDelay, SUMMON_GROUP_SECOND_ROW, &_guldanSecondRow);
+            _scheduler.Schedule(GuldanFirstChargeDelay, TASK_GROUP_STOP_GULDAN, [this](TaskContext /*context*/)
             {
                 SendGuldansDemons(_guldanFirstRow);
                 _guldanFight = GULDAN_FIGHT_FIRST_ROW;
@@ -1897,55 +2036,35 @@ public:
             });
         }
 
-        // A place before Gul'dan, or behind him: so many yards ahead of him and so many to his left
-        Position GetPlaceBeforeGuldan(Creature const* guldan, float ahead, float side) const
+        // Gul'dan brings a group of demons before him. Nothing can fight them, and they fight nothing, until they
+        // are sent. Gul'dan starts on the spell he does it with, which takes him three seconds, before that.
+        void SummonGuldansDemonsLater(Milliseconds delay, BrokenShoreSummonGroups group, GuidVector* guids)
         {
-            float orientation = guldan->GetOrientation();
-            float x = guldan->GetPositionX() + ahead * std::cos(orientation) - side * std::sin(orientation);
-            float y = guldan->GetPositionY() + ahead * std::sin(orientation) + side * std::cos(orientation);
-            return Position(x, y, guldan->GetMapHeight(x, y, guldan->GetPositionZ() + GuldanGroundSearchHeight), orientation);
-        }
-
-        // Gul'dan brings demons before him, in fel fire. Nothing can fight them, and they fight nothing,
-        // until they are sent. The fire is a stand-in: a video of the retail scenario shows a wall of fel
-        // fire along a row that appears; which spell that is is not known.
-        void SummonGuldansDemons(std::span<GuldanDemon const> demons, GuidVector& guids)
-        {
-            Creature* guldan = GetCreature(DATA_GULDAN);
-            if (!guldan)
-                return;
-
-            GuidVector appeared;
-            for (GuldanDemon const& demon : demons)
+            _scheduler.Schedule(delay - 1s, TASK_GROUP_STOP_GULDAN, [this](TaskContext /*context*/)
             {
-                Creature* creature = guldan->SummonCreature(demon.Entry, GetPlaceBeforeGuldan(guldan, demon.Ahead, demon.Side),
-                    TEMPSUMMON_CORPSE_TIMED_DESPAWN, GuldanDemonCorpseTime);
-                if (!creature)
-                    continue;
-
-                creature->SetImmuneToAll(true);
-                creature->SetReactState(REACT_PASSIVE);
-                appeared.push_back(creature->GetGUID());
-            }
-
-            guids.insert(guids.end(), appeared.begin(), appeared.end());
-            _scheduler.Schedule(GuldanDemonAppearDelay, TASK_GROUP_STOP_GULDAN, [this, appeared](TaskContext /*context*/)
+                Creature* guldan = GetCreature(DATA_GULDAN);
+                if (guldan && !guldan->HasUnitState(UNIT_STATE_CASTING))
+                    guldan->CastSpell(GuldanSummonPosition, SPELL_SUMMONING_VISUAL, false);
+            });
+            _scheduler.Schedule(delay, TASK_GROUP_STOP_GULDAN, [this, group, guids](TaskContext /*context*/)
             {
-                for (ObjectGuid const& guid : appeared)
+                std::list<TempSummon*> demons;
+                instance->SummonCreatureGroup(uint8(group), &demons);
+                for (TempSummon* demon : demons)
                 {
-                    Creature* creature = instance->GetCreature(guid);
-                    if (!creature)
-                        continue;
-
-                    creature->CastSpell(creature, SPELL_LEGION_INVASION_SPAWN, true);
-                    creature->SendPlaySpellVisualKit(SPELL_VISUAL_KIT_SPIRE_OF_WOE_FIRE, 0, GuldanDemonFireTime);
+                    demon->SetImmuneToAll(true);
+                    demon->SetReactState(REACT_PASSIVE);
+                    demon->CastSpell(demon, SPELL_PORTAL_SPAWNED_DEMON_VISUAL, true);
+                    if (guids)
+                        guids->push_back(demon->GetGUID());
                 }
             });
         }
 
-        // A row of Gul'dan's demons comes at the Alliance, abreast, and fights whom it meets
+        // A row of Gul'dan's demons comes at the Alliance and fights whom it meets
         void SendGuldansDemons(GuidVector const& guids)
         {
+            Creature const* guldan = GetCreature(DATA_GULDAN);
             for (ObjectGuid const& guid : guids)
             {
                 Creature* demon = instance->GetCreature(guid);
@@ -1956,9 +2075,17 @@ public:
                 demon->SetReactState(REACT_AGGRESSIVE);
                 demon->SetWalk(false);
 
-                float x = demon->GetPositionX() + GuldanRowAdvance * std::cos(demon->GetOrientation());
-                float y = demon->GetPositionY() + GuldanRowAdvance * std::sin(demon->GetOrientation());
-                demon->GetMotionMaster()->MovePoint(0, x, y, demon->GetMapHeight(x, y, demon->GetPositionZ() + GuldanGroundSearchHeight));
+                float x = GuldanRowDestination.GetPositionX();
+                float y = GuldanRowDestination.GetPositionY();
+                if (guldan)
+                {
+                    x += (demon->GetPositionX() - guldan->GetPositionX()) * GuldanRowSpread;
+                    y += (demon->GetPositionY() - guldan->GetPositionY()) * GuldanRowSpread;
+                }
+
+                Position place(x, y, demon->GetMapHeight(x, y, GuldanRowDestination.GetPositionZ() + GuldanGroundSearchHeight));
+                demon->SetHomePosition(place);
+                demon->GetMotionMaster()->MovePoint(0, place);
             }
         }
 
@@ -1990,85 +2117,78 @@ public:
             }
         }
 
-        // Varian and Gul'dan have more words, the first of the Legion appears behind the second row, and
-        // that row comes at the Alliance
+        // Varian, Sylvanas and Gul'dan have more words, the Legion appears behind the second row, that row comes at
+        // the Alliance, and Command Ships come to its help from behind the tomb
         void FirstRowFallen()
         {
             _guldanFight = GULDAN_FIGHT_NONE;
 
-            TalkLater(2s, TASK_GROUP_STOP_GULDAN, DATA_KING_VARIAN_WRYNN, SAY_VARIAN_WE_WILL_NEVER_FALL);
-            TalkLater(15s, TASK_GROUP_STOP_GULDAN, DATA_GULDAN, SAY_GULDAN_LEGION_IS_ENDLESS);
-            _scheduler.Schedule(18s, TASK_GROUP_STOP_GULDAN, [this](TaskContext /*context*/)
-            {
-                SummonGuldansDemons(GuldansLegionFirst, _guldansLegion);
-            });
-
-            _scheduler.Schedule(25s, TASK_GROUP_STOP_GULDAN, [this](TaskContext /*context*/)
+            StartConversation(CONVERSATION_FIRST_ROW_FALLEN);
+            SummonGuldansDemonsLater(GuldanLegionDelay, SUMMON_GROUP_LEGION, nullptr);
+            _scheduler.Schedule(GuldanSecondChargeDelay, TASK_GROUP_STOP_GULDAN, [this](TaskContext /*context*/)
             {
                 SendGuldansDemons(_guldanSecondRow);
                 _guldanFight = GULDAN_FIGHT_SECOND_ROW;
                 _guldanFightTime = 0;
             });
+            _scheduler.Schedule(CommandShipsDelay, TASK_GROUP_STOP_GULDAN, [this](TaskContext /*context*/)
+            {
+                for (Position const& position : FinaleShipPositions)
+                {
+                    instance->LoadGrid(position.GetPositionX(), position.GetPositionY());
+                    if (TempSummon* ship = instance->SummonCreature(NPC_COMMAND_SHIP, position))
+                    {
+                        ship->setActive(true);
+                        ship->CastSpell(ship, SPELL_FINALE_SHIP_VFX, true);
+                        _finaleShips.push_back(ship->GetGUID());
+                    }
+                }
+            });
+            for (Milliseconds delay : { CommandShipsFireDelay, CommandShipsFireAgainDelay })
+            {
+                _scheduler.Schedule(delay, TASK_GROUP_STOP_GULDAN, [this](TaskContext /*context*/)
+                {
+                    for (ObjectGuid const& guid : _finaleShips)
+                        if (Creature* ship = instance->GetCreature(guid))
+                            ship->CastSpell(ship, SPELL_LASER_FROM_SPACE, false);
+                });
+            }
         }
 
-        // Varian speaks once more and the rest of the Legion appears. Three of its lords speak in turn, and
-        // then Gul'dan, which ends the stage and the scenario.
+        // Varian speaks once more, and the lords of the Legion appear in four groups. Three of them speak in turn,
+        // and then Gul'dan, which ends the stage and the scenario.
         void SecondRowFallen()
         {
             _guldanFight = GULDAN_FIGHT_NONE;
 
-            TalkLater(2s, TASK_GROUP_STOP_GULDAN, DATA_KING_VARIAN_WRYNN, SAY_VARIAN_CUT_YOU_DOWN);
-            _scheduler.Schedule(5s, TASK_GROUP_STOP_GULDAN, [this](TaskContext /*context*/)
-            {
-                _guldansFrontLine = _guldansLegion.size();
-                SummonGuldansDemons(GuldansLegionSecond, _guldansLegion);
-            });
-
-            LegionLordTalksLater(9s, NPC_BRUTALLUS);
-            LegionLordTalksLater(16s, NPC_TICHONDRIUS_THE_DARKENER);
-            LegionLordTalksLater(23s, NPC_FEL_COMMANDER_AZGALOR);
-            TalkLater(30s, TASK_GROUP_STOP_GULDAN, DATA_GULDAN, SAY_GULDAN_DO_YOU_SEE_NOW);
-            TalkLater(37s, TASK_GROUP_STOP_GULDAN, DATA_GULDAN, SAY_GULDAN_NOW_YOU_WILL_FALL);
-            _scheduler.Schedule(38500ms, TASK_GROUP_STOP_GULDAN, [this](TaskContext /*context*/)
-            {
-                LegionAdvances();
-            });
-
-            _scheduler.Schedule(41500ms, TASK_GROUP_STOP_GULDAN, [this](TaskContext /*context*/)
+            TalkLater(0s, TASK_GROUP_STOP_GULDAN, DATA_KING_VARIAN_WRYNN, SAY_VARIAN_CUT_YOU_DOWN);
+            SummonGuldansDemonsLater(5500ms, SUMMON_GROUP_LORDS_1, &_guldansLords);
+            LegionLordTalksLater(8100ms, NPC_LORD_JARAXXUS);
+            SummonGuldansDemonsLater(11600ms, SUMMON_GROUP_LORDS_2, &_guldansLords);
+            LegionLordTalksLater(14200ms, NPC_BRUTALLUS);
+            SummonGuldansDemonsLater(17700ms, SUMMON_GROUP_LORDS_3, &_guldansLords);
+            LegionLordTalksLater(20300ms, NPC_TICHONDRIUS_THE_DARKENER);
+            SummonGuldansDemonsLater(23400ms, SUMMON_GROUP_LORDS_4, &_guldansLords);
+            TalkLater(24s, TASK_GROUP_STOP_GULDAN, DATA_GULDAN, SAY_GULDAN_DO_YOU_SEE_NOW);
+            TalkLater(36100ms, TASK_GROUP_STOP_GULDAN, DATA_GULDAN, SAY_GULDAN_NOW_YOU_WILL_FALL);
+            _scheduler.Schedule(42s, TASK_GROUP_STOP_GULDAN, [this](TaskContext context)
             {
                 SendScenarioEvent(GAME_EVENT_GULDAN_CONFRONTED);
+
+                // There is nobody to send it for while players are away
+                context.Repeat(5s);
             });
-        }
-
-        // The front line of the Legion, the Felguard Legionnaires that came last, starts for the Alliance
-        // at a walk
-        void LegionAdvances()
-        {
-            for (std::size_t i = _guldansFrontLine; i < _guldansLegion.size(); ++i)
-            {
-                Creature* demon = instance->GetCreature(_guldansLegion[i]);
-                if (!demon || demon->GetEntry() == NPC_BRUTALLUS)
-                    continue;
-
-                float x = demon->GetPositionX() + LegionAdvanceDistance * std::cos(demon->GetOrientation());
-                float y = demon->GetPositionY() + LegionAdvanceDistance * std::sin(demon->GetOrientation());
-                demon->SetWalk(true);
-                demon->GetMotionMaster()->MovePoint(0, x, y, demon->GetMapHeight(x, y, demon->GetPositionZ() + GuldanGroundSearchHeight));
-            }
         }
 
         void LegionLordTalksLater(Milliseconds delay, uint32 entry)
         {
             _scheduler.Schedule(delay, TASK_GROUP_STOP_GULDAN, [this, entry](TaskContext /*context*/)
             {
-                for (ObjectGuid const& guid : _guldansLegion)
+                for (ObjectGuid const& guid : _guldansLords)
                 {
                     Creature* lord = instance->GetCreature(guid);
-                    if (!lord || lord->GetEntry() != entry)
-                        continue;
-
-                    lord->AI()->Talk(SAY_LEGION_LORD_RETURNS);
-                    return;
+                    if (lord && lord->GetEntry() == entry)
+                        lord->AI()->Talk(SAY_LEGION_LORD_RETURNS);
                 }
             });
         }
@@ -2097,6 +2217,28 @@ public:
         // cinematic, is taken to the gunship as well
         void OnPlayerEnter(Player* player) override
         {
+            // One who comes by another way than the ship has nothing to do with it, and one who gets there after the
+            // others have landed lands at once
+            if (!player->GetTransport())
+            {
+                if (!player->HasAura(SPELL_LANDED_PHASE_UPDATE))
+                    player->CastSpell(player, SPELL_LANDED_PHASE_UPDATE, true);
+                PhasingHandler::OnConditionChange(player);
+                SpawnTheBeach();
+
+                // One who left the game during the cutscene of the landing is in the water where the ship was
+                if (_shipLanded && player->GetPositionX() < LandingPosition.GetPositionX() - LandedDistance)
+                {
+                    _scheduler.Schedule(SeaReturnDelay, [this, guid = player->GetGUID()](TaskContext /*context*/)
+                    {
+                        if (Player* returned = ObjectAccessor::GetPlayer(instance, guid))
+                            returned->CastSpell(returned, SPELL_STAGE_1_PORT, true);
+                    });
+                }
+            }
+            else if (_shipLanded)
+                LandOnTheBeach(player);
+
             if (!_scenarioCompleted)
                 return;
 
@@ -2112,14 +2254,18 @@ public:
         uint32 _checkTimer;
         TaskScheduler _scheduler;
         uint8 _spiresDestroyed;
-        uint8 _forTheAllianceStacks;
         uint8 _allianceRallyPoint;
         uint32 _blackCityPoints;
         bool _allianceForcesCharging;
         bool _commanderArrived;
+        bool _worgenForm = false;
         bool _varianCanBeFound;
+        bool _shipLanded;
+        bool _beachSpawned = false;
+        bool _deckHandIsThere;
         GuidUnorderedSet _playersOnTheHilltop;
         GuidUnorderedSet _playersAtTheCityEdge;
+        bool _forcesAtTheBridge = false;
         uint32 _guldanChannelTimer = 0;
         bool _guldanConfronted = false;
         uint32 _varianConfrontWait = 0;
@@ -2127,11 +2273,16 @@ public:
         uint32 _guldanFightTime = 0;
         GuidVector _guldanFirstRow;
         GuidVector _guldanSecondRow;
-        GuidVector _guldansLegion;
-        std::size_t _guldansFrontLine = 0;
+        GuidVector _guldansLords;
+        GuidVector _finaleShips;
         bool _scenarioCompleted = false;
-        GuidVector _felMeteorStalkers;
-        GuidVector _variansForces;
+        GuidVector _allianceForces;
+        ObjectGuid _painbringer;
+        bool _painbringerSlain;
+        bool _varianFound;
+        bool _findVarianScenePlayed = false;
+        bool _tirionFound = false;
+        bool _tirionFallen = false;
         GuidVector _spireGUIDs;
         std::unordered_set<ObjectGuid::LowType> _fallenSpires;
     };
@@ -2154,15 +2305,24 @@ struct npc_captain_angelica_broken_shore : public ScriptedAI
         if (player->GetQuestStatus(QUEST_THE_BATTLE_FOR_BROKEN_SHORE) != QUEST_STATUS_INCOMPLETE)
             return true;
 
-        // TODO: the ship ride to the Broken Shore; for now players are placed on the beach.
-        player->KilledMonsterCredit(NPC_CAPTAIN_ANGELICA);
-        player->TeleportTo(sWorldSafeLocsStore.AssertEntry(WORLD_SAFE_LOC_ALLIANCE_BEACH));
+        // Players see the ship leave and are then on it at sea (scene_broken_shore_leave_stormwind). The ships that
+        // lie in the harbor are not there meanwhile, as the cutscene has its own, which sail where they lie.
+        player->RemoveAurasDueToSpell(SPELL_LEAVE_FOR_BROKEN_SHORE_SCENE);
+        player->CastSpell(player, SPELL_LEAVE_FOR_BROKEN_SHORE_SCENE, true);
+        PhasingHandler::OnConditionChange(player);
         return true;
     }
 };
 
-// 91704 - Anchoring Crystal
-// Circles the Spire of Woe it is spawned at, at the distance and height it is spawned at, and does nothing
+// 101084 - Captain Angelica, 101086 - First Mate Tidesong
+// On the ship, where the scenario tells them what to do. On the beach they put out fires instead.
+struct npc_broken_shore_ship_crew : public NullCreatureAI
+{
+    npc_broken_shore_ship_crew(Creature* creature) : NullCreatureAI(creature) { }
+};
+
+// 91704, 110618 - Anchoring Crystal
+// Circles the Spire of Woe or the Legion's cannon it is spawned at, at the distance and height it is spawned at, and does nothing
 // else. It floats (CREATURE_STATIC_FLAG_FLOATING), which makes the circle a level one. For a creature on the
 // ground the core looks up the ground under every point of the circle, finds none where that is more than
 // half a yard above the height it is given, and sends the creature down through the beach.
@@ -2180,7 +2340,7 @@ struct npc_broken_shore_anchoring_crystal : public NullCreatureAI
 
         if (!_radius)
         {
-            GameObject* spire = me->FindNearestGameObject(GO_SPIRE_OF_WOE, SpireCrystalDistance);
+            GameObject* spire = me->FindNearestGameObject(me->GetEntry() == NPC_ANCHORING_CRYSTAL ? GO_SPIRE_OF_WOE : GO_LEGION_SIEGE_CANNON, SpireCrystalDistance);
             if (!spire)
                 return;
 
@@ -2197,37 +2357,37 @@ private:
     float _radius;
 };
 
-// 97624 - Spire of Woe
-// The creature at the top of a Spire of Woe, which itself is a gameobject. It fires the spire's beam at the
-// ground under one of those who storm the beach, or towards the landing when none of them is near.
-// TODO: on retail the end of a beam wanders about on the ground and leaves fire there, which burns those
-// who stand in it; here it stays where it is and is for show.
+// 114863 - Spire of Woe
+// The creature at the top of a Spire of Woe, which itself is a gameobject. It fires the spire's beam at a
+// target of its own on the ground, which wanders about before the spire. A retail sniff (12.1.7.71586) has it so.
 struct npc_broken_shore_spire_of_woe : public NullCreatureAI
 {
     npc_broken_shore_spire_of_woe(Creature* creature) : NullCreatureAI(creature) { }
 
     void JustAppeared() override
     {
-        _scheduler.Schedule(randtime(SpireBeamPauseMin, SpireBeamPauseMax), [this](TaskContext context)
-        {
-            GameObject const* spire = GetSpire();
-            if (spire && spire->GetGoState() == GO_STATE_READY)
-                Fire(spire);
+        me->SetDisableGravity(true);
 
-            context.Repeat(SpireBeamAimTime + SpireBeamTime + randtime(SpireBeamPauseMin, SpireBeamPauseMax));
+        _scheduler.Schedule(1s, SpireBeamPeriodMax, [this](TaskContext context)
+        {
+            if (Creature* target = GetBeamTarget())
+                DoCast(target, SPELL_FELSOUL_INFERNO);
+
+            context.Repeat(SpireBeamPeriodMin, SpireBeamPeriodMax);
         });
 
         // A spire that has fallen fires no more
         _scheduler.Schedule(500ms, [this](TaskContext context)
         {
-            GameObject const* spire = GetSpire();
+            GameObject const* spire = me->FindNearestGameObject(GO_SPIRE_OF_WOE, SpireTopDistance);
             if (!spire || spire->GetGoState() == GO_STATE_READY)
             {
                 context.Repeat();
                 return;
             }
 
-            if (Creature* target = ObjectAccessor::GetCreature(*me, _targetGUID))
+            me->InterruptNonMeleeSpells(true);
+            if (Creature* target = GetBeamTarget())
                 target->DespawnOrUnsummon();
 
             me->DespawnOrUnsummon();
@@ -2240,83 +2400,67 @@ struct npc_broken_shore_spire_of_woe : public NullCreatureAI
     }
 
 private:
-    GameObject* GetSpire() const
+    Creature* GetBeamTarget() const
     {
-        return me->FindNearestGameObject(GO_SPIRE_OF_WOE, SpireTopDistance);
-    }
-
-    void Fire(GameObject const* spire)
-    {
-        TempSummon* target = me->SummonCreature(NPC_SPIRE_OF_WOE_BEAM_TARGET, GetGround(spire), TEMPSUMMON_TIMED_DESPAWN, SpireBeamAimTime + SpireBeamTime);
-        if (!target)
-            return;
-
-        _targetGUID = target->GetGUID();
-        _scheduler.Schedule(SpireBeamAimTime, [this](TaskContext /*context*/)
-        {
-            Creature* target = ObjectAccessor::GetCreature(*me, _targetGUID);
-            if (!target)
-                return;
-
-            target->SendPlaySpellVisualKit(SPELL_VISUAL_KIT_SPIRE_OF_WOE_FIRE, 0, uint32(SpireBeamTime.count()));
-            DoCastAOE(SPELL_FEL_BEAM);
-        });
-    }
-
-    // Where the next beam comes down
-    Position GetGround(GameObject const* spire) const
-    {
-        Map::PlayerList const& players = me->GetMap()->GetPlayers();
-        if (!players.empty())
-        {
-            // Those who storm the beach are the players and whoever is on their side
-            std::vector<Unit*> units;
-            Trinity::AnyFriendlyUnitInObjectRangeCheck check(me, players.begin()->GetSource(), SpireTopDistance + SpireBeamDistanceMax);
-            Trinity::UnitListSearcher<Trinity::AnyFriendlyUnitInObjectRangeCheck> searcher(me, units, check);
-            Cell::VisitAllObjects(me, searcher, SpireTopDistance + SpireBeamDistanceMax);
-            std::erase_if(units, [spire](Unit const* unit)
-            {
-                float distance = spire->GetExactDist2d(unit);
-                return distance < SpireBeamDistanceMin || distance > SpireBeamDistanceMax;
-            });
-
-            if (!units.empty())
-                return Trinity::Containers::SelectRandomContainerElement(units)->GetPosition();
-        }
-
-        WorldSafeLocsEntry const* landing = sWorldSafeLocsStore.AssertEntry(WORLD_SAFE_LOC_ALLIANCE_BEACH);
-        float angle = spire->GetAbsoluteAngle(landing->Loc.X, landing->Loc.Y) + frand(-SpireBeamArc / 2.0f, SpireBeamArc / 2.0f);
-        float distance = frand(SpireBeamDistanceMin, SpireBeamDistanceMax);
-        float x = spire->GetPositionX() + distance * std::cos(angle);
-        float y = spire->GetPositionY() + distance * std::sin(angle);
-        return { x, y, me->GetMapHeight(x, y, me->GetPositionZ()) };
+        return me->GetMap()->GetCreatureBySpawnId(me->GetSpawnId() + SpireBeamTargetSpawnOffset);
     }
 
     TaskScheduler _scheduler;
-    ObjectGuid _targetGUID;
 };
 
-// 192664 - Before We're Overrun: Fel Beam
-// The spell takes every creature around its caster that its conditions let through. A Spire of Woe only
-// fires at the target it has summoned, and not at that of the next spire.
-class spell_broken_shore_fel_beam : public SpellScript
+// 183623 - Felsoul Inferno
+// The spell takes everything around the end of the beam. Whom Blizzard has it take is not known; here it is
+// players.
+class spell_broken_shore_felsoul_inferno : public SpellScript
 {
     void FilterTargets(std::list<WorldObject*>& targets)
     {
-        Unit const* caster = GetCaster();
-        if (caster->GetEntry() != NPC_SPIRE_OF_WOE)
-            return;
+        targets.remove_if([](WorldObject const* target) { return !target->IsPlayer(); });
+    }
 
-        targets.remove_if([caster](WorldObject const* target)
+    void Register() override
+    {
+        OnObjectAreaTargetSelect += SpellObjectAreaTargetSelectFn(spell_broken_shore_felsoul_inferno::FilterTargets, EFFECT_0, TARGET_UNIT_DEST_AREA_ENTRY);
+    }
+};
+
+// 182643 - Cannonball
+// What the Alliance's cannons on the beach do where they hit, which is meant for demons
+class spell_broken_shore_cannonball : public SpellScript
+{
+    void FilterTargets(std::list<WorldObject*>& targets)
+    {
+        targets.remove_if([](WorldObject const* target)
         {
-            Creature const* creature = target->ToCreature();
-            return !creature || !creature->IsSummon() || creature->ToTempSummon()->GetSummonerGUID() != caster->GetGUID();
+            switch (target->GetEntry())
+            {
+                case NPC_FELSTALKER_DREADHOUND:
+                case NPC_FELGUARD_LEGIONNAIRE_1:
+                case NPC_FELGUARD_LEGIONNAIRE_2:
+                case NPC_FELGUARD_LEGIONNAIRE_3:
+                    return !target->IsCreature();
+                default:
+                    return true;
+            }
         });
     }
 
     void Register() override
     {
-        OnObjectAreaTargetSelect += SpellObjectAreaTargetSelectFn(spell_broken_shore_fel_beam::FilterTargets, EFFECT_0, TARGET_UNIT_SRC_AREA_ENTRY);
+        OnObjectAreaTargetSelect += SpellObjectAreaTargetSelectFn(spell_broken_shore_cannonball::FilterTargets, EFFECT_ALL, TARGET_UNIT_DEST_AREA_ENTRY);
+    }
+};
+
+// 92074 - Alliance Priest
+// and the dead. They are for show: the priests stand and channel where they do not fight.
+struct npc_broken_shore_scenery : public NullCreatureAI
+{
+    npc_broken_shore_scenery(Creature* creature) : NullCreatureAI(creature) { }
+
+    void JustAppeared() override
+    {
+        if (me->GetEntry() == NPC_ALLIANCE_PRIEST)
+            DoCastSelf(SPELL_HOLY_CHANNELING);
     }
 };
 
@@ -2335,7 +2479,10 @@ struct npc_broken_shore_eredar_chaos_guard : public ScriptedAI
     void UpdateAI(uint32 diff) override
     {
         if (UpdateVictim())
+        {
+            DoSpellAttackIfReady(SPELL_CHAOS_BOLT);
             return;
+        }
 
         if (_shieldTimer > diff)
             _shieldTimer -= diff;
@@ -2360,53 +2507,68 @@ private:
     uint32 _shieldTimer;
 };
 
-// A demon that casts one spell at what it fights, now and then. When it does is a guess.
-struct npc_broken_shore_casting_demon : public ScriptedAI
+// 101103 - Command Ship
+// The one that is spawned fires the Hellfire Cannons at the way to Varian. Those at the end are summoned.
+struct npc_broken_shore_command_ship : public NullCreatureAI
 {
-    npc_broken_shore_casting_demon(Creature* creature, uint32 spell) : ScriptedAI(creature), _spell(spell), _castTimer(0) { }
+    npc_broken_shore_command_ship(Creature* creature) : NullCreatureAI(creature) { }
 
-    void JustEngagedWith(Unit* /*who*/) override
+    void JustAppeared() override
     {
-        _castTimer = urand(4 * IN_MILLISECONDS, 8 * IN_MILLISECONDS);
+        me->SetDisableGravity(true);
+        if (me->IsSummon())
+            return;
+
+        me->setActive(true);
+        DoCastSelf(SPELL_FINALE_SHIP_VFX, true);
+        DoCastSelf(SPELL_HELLFIRE_CANNONS_PERIODIC_1, true);
+        DoCastSelf(SPELL_HELLFIRE_CANNONS_PERIODIC_2, true);
+        DoCastSelf(SPELL_HELLFIRE_CANNONS_PERIODIC_3, true);
+    }
+};
+
+// 55091 - General Purpose Bunny JMF (Look 2 - Flying, Infinite AOI)
+// Where a cannon of the Legion's in the Black City fires from, at the fleet, while its Anchoring Crystals hold it
+struct npc_broken_shore_siege_cannon : public NullCreatureAI
+{
+    npc_broken_shore_siege_cannon(Creature* creature) : NullCreatureAI(creature) { }
+
+    void JustAppeared() override
+    {
+        _scheduler.Schedule(SiegeCannonFirstMin, SiegeCannonPeriodMax, [this](TaskContext context)
+        {
+            if (!me->FindNearestCreature(NPC_ANCHORING_CRYSTAL_CITY, SpireCrystalDistance))
+                return;
+
+            me->CastSpell(SiegeCannonTarget, SPELL_SIEGE_CANNON, true);
+            context.Repeat(SiegeCannonPeriodMin, SiegeCannonPeriodMax);
+        });
     }
 
     void UpdateAI(uint32 diff) override
     {
-        if (!UpdateVictim())
-            return;
-
-        if (_castTimer > diff)
-        {
-            _castTimer -= diff;
-            return;
-        }
-
-        if (me->HasUnitState(UNIT_STATE_CASTING))
-            return;
-
-        DoCastVictim(_spell);
-        _castTimer = urand(12 * IN_MILLISECONDS, 18 * IN_MILLISECONDS);
+        _scheduler.Update(diff);
     }
 
 private:
-    uint32 _spell;
-    uint32 _castTimer;
+    TaskScheduler _scheduler;
 };
 
-// 94190 - Burning Sentry
-// In the Black City, and on the Alliance's ledge with a Fel Storm of Krosus's. That it casts Fel Eruption is
-// from a video of the retail scenario.
-struct npc_broken_shore_burning_sentry : public npc_broken_shore_casting_demon
+// 185595 - Gateway Destruction Visual
+// It would throw back and kill whatever its conditions let through. Whom that is on retail is not known; here it
+// is for show.
+class spell_broken_shore_gateway_destruction : public SpellScript
 {
-    npc_broken_shore_burning_sentry(Creature* creature) : npc_broken_shore_casting_demon(creature, SPELL_FEL_ERUPTION) { }
-};
+    void FilterTargets(std::list<WorldObject*>& targets)
+    {
+        targets.clear();
+    }
 
-// 94189 - Living Felblaze
-// In the Black City, and on the Alliance's ledge with a Fel Storm of Krosus's. That it casts Mass
-// Incineration is from a video of the retail scenario.
-struct npc_broken_shore_living_felblaze : public npc_broken_shore_casting_demon
-{
-    npc_broken_shore_living_felblaze(Creature* creature) : npc_broken_shore_casting_demon(creature, SPELL_MASS_INCINERATION) { }
+    void Register() override
+    {
+        OnObjectAreaTargetSelect += SpellObjectAreaTargetSelectFn(spell_broken_shore_gateway_destruction::FilterTargets, EFFECT_1, TARGET_UNIT_SRC_AREA_ENTRY);
+        OnObjectAreaTargetSelect += SpellObjectAreaTargetSelectFn(spell_broken_shore_gateway_destruction::FilterTargets, EFFECT_2, TARGET_UNIT_SRC_AREA_ENTRY);
+    }
 };
 
 // 240535 - Legion Cage
@@ -2416,17 +2578,26 @@ struct go_broken_shore_legion_cage : public GameObjectAI
 {
     go_broken_shore_legion_cage(GameObject* go) : GameObjectAI(go) { }
 
-    bool OnGossipHello(Player* /*player*/) override
+    bool OnGossipHello(Player* player) override
     {
         std::vector<Creature*> dawnbringers;
-        me->GetCreatureListWithEntryInGrid(dawnbringers, NPC_ARGENT_DAWNBRINGER, LegionCageDistance);
+        me->GetCreatureListWithEntryInGrid(dawnbringers, NPC_ARGENT_DAWNBRINGER_1, LegionCageDistance);
+        if (dawnbringers.empty())
+            me->GetCreatureListWithEntryInGrid(dawnbringers, NPC_ARGENT_DAWNBRINGER_2, LegionCageDistance);
+
         for (Creature* dawnbringer : dawnbringers)
         {
-            // Those that lie dead near the cage at the gate are of the same kind
-            if (!dawnbringer->IsAlive() || dawnbringer->GetStandState() == UNIT_STAND_STATE_DEAD)
+            if (!dawnbringer->IsAlive())
                 continue;
 
             dawnbringer->AI()->DoAction(ACTION_DAWNBRINGER_FREED);
+
+            float angle = me->GetAbsoluteAngle(player);
+            float x = me->GetPositionX() + LegionCageExitDistance * std::cos(angle);
+            float y = me->GetPositionY() + LegionCageExitDistance * std::sin(angle);
+            dawnbringer->SetWalk(false);
+            dawnbringer->GetMotionMaster()->MovePoint(0, x, y, dawnbringer->GetMapHeight(x, y, player->GetPositionZ() + 3.0f), false);
+
             me->SetFlag(GO_FLAG_NOT_SELECTABLE);
             if (InstanceScript* instance = me->GetInstanceScript())
                 instance->SetData(DATA_DAWNBRINGER_FREED, 1);
@@ -2438,13 +2609,11 @@ struct go_broken_shore_legion_cage : public GameObjectAI
     }
 };
 
-// 199036 - Fel Meteor
-// What lands where a stalker above the way to King Varian Wrynn has sent a meteor. The spell takes whatever
-// is around; whom Blizzard has it take is not known, and here it is players, but for those who are watching
-// the stage's cutscene: they may have ridden on towards Varian before it started. Its own 146,249 damage
-// leaves a player at full health standing, while a video of the retail scenario shows a hit to be the end of
-// one, so it costs a player more health than the player has.
-class spell_broken_shore_fel_meteor : public SpellScript
+// 185597 - Hellfire Cannons
+// What a shot of the Command Ship's does where it lands. The spell takes whatever is around; whom Blizzard has it
+// take is not known, and here it is players, but for those who are watching the stage's cutscene: they may have
+// ridden on towards Varian before it started.
+class spell_broken_shore_hellfire_cannons : public SpellScript
 {
     void FilterTargets(std::list<WorldObject*>& targets)
     {
@@ -2455,16 +2624,120 @@ class spell_broken_shore_fel_meteor : public SpellScript
         });
     }
 
-    void HandleDamage(SpellEffIndex /*effIndex*/)
-    {
-        if (Player const* player = GetHitPlayer())
-            SetHitDamage(std::max(GetHitDamage(), int32(player->CountPctFromMaxHealth(FelMeteorDamagePct))));
-    }
-
     void Register() override
     {
-        OnObjectAreaTargetSelect += SpellObjectAreaTargetSelectFn(spell_broken_shore_fel_meteor::FilterTargets, EFFECT_0, TARGET_UNIT_DEST_AREA_ENTRY);
-        OnEffectHitTarget += SpellEffectFn(spell_broken_shore_fel_meteor::HandleDamage, EFFECT_0, SPELL_EFFECT_SCHOOL_DAMAGE);
+        OnObjectAreaTargetSelect += SpellObjectAreaTargetSelectFn(spell_broken_shore_hellfire_cannons::FilterTargets, EFFECT_0, TARGET_UNIT_DEST_AREA_ENTRY);
+    }
+};
+
+// 1335 - Leave for Broken Shore Client Scene
+// The ship leaves Stormwind Harbor. When that is over players are on the ship at sea, however it ends. The core only
+// closes the scene after these hooks.
+class scene_broken_shore_leave_stormwind : public SceneScript
+{
+public:
+    scene_broken_shore_leave_stormwind() : SceneScript("scene_broken_shore_leave_stormwind") { }
+
+    void OnSceneComplete(Player* player, uint32 /*sceneInstanceID*/, SceneTemplate const* /*sceneTemplate*/) override
+    {
+        Land(player);
+    }
+
+    void OnSceneCancel(Player* player, uint32 /*sceneInstanceID*/, SceneTemplate const* /*sceneTemplate*/) override
+    {
+        Land(player);
+    }
+
+private:
+    static void Land(Player* player)
+    {
+        player->RemoveAurasDueToSpell(SPELL_LEAVE_FOR_BROKEN_SHORE_SCENE);
+        PhasingHandler::OnConditionChange(player);
+
+        if (player->GetQuestStatus(QUEST_THE_BATTLE_FOR_BROKEN_SHORE) != QUEST_STATUS_INCOMPLETE)
+            return;
+
+        player->KilledMonsterCredit(NPC_CAPTAIN_ANGELICA);
+        player->RemoveAurasDueToSpell(SPELL_LANDED_PHASE_UPDATE); // from a scenario left before its end
+        player->m_Events.AddEventAtOffset([player]() { BoardTheShip(player); }, BoardingDelay);
+    }
+};
+
+// 14800002 - Broken Shore Scenario - Alliance - Intro
+// The landing. The client's script of it asks for a look at the beach ("farsight"), and once the picture is black for the
+// player to have landed ("phaseupdate") and to be taken there ("port").
+// Its camera flies through the place where the ship comes to rest. A video from 2016 has no ship there, so the phase of the
+// ships is off while the cutscene plays (conditions, 6967), and players, whom that leaves in the water, are not seen.
+class scene_broken_shore_alliance_intro : public SceneScript
+{
+public:
+    scene_broken_shore_alliance_intro() : SceneScript("scene_broken_shore_alliance_intro") { }
+
+    void OnSceneStart(Player* player, uint32 sceneInstanceID, SceneTemplate const* /*sceneTemplate*/) override
+    {
+        player->m_Events.AddEventAtOffset([player, sceneInstanceID]()
+        {
+            if (!player->GetSceneMgr().HasScene(sceneInstanceID))
+                return;
+
+            player->UnsummonPetTemporaryIfAny();
+            player->SetDisplayId(DisplayIdInvisible);
+            PhasingHandler::OnConditionChange(player);
+        }, LandingSceneFadeDelay);
+    }
+
+    void OnSceneTriggerEvent(Player* player, uint32 /*sceneInstanceID*/, SceneTemplate const* /*sceneTemplate*/, std::string const& triggerName) override
+    {
+        if (player->GetMapId() != MAP_BROKEN_SHORE_SCENARIO)
+            return;
+
+        if (triggerName == "farsight")
+            LookFrom(player, LandingPosition);
+        else if (triggerName == "phaseupdate")
+            Arrive(player);
+        else if (triggerName == "port")
+            Land(player);
+    }
+
+    // A cutscene that ends without having asked is over all the same
+    void OnSceneComplete(Player* player, uint32 /*sceneInstanceID*/, SceneTemplate const* /*sceneTemplate*/) override
+    {
+        Land(player);
+    }
+
+    void OnSceneCancel(Player* player, uint32 /*sceneInstanceID*/, SceneTemplate const* /*sceneTemplate*/) override
+    {
+        Land(player);
+    }
+
+private:
+    static void Arrive(Player* player)
+    {
+        if (player->HasAura(SPELL_LANDED_PHASE_UPDATE))
+            return;
+
+        player->CastSpell(player, SPELL_LANDED_PHASE_UPDATE, true);
+        PhasingHandler::OnConditionChange(player);
+    }
+
+    static void Land(Player* player)
+    {
+        player->RemoveDynObject(SPELL_STAGE_2_FAR_SIGHT);
+        if (player->GetDisplayId() == DisplayIdInvisible)
+            player->RestoreDisplayId();
+
+        // This is asked for more than once. Whether the player is still on the ship says nothing, as the client has them
+        // leave it when it goes out of sight.
+        if (player->GetMapId() != MAP_BROKEN_SHORE_SCENARIO || player->IsBeingTeleportedFar())
+            return;
+
+        // Being on the way to somewhere else, such as back to the ship, is no reason not to land
+        Position const& whereabouts = player->IsBeingTeleportedNear() ? player->GetTeleportDest().Location : *player;
+        if (whereabouts.IsInDist(LandingPosition, LandedDistance))
+            return;
+
+        Arrive(player);
+        player->CastSpell(player, SPELL_STAGE_1_PORT, true);
     }
 };
 
@@ -2547,10 +2820,10 @@ private:
 
 // When the cinematic that ends the scenario is over for a player, or the player has skipped it, they are
 // taken out of the scenario to the gunship over Stormwind Harbor
-class player_broken_shore_finale : public PlayerScript
+class player_broken_shore_movies : public PlayerScript
 {
 public:
-    player_broken_shore_finale() : PlayerScript("player_broken_shore_finale") { }
+    player_broken_shore_movies() : PlayerScript("player_broken_shore_movies") { }
 
     void OnMovieComplete(Player* player, uint32 movieId) override
     {
@@ -2562,16 +2835,22 @@ public:
 void AddSC_scenario_broken_shore()
 {
     new instance_broken_shore_scenario();
-    new player_broken_shore_finale();
+    new player_broken_shore_movies();
+    new scene_broken_shore_leave_stormwind();
+    new scene_broken_shore_alliance_intro();
     new scene_broken_shore_alliance_stage_2();
     new scene_broken_shore_alliance_stage_3();
     RegisterCreatureAI(npc_captain_angelica_broken_shore);
+    RegisterCreatureAI(npc_broken_shore_ship_crew);
     RegisterBrokenShoreCreatureAI(npc_broken_shore_anchoring_crystal);
     RegisterBrokenShoreCreatureAI(npc_broken_shore_spire_of_woe);
     RegisterBrokenShoreCreatureAI(npc_broken_shore_eredar_chaos_guard);
-    RegisterBrokenShoreCreatureAI(npc_broken_shore_burning_sentry);
-    RegisterBrokenShoreCreatureAI(npc_broken_shore_living_felblaze);
+    RegisterBrokenShoreCreatureAI(npc_broken_shore_command_ship);
+    RegisterBrokenShoreCreatureAI(npc_broken_shore_siege_cannon);
     RegisterGameObjectAIWithFactory(go_broken_shore_legion_cage, GetBrokenShoreAI);
-    RegisterSpellScript(spell_broken_shore_fel_beam);
-    RegisterSpellScript(spell_broken_shore_fel_meteor);
+    RegisterBrokenShoreCreatureAI(npc_broken_shore_scenery);
+    RegisterSpellScript(spell_broken_shore_felsoul_inferno);
+    RegisterSpellScript(spell_broken_shore_cannonball);
+    RegisterSpellScript(spell_broken_shore_gateway_destruction);
+    RegisterSpellScript(spell_broken_shore_hellfire_cannons);
 }

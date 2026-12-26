@@ -21,39 +21,35 @@
 #include "ScriptedCreature.h"
 #include "broken_shore.h"
 
-// How high above the beach Dread Commander Arganoth comes into sight
-static constexpr float ArganothCrashHeight = 60.0f;
+// Where he flies to before he comes down, and the way he flies over the beach until then (waypoint_path)
+static constexpr Position ArganothAboveTheBeach = { 506.43f, 2075.75f, 30.28f };
+static constexpr Position ArganothOnTheBeach = { 506.43f, 2075.75f, 0.83f };
+static constexpr float ArganothFlightSpeed = 30.0f;
 
 // How much of his health he has left when he says that the master will mend his flesh
-static constexpr int32 ArganothLowHealth = 15;
-
-// How long the burst of fel fire shows where he comes down
-static constexpr uint32 ArganothCrashFireTime = 2 * IN_MILLISECONDS;
+static constexpr int32 ArganothLowHealth = 25;
 
 enum ArganothEvents
 {
     EVENT_FEL_CRACK                     = 1,
-    EVENT_INFERNO,
     EVENT_SUMMON_FELBLAZE_INFERNAL,
-    EVENT_JAINA_WARNS,
-    EVENT_YELL
+    EVENT_INFERNO
 };
 
 enum ArganothPoints
 {
-    POINT_BEACH                         = 1
+    POINT_BEACH                         = 1,
+    POINT_ABOVE_THE_BEACH               = 2
 };
 
 // 90705 - Dread Commander Arganoth
-// "Defeat the Commander". The instance script has him heard before he is seen, crash down on the beach and
-// then stand and fight. From a video of the retail scenario: that he arrives that way, that an infernal comes
-// down some ten yards from him when he yells "INFERNO!", that he says his long piece with 10 to 15% of his
-// health left and his last words as he dies. His abilities are those Wowhead lists for him; when he uses
-// them, and when he says which of his other lines, is a guess.
-// TODO: what he looks like as he comes down; the burst of fel fire where he lands stands in for it.
+// "Defeat the Commander". He flies to and fro over the beach while it is stormed, where nothing reaches him.
+// The instance script has him fly to the middle of it, drop down and then fight. That, when he casts what, and
+// what is said meanwhile is from a retail sniff (12.1.7.71586) of one fight that took 25 seconds, so how often he
+// casts in a longer one is a guess.
 struct npc_broken_shore_dread_commander_arganoth : public ScriptedAI
 {
-    npc_broken_shore_dread_commander_arganoth(Creature* creature) : ScriptedAI(creature), _summons(creature), _saidLowHealthLine(false), _jainaWarned(false) { }
+    npc_broken_shore_dread_commander_arganoth(Creature* creature) : ScriptedAI(creature), _summons(creature), _saidLowHealthLine(false), _saidInferno(false) { }
 
     void JustAppeared() override
     {
@@ -62,26 +58,27 @@ struct npc_broken_shore_dread_commander_arganoth : public ScriptedAI
         if (instance && instance->GetData(DATA_COMMANDER_ARRIVED))
             return;
 
-        me->SetVisible(false);
         me->SetImmuneToAll(true);
         me->SetReactState(REACT_PASSIVE);
+        me->SetDisableGravity(true);
+        me->GetMotionMaster()->MovePath(PATH_ARGANOTH, true, {}, {}, MovementWalkRunSpeedSelectionMode::Default, {}, {}, {}, {}, false);
     }
 
     void DoAction(int32 action) override
     {
         switch (action)
         {
-            case ACTION_ARGANOTH_CRASH_DOWN:
-            {
-                Position sky = me->GetHomePosition();
-                sky.m_positionZ += ArganothCrashHeight;
-                me->NearTeleportTo(sky);
-                me->SetVisible(true);
+            case ACTION_ARGANOTH_FLY_TO_THE_BEACH:
+                me->GetMotionMaster()->Clear();
+                me->GetMotionMaster()->MovePoint(POINT_ABOVE_THE_BEACH, ArganothAboveTheBeach, false, {}, ArganothFlightSpeed);
+                break;
+            case ACTION_ARGANOTH_LAND:
+                me->SetDisableGravity(false);
+                me->SetHomePosition(ArganothOnTheBeach);
+                me->GetMotionMaster()->Clear();
                 me->GetMotionMaster()->MoveFall(POINT_BEACH);
                 break;
-            }
             case ACTION_ARGANOTH_FIGHT:
-                me->SetVisible(true);
                 me->SetImmuneToAll(false);
                 me->SetReactState(REACT_AGGRESSIVE);
                 DoZoneInCombat();
@@ -94,7 +91,7 @@ struct npc_broken_shore_dread_commander_arganoth : public ScriptedAI
     void MovementInform(uint32 type, uint32 id) override
     {
         if (type == EFFECT_MOTION_TYPE && id == POINT_BEACH)
-            me->SendPlaySpellVisualKit(SPELL_VISUAL_KIT_SPIRE_OF_WOE_FIRE, 0, ArganothCrashFireTime);
+            DoCastSelf(SPELL_BIG_BOSS_LAND, true);
     }
 
     void Reset() override
@@ -106,9 +103,8 @@ struct npc_broken_shore_dread_commander_arganoth : public ScriptedAI
 
     void JustEngagedWith(Unit* /*who*/) override
     {
-        _events.ScheduleEvent(EVENT_FEL_CRACK, 8s);
-        _events.ScheduleEvent(EVENT_INFERNO, 15s);
-        _events.ScheduleEvent(EVENT_YELL, 38s);
+        _events.ScheduleEvent(EVENT_FEL_CRACK, 6s);
+        _events.ScheduleEvent(EVENT_SUMMON_FELBLAZE_INFERNAL, 15s);
     }
 
     void JustSummoned(Creature* summon) override
@@ -128,17 +124,12 @@ struct npc_broken_shore_dread_commander_arganoth : public ScriptedAI
             return;
 
         _saidLowHealthLine = true;
-        Talk(SAY_ARGANOTH_LOW_HEALTH);
-
-        // It takes him a quarter of a minute to say, and he says nothing else meanwhile
-        _events.RescheduleEvent(EVENT_INFERNO, 20s);
-        _events.RescheduleEvent(EVENT_YELL, 43s);
+        StartConversation(CONVERSATION_ARGANOTH_LOW_HEALTH);
     }
 
     void JustDied(Unit* /*killer*/) override
     {
         _summons.DespawnAll();
-        Talk(SAY_ARGANOTH_DEATH);
     }
 
     void UpdateAI(uint32 diff) override
@@ -157,31 +148,18 @@ struct npc_broken_shore_dread_commander_arganoth : public ScriptedAI
             {
                 case EVENT_FEL_CRACK:
                     DoCastVictim(SPELL_FEL_CRACK);
-                    _events.Repeat(12s, 16s);
-                    break;
-                // "INFERNO!" is the last word of what he yells
-                case EVENT_INFERNO:
-                    Talk(SAY_ARGANOTH_INFERNO);
-                    _events.ScheduleEvent(EVENT_SUMMON_FELBLAZE_INFERNAL, 3s);
-                    _events.Repeat(45s);
+                    _events.Repeat(16s);
                     break;
                 case EVENT_SUMMON_FELBLAZE_INFERNAL:
                     DoCastSelf(SPELL_SUMMON_FELBLAZE_INFERNAL);
-                    if (!_jainaWarned)
-                    {
-                        _jainaWarned = true;
-                        _events.ScheduleEvent(EVENT_JAINA_WARNS, 3s);
-                    }
-                    break;
-                case EVENT_JAINA_WARNS:
-                    if (InstanceScript* instance = me->GetInstanceScript())
-                        if (Creature* jaina = instance->GetCreature(DATA_LADY_JAINA_PROUDMOORE))
-                            if (jaina->IsAlive())
-                                jaina->AI()->Talk(SAY_JAINA_INFERNALS);
-                    break;
-                case EVENT_YELL:
-                    Talk(SAY_ARGANOTH_IN_THE_FIGHT);
+                    if (!_saidInferno)
+                        _events.ScheduleEvent(EVENT_INFERNO, 1500ms);
                     _events.Repeat(45s);
+                    break;
+                // As the infernal comes down he says so, and Jaina warns of it
+                case EVENT_INFERNO:
+                    _saidInferno = true;
+                    StartConversation(CONVERSATION_ARGANOTH_INFERNO);
                     break;
                 default:
                     break;
@@ -193,10 +171,16 @@ struct npc_broken_shore_dread_commander_arganoth : public ScriptedAI
     }
 
 private:
+    void StartConversation(uint32 conversationId)
+    {
+        if (InstanceScript* instance = me->GetInstanceScript())
+            instance->SetData(DATA_START_CONVERSATION, conversationId);
+    }
+
     EventMap _events;
     SummonList _summons;
     bool _saidLowHealthLine;
-    bool _jainaWarned;
+    bool _saidInferno;
 };
 
 void AddSC_broken_shore_dread_commander()
