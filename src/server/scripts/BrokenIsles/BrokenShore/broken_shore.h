@@ -239,11 +239,12 @@ enum BrokenShoreSpells
     // The cutscene of the ship leaving Stormwind Harbor, for as long as the aura is on a player
     SPELL_LEAVE_FOR_BROKEN_SHORE_SCENE  = 216356,
 
-    // The ride on that ship: the cutscene of the Legion firing at the fleet, and the movie of the landing. The
-    // last also puts "Phase Update" on a player, who does not see the ships from then on.
+    // The ride on that ship: the cutscene of the Legion firing at the fleet. The cutscene of the landing asks for
+    // the other two: a player who has "Phase Update" does not see the ships from then on, and "Stage 1 Port" takes
+    // the player to the ship's wreck on the beach.
     SPELL_CANNONBALLS_SCENE             = 183341,
-    SPELL_LANDING_MOVIE                 = 199357,
     SPELL_LANDED_PHASE_UPDATE           = 217781,
+    SPELL_STAGE_1_PORT                  = 199358,
 
     // The cutscene that plays when the Black City has been razed, for as long as the aura is on a player
     SPELL_STAGE_3_SCENE                 = 181926,
@@ -389,10 +390,16 @@ enum BrokenShoreSpawnIds
     SPAWN_ID_SHIP_DECK_HAND             = 14600713
 };
 
+// scene_template
+enum BrokenShoreScenes
+{
+    // "Broken Shore Scenario - Alliance - Intro", the landing. The ID is made up: no spell of the client's plays it.
+    SCENE_BROKEN_SHORE_ALLIANCE_INTRO   = 14800002
+};
+
 // Movie.db2
 enum BrokenShoreMovies
 {
-    MOVIE_BROKEN_SHORE_ALLIANCE_LANDING = 486, // the ship reaches the beach
     MOVIE_BROKEN_SHORE_ALLIANCE         = 487 // what "Broken Shore Complete" plays
 };
 
