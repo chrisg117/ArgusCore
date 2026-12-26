@@ -30,8 +30,10 @@
 #include "Log.h"
 #include "Map.h"
 #include "MotionMaster.h"
+#include "MoveSplineInit.h"
 #include "ObjectAccessor.h"
 #include "PassiveAI.h"
+#include "PhasingHandler.h"
 #include "Player.h"
 #include "Random.h"
 #include "ScriptedCreature.h"
@@ -41,6 +43,7 @@
 #include "SpellScript.h"
 #include "TaskScheduler.h"
 #include "TemporarySummon.h"
+#include "Transport.h"
 #include "broken_shore.h"
 #include <span>
 
@@ -95,8 +98,38 @@ static constexpr float ChaosGuardAnchorDistance = 6.0f;
 // said so. How long it is, is not known.
 static constexpr Seconds BlackCitySceneTimeout = 120s;
 
-// How long after the cutscene of the ship that leaves Stormwind Harbor the movie of the landing starts
-static constexpr Seconds LandingMovieDelay = 1s;
+// How long after the cutscene of the ship that leaves Stormwind Harbor players are on their way to the ship at sea
+static constexpr Milliseconds BoardingDelay = 200ms;
+
+// Where on that ship they are then
+Position const ShipDeckPosition = { 2.39f, 1.69f, 5.21f, 3.16f };
+
+// The ride. The ship sets sail as the first player gets there. All times are from then on and are from a retail
+// sniff (12.1.7.71586), as is where on the ship its crew goes. It stops off the beach, and a while later the
+// movie of the landing plays.
+static constexpr Milliseconds ShipFirstTalkDelay = 14900ms;
+static constexpr Milliseconds ShipSecondTalkDelay = 25s;
+static constexpr Milliseconds ShipTidesongGoesDelay = 29900ms;
+static constexpr Milliseconds ShipUnderFireDelay = 63900ms;
+static constexpr Milliseconds ShipStopsDelay = 77s;
+static constexpr Milliseconds ShipAngelicaRunsDelay = 85800ms;
+static constexpr Milliseconds ShipLandingDelay = 96700ms;
+
+Position const ShipAngelicaPath[] = { { 0.42f, -0.78f, 5.37f }, { -3.58f, 3.22f, 5.37f }, { -4.06f, 8.44f, 5.10f } };
+Position const ShipAngelicaLastPath[] = { { -6.15f, 2.72f, 5.34f }, { -14.75f, 2.50f, 5.58f } };
+Position const ShipTidesongPath[] = { { -4.23f, -0.37f, 5.47f }, { -9.57f, 8.53f, 5.20f } };
+Position const ShipLorcanPath[] = { { 8.58f, 3.45f, 5.39f }, { 5.38f, 8.16f, 5.03f } };
+
+// A Deck Hand goes back and forth between two places and works a while at each
+Position const ShipDeckHandPathThere[] = { { -12.19f, -1.92f, 5.53f }, { -12.44f, 4.08f, 5.53f }, { -14.80f, 5.68f, 5.50f } };
+Position const ShipDeckHandPathBack[] = { { -12.69f, 2.83f, 5.53f }, { -13.44f, -2.92f, 5.78f }, { -15.08f, -4.03f, 5.55f } };
+static constexpr Milliseconds ShipDeckHandWalkTime = 5s;
+static constexpr Milliseconds ShipDeckHandPeriodMin = 15800ms;
+static constexpr Milliseconds ShipDeckHandPeriodMax = 19400ms;
+
+// Players who have landed have reached the Broken Shore when one of them leaves the wreck for the beach, which
+// is east of this
+static constexpr float ShipwreckEndX = 460.0f;
 
 // How long after that cutscene has started the leaders and the forces are at the edge of the city, a moment before it
 // asks for the player to be taken there. From a retail sniff (12.1.7.71586).
@@ -342,9 +375,24 @@ static constexpr float SpireTopDistance = 40.0f;
 // Where players are taken when the Black City has been razed: the edge of the city, facing the gap to the crevasse
 Position const BlackCityRazedPosition = { 1408.14f, 2159.62f, 21.48f, 4.92f };
 
+// Takes a player to the deck of the Alliance's ship at sea
+static void BoardTheShip(Player* player)
+{
+    player->TeleportTo({ .Location = WorldLocation(MAP_BROKEN_SHORE_SCENARIO, ShipDeckPosition),
+        .TransportGuid = ObjectGuid::Create<HighGuid::Transport>(SPAWN_ID_ALLIANCE_BATTLESHIP) });
+}
+
+// Starts the movie of the landing. When it is over for a player, they are taken to the beach (player_broken_shore_movies).
+static void LandOnTheBeach(Player* player)
+{
+    player->CastSpell(player, SPELL_LANDING_MOVIE, true);
+    PhasingHandler::OnConditionChange(player);
+}
+
 // The scheduled tasks that can be called off
 enum BrokenShoreTaskGroups
 {
+    TASK_GROUP_SHIP                     = 14, // the ride to the Broken Shore
     TASK_GROUP_BEACH                    = 1, // what the leaders say and do on the beach
     TASK_GROUP_CRYSTALS                 = 2, // what they make of the Anchoring Crystals, which is late once a spire has fallen
     TASK_GROUP_COMMANDER                = 4, // how Dread Commander Arganoth arrives
@@ -370,7 +418,7 @@ public:
         instance_broken_shore_scenario_InstanceMapScript(InstanceMap* map) : InstanceScript(map), _currentStep(nullptr), _checkTimer(0),
             _spiresDestroyed(0), _allianceRallyPoint(RALLY_POINT_NONE), _blackCityPoints(0),
             _allianceForcesCharging(false), _commanderArrived(false),
-            _varianCanBeFound(false)
+            _varianCanBeFound(false), _shipLanded(false), _deckHandIsThere(false)
         {
             SetHeaders(DataHeader);
             LoadObjectData(creatureData, nullptr);
@@ -595,6 +643,14 @@ public:
 
             switch (go->GetEntry())
             {
+                case GO_ALLIANCE_BATTLESHIP:
+                    if (Transport* ship = dynamic_cast<Transport*>(go))
+                        StartTheRide(ship);
+                    break;
+                case GO_HORDE_BATTLESHIP:
+                    if (Transport* ship = dynamic_cast<Transport*>(go))
+                        StopOffTheBeach(ship);
+                    break;
                 // A fallen spire that is loaded again, as happens when players leave the scenario and come
                 // back, would stand
                 case GO_SPIRE_OF_WOE:
@@ -947,11 +1003,147 @@ public:
         // TODO: the faction ship and its arrival; players currently land straight on the beach.
         void StartTheBrokenShore() { }
 
-        // Until there is a ship to arrive on, a player being on the map counts as having arrived
+        // Players who fall off the ship are put back on it. Once one who has landed leaves the wreck for the beach the
+        // stage is over.
         void UpdateTheBrokenShore(uint32 diff)
         {
-            if (IsTimeToCheckPlayers(diff))
+            if (!IsTimeToCheckPlayers(diff))
+                return;
+
+            bool arrived = false;
+            instance->DoOnPlayers([&arrived](Player* player)
+            {
+                if (player->HasAura(SPELL_LANDED_PHASE_UPDATE))
+                    arrived = arrived || (player->IsAlive() && player->GetPositionX() > ShipwreckEndX);
+                else if (!player->GetTransport() && player->IsInWater() && !player->IsBeingTeleported())
+                    BoardTheShip(player);
+            });
+
+            if (arrived)
                 SendScenarioEvent(GAME_EVENT_ARRIVED_AT_BROKEN_SHORE);
+        }
+
+        // A ship sails on to the end of its path, on the beach, unless it is told to stop where it can before
+        void StopOffTheBeach(Transport* ship)
+        {
+            ship->EnableMovement(false);
+
+            _scheduler.Schedule(ShipStopsDelay, TASK_GROUP_SHIP, [this, guid = ship->GetGUID()](TaskContext /*context*/)
+            {
+                // The core only shows a ship as stopped where its path has it wait, and here it does not
+                if (Transport* stopped = instance->GetTransport(guid))
+                {
+                    stopped->SetGoState(GO_STATE_READY);
+                    stopped->SetDynamicFlag(GO_DYNFLAG_LO_STOPPED);
+                }
+            });
+        }
+
+        // What happens on the Alliance's ship
+        void StartTheRide(Transport* ship)
+        {
+            StopOffTheBeach(ship);
+
+            _scheduler.Schedule(ShipFirstTalkDelay, TASK_GROUP_SHIP, [this](TaskContext /*context*/)
+            {
+                StartShipConversation(CONVERSATION_SHIP_1);
+            });
+
+            _scheduler.Schedule(ShipSecondTalkDelay, TASK_GROUP_SHIP, [this](TaskContext /*context*/)
+            {
+                StartShipConversation(CONVERSATION_SHIP_2);
+                MoveOnShip(SPAWN_ID_SHIP_CAPTAIN_ANGELICA, ShipAngelicaPath, true);
+                SetShipCrewEmote(SPAWN_ID_SHIP_FIRST_MATE_TIDESONG, EMOTE_ONESHOT_NONE);
+            });
+
+            _scheduler.Schedule(ShipTidesongGoesDelay, TASK_GROUP_SHIP, [this](TaskContext /*context*/)
+            {
+                MoveOnShip(SPAWN_ID_SHIP_FIRST_MATE_TIDESONG, ShipTidesongPath, true);
+            });
+
+            _scheduler.Schedule(ShipUnderFireDelay, TASK_GROUP_SHIP, [this](TaskContext /*context*/)
+            {
+                StartShipConversation(CONVERSATION_SHIP_3);
+                DoOnRiders([](Player* player) { player->CastSpell(player, SPELL_CANNONBALLS_SCENE, true); });
+                MoveOnShip(SPAWN_ID_SHIP_LORCAN_FLINTEDGE, ShipLorcanPath, false);
+                SetShipCrewEmote(SPAWN_ID_SHIP_CAPTAIN_ANGELICA, EMOTE_STATE_READY1H);
+                SetShipCrewEmote(SPAWN_ID_SHIP_FIRST_MATE_TIDESONG, EMOTE_STATE_READY1H);
+            });
+
+            _scheduler.Schedule(ShipAngelicaRunsDelay, TASK_GROUP_SHIP, [this](TaskContext /*context*/)
+            {
+                MoveOnShip(SPAWN_ID_SHIP_CAPTAIN_ANGELICA, ShipAngelicaLastPath, false);
+            });
+
+            _scheduler.Schedule(ShipLandingDelay, TASK_GROUP_SHIP, [this](TaskContext /*context*/)
+            {
+                _shipLanded = true;
+                _scheduler.CancelGroup(TASK_GROUP_SHIP);
+                DoOnRiders([](Player* player) { LandOnTheBeach(player); });
+            });
+
+            _scheduler.Schedule(1s, TASK_GROUP_SHIP, [this](TaskContext context)
+            {
+                if (_deckHandIsThere)
+                    MoveOnShip(SPAWN_ID_SHIP_DECK_HAND, ShipDeckHandPathBack, true);
+                else
+                    MoveOnShip(SPAWN_ID_SHIP_DECK_HAND, ShipDeckHandPathThere, true);
+
+                _deckHandIsThere = !_deckHandIsThere;
+                SetShipCrewEmote(SPAWN_ID_SHIP_DECK_HAND, EMOTE_ONESHOT_NONE);
+
+                context.Schedule(ShipDeckHandWalkTime, TASK_GROUP_SHIP, [this](TaskContext /*context*/)
+                {
+                    SetShipCrewEmote(SPAWN_ID_SHIP_DECK_HAND, EMOTE_STATE_USE_STANDING);
+                });
+
+                context.Repeat(ShipDeckHandPeriodMin, ShipDeckHandPeriodMax);
+            });
+        }
+
+        // The players who have not landed yet
+        template<typename Do>
+        void DoOnRiders(Do&& action)
+        {
+            instance->DoOnPlayers([&action](Player* player)
+            {
+                if (!player->HasAura(SPELL_LANDED_PHASE_UPDATE))
+                    action(player);
+            });
+        }
+
+        void StartShipConversation(uint32 conversationId)
+        {
+            DoOnRiders([conversationId](Player* player)
+            {
+                Conversation::CreateConversation(conversationId, player, *player, player->GetGUID());
+            });
+        }
+
+        void SetShipCrewEmote(ObjectGuid::LowType spawnId, Emote emote)
+        {
+            if (Creature* creature = instance->GetCreatureBySpawnId(spawnId))
+                creature->SetEmoteState(emote);
+        }
+
+        // Has one of the crew go somewhere on the ship. The path is relative to the ship, which sails meanwhile.
+        void MoveOnShip(ObjectGuid::LowType spawnId, std::span<Position const> path, bool walk)
+        {
+            Creature* creature = instance->GetCreatureBySpawnId(spawnId);
+            if (!creature || !creature->GetTransport())
+                return;
+
+            creature->GetMotionMaster()->LaunchMoveSpline([creature, path, walk](Movement::MoveSplineInit& init)
+            {
+                Movement::PointsArray points;
+                points.emplace_back(creature->GetTransOffsetX(), creature->GetTransOffsetY(), creature->GetTransOffsetZ());
+                for (Position const& point : path)
+                    points.emplace_back(point.GetPositionX(), point.GetPositionY(), point.GetPositionZ());
+
+                init.DisableTransportPathTransformations();
+                init.MovebyPath(points);
+                init.SetWalk(walk);
+            });
         }
 
         // "Destroy all demons and structures on the beach." Needs 33 GAME_EVENT_BEACH_DEMON_SLAIN,
@@ -2005,6 +2197,17 @@ public:
         // cinematic, is taken to the gunship as well
         void OnPlayerEnter(Player* player) override
         {
+            // One who comes by another way than the ship has nothing to do with it, and one who gets there after the
+            // others have landed lands at once
+            if (!player->GetTransport())
+            {
+                if (!player->HasAura(SPELL_LANDED_PHASE_UPDATE))
+                    player->CastSpell(player, SPELL_LANDED_PHASE_UPDATE, true);
+                PhasingHandler::OnConditionChange(player);
+            }
+            else if (_shipLanded)
+                LandOnTheBeach(player);
+
             if (!_scenarioCompleted)
                 return;
 
@@ -2026,6 +2229,8 @@ public:
         bool _commanderArrived;
         bool _worgenForm = false;
         bool _varianCanBeFound;
+        bool _shipLanded;
+        bool _deckHandIsThere;
         GuidUnorderedSet _playersOnTheHilltop;
         GuidUnorderedSet _playersAtTheCityEdge;
         bool _forcesAtTheBridge = false;
@@ -2066,12 +2271,20 @@ struct npc_captain_angelica_broken_shore : public ScriptedAI
         if (player->GetQuestStatus(QUEST_THE_BATTLE_FOR_BROKEN_SHORE) != QUEST_STATUS_INCOMPLETE)
             return true;
 
-        // TODO: the ship ride to the Broken Shore. For now players see the ship leave and the movie that ends the
-        // ride (scene_broken_shore_leave_stormwind), and are then on the beach.
+        // Players see the ship leave and are then on it at sea (scene_broken_shore_leave_stormwind). The ships that
+        // lie in the harbor are not there meanwhile, as the cutscene has its own, which sail where they lie.
         player->RemoveAurasDueToSpell(SPELL_LEAVE_FOR_BROKEN_SHORE_SCENE);
         player->CastSpell(player, SPELL_LEAVE_FOR_BROKEN_SHORE_SCENE, true);
+        PhasingHandler::OnConditionChange(player);
         return true;
     }
+};
+
+// 101084 - Captain Angelica, 101086 - First Mate Tidesong
+// On the ship, where the scenario tells them what to do. On the beach they put out fires instead.
+struct npc_broken_shore_ship_crew : public NullCreatureAI
+{
+    npc_broken_shore_ship_crew(Creature* creature) : NullCreatureAI(creature) { }
 };
 
 // 91704, 110618 - Anchoring Crystal
@@ -2384,8 +2597,8 @@ class spell_broken_shore_hellfire_cannons : public SpellScript
 };
 
 // 1335 - Leave for Broken Shore Client Scene
-// The ship leaves Stormwind Harbor. When that is over the movie of the landing plays, however it ends. The core
-// only closes the scene after these hooks, and on retail it is closed well before the movie starts.
+// The ship leaves Stormwind Harbor. When that is over players are on the ship at sea, however it ends. The core only
+// closes the scene after these hooks.
 class scene_broken_shore_leave_stormwind : public SceneScript
 {
 public:
@@ -2405,11 +2618,14 @@ private:
     static void Land(Player* player)
     {
         player->RemoveAurasDueToSpell(SPELL_LEAVE_FOR_BROKEN_SHORE_SCENE);
-        player->m_Events.AddEventAtOffset([player]()
-        {
-            if (player->GetQuestStatus(QUEST_THE_BATTLE_FOR_BROKEN_SHORE) == QUEST_STATUS_INCOMPLETE)
-                player->SendMovieStart(MOVIE_BROKEN_SHORE_ALLIANCE_LANDING);
-        }, LandingMovieDelay);
+        PhasingHandler::OnConditionChange(player);
+
+        if (player->GetQuestStatus(QUEST_THE_BATTLE_FOR_BROKEN_SHORE) != QUEST_STATUS_INCOMPLETE)
+            return;
+
+        player->KilledMonsterCredit(NPC_CAPTAIN_ANGELICA);
+        player->RemoveAurasDueToSpell(SPELL_LANDED_PHASE_UPDATE); // from a scenario left before its end
+        player->m_Events.AddEventAtOffset([player]() { BoardTheShip(player); }, BoardingDelay);
     }
 };
 
@@ -2502,11 +2718,8 @@ public:
         if (movieId == MOVIE_BROKEN_SHORE_ALLIANCE && player->GetMapId() == MAP_BROKEN_SHORE_SCENARIO)
             TakeToTheGunship(player);
 
-        if (movieId == MOVIE_BROKEN_SHORE_ALLIANCE_LANDING && player->GetQuestStatus(QUEST_THE_BATTLE_FOR_BROKEN_SHORE) == QUEST_STATUS_INCOMPLETE)
-        {
-            player->KilledMonsterCredit(NPC_CAPTAIN_ANGELICA);
+        if (movieId == MOVIE_BROKEN_SHORE_ALLIANCE_LANDING && player->GetMapId() == MAP_BROKEN_SHORE_SCENARIO)
             player->TeleportTo(WorldLocation(MAP_BROKEN_SHORE_SCENARIO, LandingPosition));
-        }
     }
 };
 
@@ -2518,6 +2731,7 @@ void AddSC_scenario_broken_shore()
     new scene_broken_shore_alliance_stage_2();
     new scene_broken_shore_alliance_stage_3();
     RegisterCreatureAI(npc_captain_angelica_broken_shore);
+    RegisterCreatureAI(npc_broken_shore_ship_crew);
     RegisterBrokenShoreCreatureAI(npc_broken_shore_anchoring_crystal);
     RegisterBrokenShoreCreatureAI(npc_broken_shore_spire_of_woe);
     RegisterBrokenShoreCreatureAI(npc_broken_shore_eredar_chaos_guard);
