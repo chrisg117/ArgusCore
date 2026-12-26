@@ -230,10 +230,7 @@ void Transport::Update(uint32 diff)
 
         // a stop without a delay is never seen as a pause of the path, it is only where a requested stop holds the transport
         if (_requestStopTimestamp && GetGoState() != GO_STATE_READY && (justStopped || _pathProgress == *_requestStopTimestamp))
-        {
-            SetGoState(GO_STATE_READY);
-            SetDynamicFlag(GO_DYNFLAG_LO_STOPPED);
-        }
+            ShowStoppedAt(*newPosition);
 
         if (legIndex != _currentPathLeg)
         {
@@ -599,17 +596,26 @@ void Transport::EnableMovement(bool enabled)
 
         // already there, as before it has ever moved: players who see it from now on have to see it stopped
         if (_pathProgress == *_requestStopTimestamp)
-        {
-            SetGoState(GO_STATE_READY);
-            SetDynamicFlag(GO_DYNFLAG_LO_STOPPED);
-        }
+            ShowStoppedAt(GetPosition());
     }
     else
     {
         _requestStopTimestamp.reset();
         SetGoState(GO_STATE_ACTIVE);
         RemoveDynamicFlag(GO_DYNFLAG_LO_STOPPED);
+        RelocateStationaryPosition(0.0f, 0.0f, 0.0f, 0.0f);
+        SetLocalRotation(0.0f, 0.0f, 0.0f, 1.0f);
     }
+}
+
+void Transport::ShowStoppedAt(Position const& pos)
+{
+    SetGoState(GO_STATE_READY);
+    SetDynamicFlag(GO_DYNFLAG_LO_STOPPED);
+
+    // Clients work out where a moving transport is from its path, but a stopped one is where its create packet says
+    RelocateStationaryPosition(pos);
+    SetLocalRotationAngles(pos.GetOrientation(), 0.0f, 0.0f);
 }
 
 bool Transport::TeleportTransport(uint32 oldMapId, uint32 newMapId, float x, float y, float z, float o)
