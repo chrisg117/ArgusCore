@@ -104,11 +104,10 @@ static constexpr Milliseconds BoardingDelay = 200ms;
 // Where on that ship they are then
 Position const ShipDeckPosition = { 2.39f, 1.69f, 5.21f, 3.16f };
 
-// The ride. The ship lies still until a moment after the first player gets there, so that their clients have it and
-// them on it before it moves. The other times are from when it sets sail. They are from a retail sniff
-// (12.1.7.71586), as is where on the ship its crew goes. It stops off the beach, and a while later the movie of the
-// landing plays.
-static constexpr Milliseconds ShipSetsSailDelay = 3s;
+// The ride. The ship sets sail as the first player gets there: on retail it first lies still for three seconds, but
+// this client shows a ship that waits where its path begins at its next stop instead. The times are from when it sets
+// sail. They are from a retail sniff (12.1.7.71586), as is where on the ship its crew goes. It stops off the beach,
+// and a while later the movie of the landing plays.
 static constexpr Milliseconds ShipFirstTalkDelay = 6500ms;
 static constexpr Milliseconds ShipSecondTalkDelay = 16600ms;
 static constexpr Milliseconds ShipTidesongGoesDelay = 21500ms;
@@ -419,7 +418,7 @@ public:
         instance_broken_shore_scenario_InstanceMapScript(InstanceMap* map) : InstanceScript(map), _currentStep(nullptr), _checkTimer(0),
             _spiresDestroyed(0), _allianceRallyPoint(RALLY_POINT_NONE), _blackCityPoints(0),
             _allianceForcesCharging(false), _commanderArrived(false),
-            _varianCanBeFound(false), _shipSails(false), _shipLanded(false), _deckHandIsThere(false)
+            _varianCanBeFound(false), _shipLanded(false), _deckHandIsThere(false)
         {
             SetHeaders(DataHeader);
             LoadObjectData(creatureData, nullptr);
@@ -646,11 +645,12 @@ public:
             {
                 case GO_ALLIANCE_BATTLESHIP:
                 case GO_HORDE_BATTLESHIP:
+                    // It sails on to the end of its path, on the beach, unless it is told to stop where it can next,
+                    // which is off the beach
                     if (Transport* ship = dynamic_cast<Transport*>(go))
-                    {
                         ship->EnableMovement(false);
-                        _shipGUIDs.push_back(ship->GetGUID());
-                    }
+                    if (go->GetEntry() == GO_ALLIANCE_BATTLESHIP)
+                        StartTheRide();
                     break;
                 // A fallen spire that is loaded again, as happens when players leave the scenario and come
                 // back, would stand
@@ -1024,25 +1024,9 @@ public:
                 SendScenarioEvent(GAME_EVENT_ARRIVED_AT_BROKEN_SHORE);
         }
 
-        void EnableShipMovement(bool enable)
+        // What happens on the Alliance's ship
+        void StartTheRide()
         {
-            for (ObjectGuid const& guid : _shipGUIDs)
-                if (Transport* ship = instance->GetTransport(guid))
-                    ship->EnableMovement(enable);
-        }
-
-        // Both ships sail, and this is what happens on the Alliance's
-        void SetSail()
-        {
-            EnableShipMovement(true);
-
-            // They sail on to the end of their paths, on the beach, unless they are told on the way to stop where
-            // they can next, which is off the beach
-            _scheduler.Schedule(1s, TASK_GROUP_SHIP, [this](TaskContext /*context*/)
-            {
-                EnableShipMovement(false);
-            });
-
             _scheduler.Schedule(ShipFirstTalkDelay, TASK_GROUP_SHIP, [this](TaskContext /*context*/)
             {
                 StartShipConversation(CONVERSATION_SHIP_1);
@@ -2212,14 +2196,6 @@ public:
             }
             else if (_shipLanded)
                 LandOnTheBeach(player);
-            else if (!_shipSails)
-            {
-                _shipSails = true;
-                _scheduler.Schedule(ShipSetsSailDelay, TASK_GROUP_SHIP, [this](TaskContext /*context*/)
-                {
-                    SetSail();
-                });
-            }
 
             if (!_scenarioCompleted)
                 return;
@@ -2242,8 +2218,6 @@ public:
         bool _commanderArrived;
         bool _worgenForm = false;
         bool _varianCanBeFound;
-        GuidVector _shipGUIDs;
-        bool _shipSails;
         bool _shipLanded;
         bool _deckHandIsThere;
         GuidUnorderedSet _playersOnTheHilltop;
