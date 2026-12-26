@@ -596,13 +596,6 @@ void Transport::EnableMovement(bool enabled)
     if (!enabled)
     {
         _requestStopTimestamp = (_pathProgress / GetTransportPeriod()) * GetTransportPeriod() + _transportInfo->GetNextPauseWaypointTimestamp(_pathProgress % GetTransportPeriod());
-
-        // already there, as before it has ever moved: players who see it from now on have to see it stopped
-        if (_pathProgress == *_requestStopTimestamp)
-        {
-            SetGoState(GO_STATE_READY);
-            SetDynamicFlag(GO_DYNFLAG_LO_STOPPED);
-        }
     }
     else
     {
