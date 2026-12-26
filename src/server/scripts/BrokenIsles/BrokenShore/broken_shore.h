@@ -185,6 +185,10 @@ enum BrokenShoreCreatureIds
 
 enum BrokenShoreGameObjectIds
 {
+    // The Broken Shore: the ships that bring both sides to the beach
+    GO_ALLIANCE_BATTLESHIP              = 251513,
+    GO_HORDE_BATTLESHIP                 = 254124,
+
     // Storm the Beach. Which of the templates of that name Blizzard spawns is not known
     GO_SPIRE_OF_WOE                     = 240194,
 
@@ -234,6 +238,12 @@ enum BrokenShoreSpells
 
     // The cutscene of the ship leaving Stormwind Harbor, for as long as the aura is on a player
     SPELL_LEAVE_FOR_BROKEN_SHORE_SCENE  = 216356,
+
+    // The ride on that ship: the cutscene of the Legion firing at the fleet, and the movie of the landing. The
+    // last also puts "Phase Update" on a player, who does not see the ships from then on.
+    SPELL_CANNONBALLS_SCENE             = 183341,
+    SPELL_LANDING_MOVIE                 = 199357,
+    SPELL_LANDED_PHASE_UPDATE           = 217781,
 
     // The cutscene that plays when the Black City has been razed, for as long as the aura is on a player
     SPELL_STAGE_3_SCENE                 = 181926,
@@ -312,6 +322,11 @@ enum BrokenShoreSpells
 // What the leaders and their enemies say to each other. The lines and who speaks them are in the database.
 enum BrokenShoreConversations
 {
+    // The Broken Shore, on the ship
+    CONVERSATION_SHIP_1                 = 923,
+    CONVERSATION_SHIP_2                 = 924,
+    CONVERSATION_SHIP_3                 = 925,
+
     // Storm the Beach
     CONVERSATION_CHARGE                 = 951,
     CONVERSATION_CRYSTALS               = 949,
@@ -363,7 +378,15 @@ enum BrokenShoreDisplays
 // Spawn IDs
 enum BrokenShoreSpawnIds
 {
-    SPAWN_ID_LEGION_GATEWAY             = 14600409
+    SPAWN_ID_LEGION_GATEWAY             = 14600409,
+
+    // The Alliance's ship, in the transports table, where an id has to fit in 20 bits, and those of its crew who do
+    // something during the ride
+    SPAWN_ID_ALLIANCE_BATTLESHIP        = 1460,
+    SPAWN_ID_SHIP_CAPTAIN_ANGELICA      = 14600710,
+    SPAWN_ID_SHIP_FIRST_MATE_TIDESONG   = 14600711,
+    SPAWN_ID_SHIP_LORCAN_FLINTEDGE      = 14600712,
+    SPAWN_ID_SHIP_DECK_HAND             = 14600713
 };
 
 // Movie.db2
