@@ -33,6 +33,7 @@
 #include "Player.h"
 #include "ScenarioMgr.h"
 #include "ScriptMgr.h"
+#include "TransportMgr.h"
 #include "World.h"
 #include "WorldStateMgr.h"
 
@@ -118,6 +119,7 @@ InstanceMap* MapManager::CreateInstance(uint32 mapId, uint32 instanceId, Instanc
         map->TrySetOwningGroup(group);
 
     map->CreateInstanceData();
+    sTransportMgr->CreateTransportsForMap(map);
     map->SetInstanceScenario(sScenarioMgr->CreateInstanceScenarioForTeam(map, team));
     map->InitSpawnGroupState();
     map->LoadMapWideGameObjects();

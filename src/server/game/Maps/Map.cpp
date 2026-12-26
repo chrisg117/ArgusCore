@@ -160,7 +160,9 @@ i_scriptLock(false), _respawnTimes(std::make_unique<RespawnListContainer>()), _r
 
     _poolData = sPoolMgr->InitPoolsForMap(this);
 
-    sTransportMgr->CreateTransportsForMap(this);
+    // An instance is not complete yet and gets its transports later, see MapManager::CreateInstance
+    if (!IsDungeon())
+        sTransportMgr->CreateTransportsForMap(this);
 
     m_terrain->LoadMMapInstance(GetId(), GetInstanceId());
 
