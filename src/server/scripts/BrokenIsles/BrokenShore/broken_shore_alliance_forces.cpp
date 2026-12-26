@@ -89,6 +89,10 @@ static constexpr float BridgeJoinDistance = 70.0f;
 // How near to where Varian fights those stay put who are there when the others come
 static constexpr float CampDistance = 25.0f;
 
+// How near to its post there a fighter counts as back at it, and the way to the demons' portal from there
+static constexpr float PostTolerance = 0.5f;
+static constexpr float CampFacing = 5.737f;
+
 // How often a fighter that is not fighting looks for what to do next
 static constexpr uint32 FighterThinkInterval = 1 * IN_MILLISECONDS;
 
@@ -282,7 +286,7 @@ struct npc_broken_shore_alliance_soldier : public ScriptedAI
             return;
 
         // They stand ready where they are until the charge has them run or fight
-        if (me->GetEmoteState() != EMOTE_ONESHOT_NONE && IsCharging() && (me->isMoving() || me->GetVictim()))
+        if (me->GetEmoteState() != EMOTE_ONESHOT_NONE && IsCharging() && (me->GetVictim() || (me->isMoving() && !HoldsTheCamp())))
             me->SetEmoteState(EMOTE_ONESHOT_NONE);
 
         if (UpdateVictim())
@@ -323,13 +327,20 @@ struct npc_broken_shore_alliance_soldier : public ScriptedAI
             if (me->GetExactDist2d(place) > SpireStandTolerance && me->GetMotionMaster()->GetCurrentMovementGeneratorType() != POINT_MOTION_TYPE)
                 me->GetMotionMaster()->MovePoint(POINT_SPIRE, place, true, place.GetAbsoluteAngle(spire));
         }
+        else if (HoldsTheCamp())
+            ReturnToPost();
         else if (BrokenShoreRallyPoint const* rally = GetRallyPoint())
         {
             Position place = GetNextPlaceTo(*rally);
             if (me->GetExactDist2d(place) > SpireStandTolerance && me->GetMotionMaster()->GetCurrentMovementGeneratorType() != POINT_MOTION_TYPE)
             {
+                // Those who join Varian look the way his forces do, at the demons' portal
+                Optional<float> facing;
+                if (rally == &AllianceRallyPoints[RALLY_POINT_VARIAN] && place.GetExactDist2d(rally->X, rally->Y) <= CampDistance)
+                    facing = CampFacing;
+
                 me->SetWalk(false);
-                me->GetMotionMaster()->MovePoint(POINT_RALLY, place);
+                me->GetMotionMaster()->MovePoint(POINT_RALLY, place, true, facing);
             }
         }
     }
@@ -415,6 +426,36 @@ private:
     {
         InstanceScript const* instance = me->GetInstanceScript();
         return instance && instance->GetData(DATA_ALLIANCE_FORCES_CHARGING);
+    }
+
+    // Whether the fighter is one of those who hold out with Varian before the demons' portal, and still does
+    bool HoldsTheCamp() const
+    {
+        InstanceScript const* instance = me->GetInstanceScript();
+        if (!instance || instance->GetData(DATA_ALLIANCE_RALLY_POINT) != RALLY_POINT_VARIAN)
+            return false;
+
+        BrokenShoreRallyPoint const& camp = AllianceRallyPoints[RALLY_POINT_VARIAN];
+        return me->GetHomePosition().GetExactDist2d(camp.X, camp.Y) <= CampDistance;
+    }
+
+    // Between the demons that come out of the portal those who hold the camp go back to where they stood, look at the
+    // portal again and stand ready. From a retail sniff (12.1.7.71586).
+    void ReturnToPost()
+    {
+        if (CreatureAddon const* addon = me->GetCreatureAddon())
+            if (me->GetEmoteState() != Emote(addon->emote))
+                me->SetEmoteState(Emote(addon->emote));
+
+        if (me->GetMotionMaster()->GetCurrentMovementGeneratorType() == POINT_MOTION_TYPE)
+            return;
+
+        Position const& post = me->GetHomePosition();
+        if (me->GetExactDist2d(post) > PostTolerance)
+        {
+            me->SetWalk(false);
+            me->GetMotionMaster()->MovePoint(POINT_RALLY, post, true, post.GetOrientation());
+        }
     }
 
     // Dread Commander Arganoth, once he can be fought
