@@ -1062,6 +1062,7 @@ public:
             {
                 _shipLanded = true;
                 _scheduler.CancelGroup(TASK_GROUP_SHIP);
+                SpawnTheBeach();
                 DoOnRiders([](Player* player) { LandOnTheBeach(player); });
             });
 
@@ -1129,6 +1130,22 @@ public:
             });
         }
 
+        // The wreck that players land on, and all who are on the beach. They are there before the stage begins: on retail
+        // (12.1.7.71586) they come as the movie of the landing starts, so that players have a deck to land on.
+        void SpawnTheBeach()
+        {
+            if (_beachSpawned)
+                return;
+
+            _beachSpawned = true;
+            instance->SpawnGroupSpawn(SPAWN_GROUP_SPIRES_OF_WOE, true);
+            instance->SpawnGroupSpawn(SPAWN_GROUP_STORM_THE_BEACH, true);
+            instance->SpawnGroupSpawn(SPAWN_GROUP_BEACH_SCENERY, true);
+            instance->SpawnGroupSpawn(SPAWN_GROUP_ALLIANCE_LEADERS, true);
+            instance->SpawnGroupSpawn(SPAWN_GROUP_ALLIANCE_LANDING_FORCE, true);
+            instance->SpawnGroupSpawn(SPAWN_GROUP_DEFEAT_THE_COMMANDER, true);
+        }
+
         // "Destroy all demons and structures on the beach." Needs 33 GAME_EVENT_BEACH_DEMON_SLAIN,
         // 3 GAME_EVENT_FEL_LORD_SLAIN and 3 GAME_EVENT_SPIRE_OF_WOE_DESTROYED, sent from OnUnitDeath.
         // Jaina and Genn greet the players and then charge the spires with the forces they landed with, as the
@@ -1136,12 +1153,7 @@ public:
         // place of the reinforcements that should keep arriving.
         void StartStormTheBeach()
         {
-            instance->SpawnGroupSpawn(SPAWN_GROUP_SPIRES_OF_WOE, true);
-            instance->SpawnGroupSpawn(SPAWN_GROUP_STORM_THE_BEACH, true);
-            instance->SpawnGroupSpawn(SPAWN_GROUP_BEACH_SCENERY, true);
-            instance->SpawnGroupSpawn(SPAWN_GROUP_ALLIANCE_LEADERS, true);
-            instance->SpawnGroupSpawn(SPAWN_GROUP_ALLIANCE_LANDING_FORCE, true);
-            instance->SpawnGroupSpawn(SPAWN_GROUP_DEFEAT_THE_COMMANDER, true);
+            SpawnTheBeach();
 
             TalkLater(2600ms, TASK_GROUP_BEACH, DATA_LADY_JAINA_PROUDMOORE, SAY_JAINA_REINFORCEMENTS);
             TalkLater(6300ms, TASK_GROUP_BEACH, DATA_GENN_GREYMANE, SAY_GENN_JUST_IN_TIME);
@@ -2193,6 +2205,7 @@ public:
                 if (!player->HasAura(SPELL_LANDED_PHASE_UPDATE))
                     player->CastSpell(player, SPELL_LANDED_PHASE_UPDATE, true);
                 PhasingHandler::OnConditionChange(player);
+                SpawnTheBeach();
             }
             else if (_shipLanded)
                 LandOnTheBeach(player);
@@ -2219,6 +2232,7 @@ public:
         bool _worgenForm = false;
         bool _varianCanBeFound;
         bool _shipLanded;
+        bool _beachSpawned = false;
         bool _deckHandIsThere;
         GuidUnorderedSet _playersOnTheHilltop;
         GuidUnorderedSet _playersAtTheCityEdge;
