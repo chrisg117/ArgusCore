@@ -113,8 +113,6 @@ class TC_GAME_API Transport final : public GameObject, public TransportBase
         void UpdatePassengerPositions(PassengerSet const& passengers);
 
         TransportTemplate const* _transportInfo;
-        void ShowStoppedAt(Position const& pos);
-
         TransportMovementState _movementState;
         std::unique_ptr<boost::dynamic_bitset<uint8>> _eventsToTrigger;
         size_t _currentPathLeg;
