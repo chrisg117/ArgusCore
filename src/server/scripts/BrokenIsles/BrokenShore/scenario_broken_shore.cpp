@@ -105,6 +105,10 @@ static constexpr Seconds FarSightTimeout = 120s;
 static constexpr Milliseconds LandingSceneFadeDelay = 900ms;
 static constexpr uint32 DisplayIdInvisible = 11686;
 static constexpr float LandedDistance = 30.0f;
+
+// How long after a player has come back into the scenario out at sea they are taken to the wreck
+static constexpr Seconds SeaReturnDelay = 2s;
+
 static constexpr uint32 LandingScenePackageId = 1531;
 
 // How long after the cutscene of the ship that leaves Stormwind Harbor players are on their way to the ship at sea
@@ -2227,6 +2231,16 @@ public:
                     player->CastSpell(player, SPELL_LANDED_PHASE_UPDATE, true);
                 PhasingHandler::OnConditionChange(player);
                 SpawnTheBeach();
+
+                // One who left the game during the cutscene of the landing is in the water where the ship was
+                if (_shipLanded && player->GetPositionX() < LandingPosition.GetPositionX() - LandedDistance)
+                {
+                    _scheduler.Schedule(SeaReturnDelay, [this, guid = player->GetGUID()](TaskContext /*context*/)
+                    {
+                        if (Player* returned = ObjectAccessor::GetPlayer(instance, guid))
+                            returned->CastSpell(returned, SPELL_STAGE_1_PORT, true);
+                    });
+                }
             }
             else if (_shipLanded)
                 LandOnTheBeach(player);
