@@ -70,6 +70,7 @@ static constexpr Milliseconds LeadersSetOffDelay = 22s;
 static constexpr Milliseconds HellfireCannonsDelay = 2s;
 static constexpr Milliseconds HilltopTalkDelay = 5s;
 static constexpr Milliseconds LeadersGoOnDelay = 9s;
+static constexpr Milliseconds PainbringerFirstDelay = 10500ms;
 
 // Where players are when the ship has landed: on its wreck, at the south end of the beach
 Position const LandingPosition = { 441.2f, 2023.75f, 4.44f, 0.46f };
@@ -1087,11 +1088,6 @@ public:
                 player->CastSpell(player, SPELL_STAGE_2_SCENE, true);
             });
 
-            _scheduler.Schedule(0s, TASK_GROUP_PAINBRINGERS, [this](TaskContext context)
-            {
-                context.Repeat(UpdatePainbringers());
-            });
-
             _scheduler.Schedule(FindVarianSceneTimeout, TASK_GROUP_FIND_VARIAN, [this](TaskContext /*context*/)
             {
                 instance->DoOnPlayers([this](Player* player)
@@ -1122,6 +1118,12 @@ public:
                     instance->SpawnGroupSpawn(SPAWN_GROUP_COMMAND_SHIP, true);
                 });
                 StartConversationLater(HilltopTalkDelay, TASK_GROUP_FIND_VARIAN, CONVERSATION_ON_THE_HILLTOP);
+
+                // Not while the cutscene plays: it shows Varian at his post, which he would leave to fight them
+                _scheduler.Schedule(PainbringerFirstDelay, TASK_GROUP_PAINBRINGERS, [this](TaskContext context)
+                {
+                    context.Repeat(UpdatePainbringers());
+                });
                 _scheduler.Schedule(LeadersGoOnDelay, TASK_GROUP_FIND_VARIAN, [this](TaskContext /*context*/)
                 {
                     _allianceRallyPoint = RALLY_POINT_VARIAN;
