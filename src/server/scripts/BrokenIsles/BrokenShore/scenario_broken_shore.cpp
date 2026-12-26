@@ -101,6 +101,11 @@ static constexpr Seconds BlackCitySceneTimeout = 120s;
 // The longest that a player sees from where a cutscene is. The end of the cutscene ends it.
 static constexpr Seconds FarSightTimeout = 120s;
 
+// The cutscene of the landing starts by fading to black, and then its camera flies past where the players are
+static constexpr Milliseconds LandingSceneFadeDelay = 900ms;
+static constexpr uint32 DisplayIdInvisible = 11686;
+static constexpr float LandedDistance = 30.0f;
+
 // How long after the cutscene of the ship that leaves Stormwind Harbor players are on their way to the ship at sea
 static constexpr Milliseconds BoardingDelay = 200ms;
 
@@ -2644,10 +2649,25 @@ private:
 // 14800002 - Broken Shore Scenario - Alliance - Intro
 // The landing. The client's script of it asks for a look at the beach ("farsight"), and once the picture is black for the
 // player to have landed ("phaseupdate") and to be taken there ("port").
+// Its camera flies through the place where the ship comes to rest. A video from 2016 has no ship there, so the phase of the
+// ships is off while the cutscene plays (conditions, 6967), and players, whom that leaves in the water, are not seen.
 class scene_broken_shore_alliance_intro : public SceneScript
 {
 public:
     scene_broken_shore_alliance_intro() : SceneScript("scene_broken_shore_alliance_intro") { }
+
+    void OnSceneStart(Player* player, uint32 sceneInstanceID, SceneTemplate const* /*sceneTemplate*/) override
+    {
+        player->m_Events.AddEventAtOffset([player, sceneInstanceID]()
+        {
+            if (!player->GetSceneMgr().HasScene(sceneInstanceID))
+                return;
+
+            player->UnsummonPetTemporaryIfAny();
+            player->SetDisplayId(DisplayIdInvisible);
+            PhasingHandler::OnConditionChange(player);
+        }, LandingSceneFadeDelay);
+    }
 
     void OnSceneTriggerEvent(Player* player, uint32 /*sceneInstanceID*/, SceneTemplate const* /*sceneTemplate*/, std::string const& triggerName) override
     {
@@ -2686,9 +2706,12 @@ private:
     static void Land(Player* player)
     {
         player->RemoveDynObject(SPELL_STAGE_2_FAR_SIGHT);
+        if (player->GetDisplayId() == DisplayIdInvisible)
+            player->RestoreDisplayId();
 
-        // One who is no longer on the ship has been taken to the beach
-        if (player->GetMapId() != MAP_BROKEN_SHORE_SCENARIO || !player->GetTransport() || player->IsBeingTeleported())
+        // This is asked for more than once. Whether the player is still on the ship says nothing, as the client has them
+        // leave it when it goes out of sight.
+        if (player->GetMapId() != MAP_BROKEN_SHORE_SCENARIO || player->IsBeingTeleported() || player->IsWithinDist3d(LandingPosition, LandedDistance))
             return;
 
         Arrive(player);
