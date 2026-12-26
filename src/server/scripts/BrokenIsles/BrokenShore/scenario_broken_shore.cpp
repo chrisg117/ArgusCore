@@ -1349,7 +1349,7 @@ public:
         // cutscene. It is not cast, as it would look at Varian's camp and end before this cutscene does.
         static void LookFromTheCityEdge(Player* player)
         {
-            SpellInfo const* farSight = sSpellMgr->GetSpellInfo(SPELL_STAGE_2_FAR_SIGHT);
+            SpellInfo const* farSight = sSpellMgr->GetSpellInfo(SPELL_STAGE_2_FAR_SIGHT, DIFFICULTY_NONE);
             if (!farSight || !player->IsInWorld())
                 return;
 
