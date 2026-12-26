@@ -281,6 +281,10 @@ struct npc_broken_shore_alliance_soldier : public ScriptedAI
         if (me->HasReactState(REACT_PASSIVE))
             return;
 
+        // They stand ready where they are until the charge has them run or fight
+        if (me->GetEmoteState() != EMOTE_ONESHOT_NONE && IsCharging() && (me->isMoving() || me->GetVictim()))
+            me->SetEmoteState(EMOTE_ONESHOT_NONE);
+
         if (UpdateVictim())
         {
             UpdateFight();
@@ -299,10 +303,6 @@ struct npc_broken_shore_alliance_soldier : public ScriptedAI
 
         if (!IsCharging())
             return;
-
-        // They stand ready where they landed until then
-        if (me->GetEmoteState() != EMOTE_ONESHOT_NONE)
-            me->SetEmoteState(EMOTE_ONESHOT_NONE);
 
         // Once the demons' commander is on the beach they all go for him
         if (Unit* commander = FindCommander())
