@@ -21,10 +21,10 @@ DELETE FROM `phase_area` WHERE `AreaId`=7534 AND `PhaseId`=6967;
 INSERT INTO `phase_area` (`AreaId`, `PhaseId`, `Comment`) VALUES
 (7534, 6967, 'Broken Shore Scenario - Ships at Sea');
 
-DELETE FROM `transports` WHERE `guid` IN (1460001, 1460002) OR `entry` IN (251513, 254124);
+DELETE FROM `transports` WHERE `guid` IN (1460, 1461) OR `entry` IN (251513, 254124);
 INSERT INTO `transports` (`guid`, `entry`, `name`, `phaseUseFlags`, `phaseid`, `phasegroup`, `ScriptName`) VALUES
-(1460001, 251513, 'Broken Shore Scenario (Alliance Battleship)', 0, 6967, 0, ''),
-(1460002, 254124, 'Broken Shore Scenario (Horde Battleship)', 0, 6967, 0, '');
+(1460, 251513, 'Broken Shore Scenario (Alliance Battleship)', 0, 6967, 0, ''),
+(1461, 254124, 'Broken Shore Scenario (Horde Battleship)', 0, 6967, 0, '');
 
 -- The crew. Map 1628 is the deck of the Alliance's ship.
 DELETE FROM `creature` WHERE `guid` BETWEEN 14600710 AND 14600718;

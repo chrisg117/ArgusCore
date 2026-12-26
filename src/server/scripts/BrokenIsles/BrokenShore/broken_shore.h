@@ -380,8 +380,9 @@ enum BrokenShoreSpawnIds
 {
     SPAWN_ID_LEGION_GATEWAY             = 14600409,
 
-    // The Alliance's ship, in the transports table, and those of its crew who do something during the ride
-    SPAWN_ID_ALLIANCE_BATTLESHIP        = 1460001,
+    // The Alliance's ship, in the transports table, where an id has to fit in 20 bits, and those of its crew who do
+    // something during the ride
+    SPAWN_ID_ALLIANCE_BATTLESHIP        = 1460,
     SPAWN_ID_SHIP_CAPTAIN_ANGELICA      = 14600710,
     SPAWN_ID_SHIP_FIRST_MATE_TIDESONG   = 14600711,
     SPAWN_ID_SHIP_LORCAN_FLINTEDGE      = 14600712,
