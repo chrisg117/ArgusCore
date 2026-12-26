@@ -114,7 +114,7 @@ uint32 TransportTemplate::GetNextPauseWaypointTimestamp(uint32 time) const
 
     auto segmentItr = leg->Segments.begin();
     for (; segmentItr != std::prev(leg->Segments.end()); ++segmentItr)
-        if (time < segmentItr->SegmentEndArrivalTimestamp + segmentItr->Delay)
+        if (time <= segmentItr->SegmentEndArrivalTimestamp + segmentItr->Delay)
             break;
 
     return segmentItr->SegmentEndArrivalTimestamp + segmentItr->Delay;
