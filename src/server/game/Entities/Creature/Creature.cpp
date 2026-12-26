@@ -3041,6 +3041,7 @@ void Creature::UpdateMovementCapabilities()
     else if (ground > INVALID_HEIGHT
              && G3D::fuzzyLt(GetPositionZ(), ground - GROUND_HEIGHT_TOLERANCE)
              && !IsFlying() && !IsHovering() && !IsInWater()
+             && !GetTransport() // the deck it stands on moves, and it moves along
              && movespline->Finalized())
     {
         // Creature clipped below terrain; snap it back to ground level
