@@ -227,13 +227,11 @@ void Transport::Update(uint32 diff)
         bool justStopped = _movementState == TransportMovementState::Moving && moveState != TransportMovementState::Moving;
         _movementState = moveState;
 
-        if (justStopped)
+        // a stop without a delay is never seen as a pause of the path, it is only where a requested stop holds the transport
+        if (_requestStopTimestamp && GetGoState() != GO_STATE_READY && (justStopped || _pathProgress == *_requestStopTimestamp))
         {
-            if (_requestStopTimestamp && GetGoState() != GO_STATE_READY)
-            {
-                SetGoState(GO_STATE_READY);
-                SetDynamicFlag(GO_DYNFLAG_LO_STOPPED);
-            }
+            SetGoState(GO_STATE_READY);
+            SetDynamicFlag(GO_DYNFLAG_LO_STOPPED);
         }
 
         if (legIndex != _currentPathLeg)
@@ -596,7 +594,14 @@ void Transport::EnableMovement(bool enabled)
 
     if (!enabled)
     {
-        _requestStopTimestamp = (_pathProgress / GetTransportPeriod()) * GetTransportPeriod() + _transportInfo->GetNextPauseWaypointTimestamp(_pathProgress);
+        _requestStopTimestamp = (_pathProgress / GetTransportPeriod()) * GetTransportPeriod() + _transportInfo->GetNextPauseWaypointTimestamp(_pathProgress % GetTransportPeriod());
+
+        // already there, as before it has ever moved: players who see it from now on have to see it stopped
+        if (_pathProgress == *_requestStopTimestamp)
+        {
+            SetGoState(GO_STATE_READY);
+            SetDynamicFlag(GO_DYNFLAG_LO_STOPPED);
+        }
     }
     else
     {
