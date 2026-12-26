@@ -48,9 +48,14 @@ uint32 SceneMgr::PlaySceneByTemplate(SceneTemplate const* sceneTemplate, Positio
     if (!entry)
         return 0;
 
-    // By default, take player position
+    // By default, take player position, which is the one on the transport for a player who is on one
     if (!position)
-        position = GetPlayer();
+    {
+        if (!GetPlayer()->GetVehicle() && !GetPlayer()->GetTransGUID().IsEmpty())
+            position = &GetPlayer()->m_movementInfo.transport.pos;
+        else
+            position = GetPlayer();
+    }
 
     uint32 sceneInstanceID = GetNewStandaloneSceneInstanceID();
 
