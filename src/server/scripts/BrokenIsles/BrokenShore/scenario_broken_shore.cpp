@@ -2711,7 +2711,7 @@ private:
 
         // This is asked for more than once. Whether the player is still on the ship says nothing, as the client has them
         // leave it when it goes out of sight.
-        if (player->GetMapId() != MAP_BROKEN_SHORE_SCENARIO || player->IsBeingTeleported() || player->IsWithinDist3d(LandingPosition, LandedDistance))
+        if (player->GetMapId() != MAP_BROKEN_SHORE_SCENARIO || player->IsBeingTeleported() || player->IsWithinDist3d(&LandingPosition, LandedDistance))
             return;
 
         Arrive(player);
