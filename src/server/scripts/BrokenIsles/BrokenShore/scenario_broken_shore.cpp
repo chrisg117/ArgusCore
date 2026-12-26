@@ -98,6 +98,9 @@ static constexpr float ChaosGuardAnchorDistance = 6.0f;
 // said so. How long it is, is not known.
 static constexpr Seconds BlackCitySceneTimeout = 120s;
 
+// The longest that a player sees from where a cutscene is. The end of the cutscene ends it.
+static constexpr Seconds FarSightTimeout = 120s;
+
 // How long after the cutscene of the ship that leaves Stormwind Harbor players are on their way to the ship at sea
 static constexpr Milliseconds BoardingDelay = 200ms;
 
@@ -107,7 +110,7 @@ Position const ShipDeckPosition = { 2.39f, 1.69f, 5.21f, 3.16f };
 // The ride. The ship sets sail as the first player gets there: on retail it first lies still for three seconds, but
 // this client shows a ship that waits where its path begins at its next stop instead. The times are from when it sets
 // sail. They are from a retail sniff (12.1.7.71586), as is where on the ship its crew goes. It stops off the beach,
-// and a while later the movie of the landing plays.
+// and a while later the cutscene of the landing plays.
 static constexpr Milliseconds ShipFirstTalkDelay = 6500ms;
 static constexpr Milliseconds ShipSecondTalkDelay = 16600ms;
 static constexpr Milliseconds ShipTidesongGoesDelay = 21500ms;
@@ -382,11 +385,39 @@ static void BoardTheShip(Player* player)
         .TransportGuid = ObjectGuid::Create<HighGuid::Transport>(SPAWN_ID_ALLIANCE_BATTLESHIP) });
 }
 
-// Starts the movie of the landing. When it is over for a player, they are taken to the beach (player_broken_shore_movies).
+// Has the player see what is to be seen from somewhere else, for a cutscene there. "Stage 2 Far Sight" does the same for
+// the cutscene of "Find Varian". It is not cast, as it would look at Varian's camp and end before others do.
+static void LookFrom(Player* player, Position const& where)
+{
+    SpellInfo const* farSight = sSpellMgr->GetSpellInfo(SPELL_STAGE_2_FAR_SIGHT, DIFFICULTY_NONE);
+    if (!farSight || !player->IsInWorld())
+        return;
+
+    player->RemoveDynObject(SPELL_STAGE_2_FAR_SIGHT);
+
+    DynamicObject* view = new DynamicObject(true);
+    if (!view->CreateDynamicObject(player->GetMap()->GenerateLowGuid<HighGuid::DynamicObject>(), player, farSight,
+        where, 0.0f, DYNAMIC_OBJECT_FARSIGHT_FOCUS, {}))
+    {
+        delete view;
+        return;
+    }
+
+    view->SetDuration(int32(Milliseconds(FarSightTimeout).count()));
+    view->SetCasterViewpoint();
+
+    // Otherwise only the client's answer has the core look again at what the player sees
+    player->UpdateVisibilityForPlayer();
+}
+
+// Starts the cutscene of the landing: the Legion fires at the ship and the beach comes into sight. Before it ends it
+// has the player taken there (scene_broken_shore_alliance_intro).
+// It is the client's own, and a video from 2016 has it. The client's "Intro Scene" (199357) plays a movie of the landing
+// instead, as retail does now, but a 7.3.5 client may not have that movie's files.
 static void LandOnTheBeach(Player* player)
 {
-    player->CastSpell(player, SPELL_LANDING_MOVIE, true);
-    PhasingHandler::OnConditionChange(player);
+    if (!player->GetSceneMgr().PlayScene(SCENE_BROKEN_SHORE_ALLIANCE_INTRO))
+        player->CastSpell(player, SPELL_STAGE_1_PORT, true);
 }
 
 // The scheduled tasks that can be called off
@@ -1131,7 +1162,7 @@ public:
         }
 
         // The wreck that players land on, and all who are on the beach. They are there before the stage begins: on retail
-        // (12.1.7.71586) they come as the movie of the landing starts, so that players have a deck to land on.
+        // (12.1.7.71586) they come as the landing starts, so that players have a deck to land on.
         void SpawnTheBeach()
         {
             if (_beachSpawned)
@@ -1514,7 +1545,7 @@ public:
             instance->DoOnPlayers([](Player* player)
             {
                 player->ExitVehicle();
-                LookFromTheCityEdge(player);
+                LookFrom(player, BlackCityRazedPosition);
                 player->CastSpell(player, SPELL_STAGE_3_SCENE, true);
             });
 
@@ -1538,31 +1569,6 @@ public:
                     LeaveBlackCityScene(player);
                 });
             });
-        }
-
-        // Has the player see what is to be seen from the edge of the city. "Stage 2 Far Sight" does the same for the other
-        // cutscene. It is not cast, as it would look at Varian's camp and end before this cutscene does.
-        static void LookFromTheCityEdge(Player* player)
-        {
-            SpellInfo const* farSight = sSpellMgr->GetSpellInfo(SPELL_STAGE_2_FAR_SIGHT, DIFFICULTY_NONE);
-            if (!farSight || !player->IsInWorld())
-                return;
-
-            player->RemoveDynObject(SPELL_STAGE_2_FAR_SIGHT);
-
-            DynamicObject* view = new DynamicObject(true);
-            if (!view->CreateDynamicObject(player->GetMap()->GenerateLowGuid<HighGuid::DynamicObject>(), player, farSight,
-                BlackCityRazedPosition, 0.0f, DYNAMIC_OBJECT_FARSIGHT_FOCUS, {}))
-            {
-                delete view;
-                return;
-            }
-
-            view->SetDuration(int32(Milliseconds(BlackCitySceneTimeout).count()));
-            view->SetCasterViewpoint();
-
-            // Otherwise only the client's answer has the core look again at what the player sees
-            player->UpdateVisibilityForPlayer();
         }
 
         // Puts the leaders and those of the forces that still live at the edge of the city, to stay until the bridge
@@ -2632,6 +2638,61 @@ private:
     }
 };
 
+// 14800002 - Broken Shore Scenario - Alliance - Intro
+// The landing. The client's script of it asks for a look at the beach ("farsight"), and once the picture is black for the
+// player to have landed ("phaseupdate") and to be taken there ("port").
+class scene_broken_shore_alliance_intro : public SceneScript
+{
+public:
+    scene_broken_shore_alliance_intro() : SceneScript("scene_broken_shore_alliance_intro") { }
+
+    void OnSceneTriggerEvent(Player* player, uint32 /*sceneInstanceID*/, SceneTemplate const* /*sceneTemplate*/, std::string const& triggerName) override
+    {
+        if (player->GetMapId() != MAP_BROKEN_SHORE_SCENARIO)
+            return;
+
+        if (triggerName == "farsight")
+            LookFrom(player, LandingPosition);
+        else if (triggerName == "phaseupdate")
+            Arrive(player);
+        else if (triggerName == "port")
+            Land(player);
+    }
+
+    // A cutscene that ends without having asked is over all the same
+    void OnSceneComplete(Player* player, uint32 /*sceneInstanceID*/, SceneTemplate const* /*sceneTemplate*/) override
+    {
+        Land(player);
+    }
+
+    void OnSceneCancel(Player* player, uint32 /*sceneInstanceID*/, SceneTemplate const* /*sceneTemplate*/) override
+    {
+        Land(player);
+    }
+
+private:
+    static void Arrive(Player* player)
+    {
+        if (player->HasAura(SPELL_LANDED_PHASE_UPDATE))
+            return;
+
+        player->CastSpell(player, SPELL_LANDED_PHASE_UPDATE, true);
+        PhasingHandler::OnConditionChange(player);
+    }
+
+    static void Land(Player* player)
+    {
+        player->RemoveDynObject(SPELL_STAGE_2_FAR_SIGHT);
+
+        // One who is no longer on the ship has been taken to the beach
+        if (player->GetMapId() != MAP_BROKEN_SHORE_SCENARIO || !player->GetTransport() || player->IsBeingTeleported())
+            return;
+
+        Arrive(player);
+        player->CastSpell(player, SPELL_STAGE_1_PORT, true);
+    }
+};
+
 // 1356 - Broken Shore Scenario - Alliance - Stage 2
 // The cutscene of "Find Varian", which "Stage 2 Scene" (218626) plays: from the hill behind the beach the
 // leaders see Varian's forces beset at the demons' portal. As it starts it asks for a look at them, and
@@ -2720,9 +2781,6 @@ public:
     {
         if (movieId == MOVIE_BROKEN_SHORE_ALLIANCE && player->GetMapId() == MAP_BROKEN_SHORE_SCENARIO)
             TakeToTheSkyfire(player);
-
-        if (movieId == MOVIE_BROKEN_SHORE_ALLIANCE_LANDING && player->GetMapId() == MAP_BROKEN_SHORE_SCENARIO)
-            player->TeleportTo(WorldLocation(MAP_BROKEN_SHORE_SCENARIO, LandingPosition));
     }
 };
 
@@ -2731,6 +2789,7 @@ void AddSC_scenario_broken_shore()
     new instance_broken_shore_scenario();
     new player_broken_shore_movies();
     new scene_broken_shore_leave_stormwind();
+    new scene_broken_shore_alliance_intro();
     new scene_broken_shore_alliance_stage_2();
     new scene_broken_shore_alliance_stage_3();
     RegisterCreatureAI(npc_captain_angelica_broken_shore);
