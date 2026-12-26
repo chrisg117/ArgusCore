@@ -20,6 +20,7 @@
 #include "Containers.h"
 #include "Conversation.h"
 #include "DB2Stores.h"
+#include "DynamicObject.h"
 #include "GameEventSender.h"
 #include "GameObject.h"
 #include "GameObjectAI.h"
@@ -35,6 +36,7 @@
 #include "Random.h"
 #include "ScriptedCreature.h"
 #include "ScriptedGossip.h"
+#include "SpellInfo.h"
 #include "SpellMgr.h"
 #include "SpellScript.h"
 #include "TaskScheduler.h"
@@ -1299,9 +1301,10 @@ public:
 
         // "Get to Tirion." Needs GAME_EVENT_TIRION_FOUND, sent when what happens on the ledge he hangs in front of
         // is over.
-        // A cutscene plays first, "Stage 3 Scene", in which Jaina finds Tirion across the chasm. On retail a player
-        // is taken to the edge of the city as it asks for that. Most of the city is too far from Tirion for the core to
-        // let a client see him, so here that is done as it starts. The leaders and the forces stay in the city until
+        // A cutscene plays first, "Stage 3 Scene", in which Jaina finds Tirion across the chasm. Players stay where they
+        // are in the city until it asks for them to be taken to the edge, or they would stand in the picture. Most of the
+        // city is too far from Tirion for the core to let a client see him, so until then they have the view from the
+        // edge, the way the cutscene of "Find Varian" has them look at his forces. The leaders and the forces stay until
         // the cutscene is nearly over, or they would be seen in it at the edge while Jaina is still up in the city. Then
         // Jaina makes a bridge of ice across the gap to the crevasse. Gul'dan holds Tirion over the pool behind it.
         // When players get to the ledge before the pool Tirion warns them, Krosus rises and breathes on him, and
@@ -1320,10 +1323,11 @@ public:
 
             _playersAtTheCityEdge.clear();
             _tirionFound = false;
+            instance->LoadGrid(BlackCityRazedPosition.GetPositionX(), BlackCityRazedPosition.GetPositionY());
             instance->DoOnPlayers([](Player* player)
             {
                 player->ExitVehicle();
-                player->NearTeleportTo(BlackCityRazedPosition);
+                LookFromTheCityEdge(player);
                 player->CastSpell(player, SPELL_STAGE_3_SCENE, true);
             });
 
@@ -1347,6 +1351,31 @@ public:
                     LeaveBlackCityScene(player);
                 });
             });
+        }
+
+        // Has the player see what is to be seen from the edge of the city. "Stage 2 Far Sight" does the same for the other
+        // cutscene. It is not cast, as it would look at Varian's camp and end before this cutscene does.
+        static void LookFromTheCityEdge(Player* player)
+        {
+            SpellInfo const* farSight = sSpellMgr->GetSpellInfo(SPELL_STAGE_2_FAR_SIGHT, DIFFICULTY_NONE);
+            if (!farSight || !player->IsInWorld())
+                return;
+
+            player->RemoveDynObject(SPELL_STAGE_2_FAR_SIGHT);
+
+            DynamicObject* view = new DynamicObject(true);
+            if (!view->CreateDynamicObject(player->GetMap()->GenerateLowGuid<HighGuid::DynamicObject>(), player, farSight,
+                BlackCityRazedPosition, 0.0f, DYNAMIC_OBJECT_FARSIGHT_FOCUS, {}))
+            {
+                delete view;
+                return;
+            }
+
+            view->SetDuration(int32(Milliseconds(BlackCitySceneTimeout).count()));
+            view->SetCasterViewpoint();
+
+            // Otherwise only the client's answer has the core look again at what the player sees
+            player->UpdateVisibilityForPlayer();
         }
 
         // Puts the leaders and those of the forces that still live at the edge of the city, to stay until the bridge
@@ -1426,6 +1455,7 @@ public:
         // before the leaders do, who then come at once.
         void LeaveBlackCityScene(Player* player)
         {
+            player->RemoveDynObject(SPELL_STAGE_2_FAR_SIGHT);
             if (!_playersAtTheCityEdge.insert(player->GetGUID()).second)
                 return;
 
