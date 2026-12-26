@@ -861,7 +861,9 @@ i_scriptLock(false), _respawnCheckTimer(0), _vignetteUpdateTimer(5200, 5200)
 
     _poolData = sPoolMgr->InitPoolsForMap(this);
 
-    sTransportMgr->CreateTransportsForMap(this);
+    // An instance is not complete yet and gets its transports later, see MapManager::CreateInstance
+    if (!IsDungeon())
+        sTransportMgr->CreateTransportsForMap(this);
 
     m_terrain->LoadMMapInstance(GetId(), GetInstanceId(), GetShardCount(), GetWorldLayer());
 
