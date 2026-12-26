@@ -66,7 +66,7 @@ enum class GossipOptionNpc : uint8
     ShipmentCrafter            = 28,   /*NYI*/ // Brown document
     GarrisonTradeskill         = 29,   /*NYI*/ // White chat bubble
     GarrisonRecruitment        = 30,   /*NYI*/ // White chat bubble
-    AdventureMap               = 31,   /*NYI*/ // White chat bubble
+    AdventureMap               = 31,   // White chat bubble
     GarrisonTalent             = 32,   // White chat bubble
     ContributionCollector      = 33,   /*NYI*/ // White chat bubble
     Transmogrify               = 34,   // Purple helm

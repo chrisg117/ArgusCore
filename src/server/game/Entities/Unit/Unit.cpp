@@ -13413,7 +13413,8 @@ bool Unit::SetDisableGravity(bool disable, bool updateAnimTier /*= true*/)
     {
         if (IsAlive())
         {
-            if (IsGravityDisabled() || IsHovering())
+            // One rooted to its place does not bob up and down
+            if ((IsGravityDisabled() || IsHovering()) && !(IsCreature() && ToCreature()->IsSessile()))
                 SetPlayHoverAnim(true);
             else
                 SetPlayHoverAnim(false);
@@ -13640,7 +13641,8 @@ bool Unit::SetHover(bool enable, bool updateAnimTier /*= true*/)
 
     if (IsAlive())
     {
-        if (IsGravityDisabled() || IsHovering())
+        // One rooted to its place does not bob up and down
+        if ((IsGravityDisabled() || IsHovering()) && !(IsCreature() && ToCreature()->IsSessile()))
             SetPlayHoverAnim(true);
         else
             SetPlayHoverAnim(false);
