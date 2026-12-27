@@ -1,7 +1,7 @@
 -- The Battle for Broken Shore: the Anchoring Crystals ride an unseen Anchor Vehicle (109494) that turns in the middle of a
 -- Spire of Woe or a cannon of the Legion's and wears the runes around it. The vehicle, the spells, the places and the flags
 -- are from a retail sniff (12.1.7.71586); the 7.3.5 client has the vehicle (4864, seats 16824 to 16826) and the spells.
-UPDATE `creature_template` SET `VehicleId`=4864, `unit_flags`=33554432, `unit_flags2`=37750784, `ScriptName`='npc_broken_shore_anchor_vehicle' WHERE `entry`=109494;
+UPDATE `creature_template` SET `VehicleId`=4864, `unit_flags`=33554432, `unit_flags2`=2048, `ScriptName`='npc_broken_shore_anchor_vehicle' WHERE `entry`=109494;
 UPDATE `creature_template_difficulty` SET `StaticFlags1`=536870912 WHERE `Entry`=109494; -- floats
 
 -- A crystal that dies stays where its seat is

@@ -24,6 +24,7 @@
 #include "GameEventSender.h"
 #include "GameObject.h"
 #include "GameObjectAI.h"
+#include "GenericMovementGenerator.h"
 #include "GridNotifiersImpl.h"
 #include "InstanceScenario.h"
 #include "InstanceScript.h"
@@ -48,6 +49,7 @@
 #include "broken_shore.h"
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <functional>
 #include <span>
 
@@ -388,7 +390,7 @@ static constexpr std::array<ObjectGuid::LowType, 4> FastAnchorVehicleSpawns = { 
 static constexpr uint8 AnchorVehicleSeats = 3;
 
 // The core ends a circle after one lap unless it is told how long the circling is to last
-static constexpr Milliseconds CrystalCirclingTime = 12h;
+static constexpr Milliseconds AnchorVehicleTurningTime = 12h;
 
 // "Storm the Beach": when what is said and done happens, counted from when the stage starts. These times and
 // those of the next stage are from a retail sniff (12.1.7.71586) of one run.
@@ -2673,12 +2675,32 @@ struct npc_broken_shore_anchor_vehicle : public NullCreatureAI
         if (me->GetMotionMaster()->GetCurrentMovementGeneratorType() == EFFECT_MOTION_TYPE)
             return;
 
-        bool fast = std::ranges::find(FastAnchorVehicleSpawns, me->GetSpawnId()) != FastAnchorVehicleSpawns.end();
-        me->GetMotionMaster()->MoveCirclePath(_centre.GetPositionX(), _centre.GetPositionY(), _centre.GetPositionZ(), AnchorVehicleRadius, false,
-            AnchorVehicleSteps, CrystalCirclingTime, 2.0f * float(M_PI) * AnchorVehicleRadius / (fast ? AnchorVehicleFastLapTime : AnchorVehicleLapTime));
+        me->GetMotionMaster()->Add(new GenericMovementGenerator([this](Movement::MoveSplineInit& init) { InitCircle(init); },
+            EFFECT_MOTION_TYPE, 0, { .Duration = AnchorVehicleTurningTime }));
     }
 
 private:
+    // As smooth as on retail. MotionMaster::MoveCirclePath goes straight from point to point, and a vehicle that does turns
+    // in jerks, which are yards for its passengers.
+    void InitCircle(Movement::MoveSplineInit& init) const
+    {
+        init.Path().emplace_back(me->GetPositionX(), me->GetPositionY(), me->GetPositionZ());
+
+        float angle = _centre.GetOrientation();
+        for (uint8 i = 0; i < AnchorVehicleSteps; ++i, angle += 2.0f * float(M_PI) / AnchorVehicleSteps)
+            init.Path().emplace_back(_centre.GetPositionX() + AnchorVehicleRadius * std::cos(angle),
+                _centre.GetPositionY() + AnchorVehicleRadius * std::sin(angle), _centre.GetPositionZ());
+
+        init.SetFly();
+        init.SetSmooth();
+        init.SetCyclic();
+        init.SetUncompressed();
+        init.SetSteering();
+
+        bool fast = std::ranges::find(FastAnchorVehicleSpawns, me->GetSpawnId()) != FastAnchorVehicleSpawns.end();
+        init.SetVelocity(2.0f * float(M_PI) * AnchorVehicleRadius / (fast ? AnchorVehicleFastLapTime : AnchorVehicleLapTime));
+    }
+
     // Returns whether every seat is taken
     bool TakeCrystals()
     {
