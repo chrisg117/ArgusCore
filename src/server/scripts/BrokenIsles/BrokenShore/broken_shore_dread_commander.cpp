@@ -26,8 +26,9 @@ static constexpr Position ArganothAboveTheBeach = { 506.43f, 2075.75f, 30.28f };
 static constexpr Position ArganothOnTheBeach = { 506.43f, 2075.75f, 0.83f };
 static constexpr float ArganothFlightSpeed = 30.0f;
 
-// How much of his health he has left when he says that the master will mend his flesh
-static constexpr int32 ArganothLowHealth = 25;
+// How much of his health he has left when he says that the master will mend his flesh, which takes him 16 seconds.
+// From the same sniff as the rest.
+static constexpr int32 ArganothLowHealth = 45;
 
 enum ArganothEvents
 {
@@ -49,7 +50,7 @@ enum ArganothPoints
 // casts in a longer one is a guess.
 struct npc_broken_shore_dread_commander_arganoth : public ScriptedAI
 {
-    npc_broken_shore_dread_commander_arganoth(Creature* creature) : ScriptedAI(creature), _summons(creature), _saidLowHealthLine(false), _saidInferno(false) { }
+    npc_broken_shore_dread_commander_arganoth(Creature* creature) : ScriptedAI(creature), _summons(creature), _lowHealth(false), _saidLowHealthLine(false), _saidInferno(false) { }
 
     void JustAppeared() override
     {
@@ -98,6 +99,7 @@ struct npc_broken_shore_dread_commander_arganoth : public ScriptedAI
     {
         _events.Reset();
         _summons.DespawnAll();
+        _lowHealth = false;
         _saidLowHealthLine = false;
     }
 
@@ -120,11 +122,8 @@ struct npc_broken_shore_dread_commander_arganoth : public ScriptedAI
 
     void DamageTaken(Unit* /*attacker*/, uint32& damage, DamageEffectType /*damageType*/, SpellInfo const* /*spellInfo = nullptr*/) override
     {
-        if (_saidLowHealthLine || damage >= me->GetHealth() || !me->HealthBelowPctDamaged(ArganothLowHealth, damage))
-            return;
-
-        _saidLowHealthLine = true;
-        StartConversation(CONVERSATION_ARGANOTH_LOW_HEALTH);
+        if (damage < me->GetHealth() && me->HealthBelowPctDamaged(ArganothLowHealth, damage))
+            _lowHealth = true;
     }
 
     void JustDied(Unit* /*killer*/) override
@@ -138,6 +137,13 @@ struct npc_broken_shore_dread_commander_arganoth : public ScriptedAI
             return;
 
         _events.Update(diff);
+
+        // He does not talk over himself or the leaders
+        if (_lowHealth && !_saidLowHealthLine && !IsConversationPlaying())
+        {
+            _saidLowHealthLine = true;
+            StartConversation(CONVERSATION_ARGANOTH_LOW_HEALTH);
+        }
 
         if (me->HasUnitState(UNIT_STATE_CASTING))
             return;
@@ -158,6 +164,9 @@ struct npc_broken_shore_dread_commander_arganoth : public ScriptedAI
                     break;
                 // As the infernal comes down he says so, and Jaina warns of it
                 case EVENT_INFERNO:
+                    if (IsConversationPlaying())
+                        break;
+
                     _saidInferno = true;
                     StartConversation(CONVERSATION_ARGANOTH_INFERNO);
                     break;
@@ -177,8 +186,15 @@ private:
             instance->SetData(DATA_START_CONVERSATION, conversationId);
     }
 
+    bool IsConversationPlaying() const
+    {
+        InstanceScript const* instance = me->GetInstanceScript();
+        return instance && instance->GetData(DATA_CONVERSATION_PLAYING);
+    }
+
     EventMap _events;
     SummonList _summons;
+    bool _lowHealth;
     bool _saidLowHealthLine;
     bool _saidInferno;
 };

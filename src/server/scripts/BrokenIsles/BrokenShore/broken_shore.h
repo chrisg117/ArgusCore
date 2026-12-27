@@ -516,7 +516,10 @@ enum BrokenShoreDataTypes
     DATA_START_CONVERSATION             = 16,
 
     // Whether those that land have taken their worgen form (1) or not yet (0)
-    DATA_WORGEN_FORM                    = 17
+    DATA_WORGEN_FORM                    = 17,
+
+    // Whether the last conversation is still being spoken (1) or not (0)
+    DATA_CONVERSATION_PLAYING           = 18
 };
 
 enum BrokenShoreRallyPoints
@@ -544,8 +547,8 @@ struct BrokenShoreRallyPoint
 
 // The places are from a retail sniff (12.1.7.71586): the middle of where the leaders go at each stage. Before
 // the gate of the Black City it is a few yards back from that, to keep them off the cage there, and they do not
-// look far for demons from it: the city's first are 50 yards on. From the gate the forces go for the nearest
-// demon anywhere in the city, which is up to 250 yards across.
+// look far for demons from it: the city's first are 50 yards on. Where they fight in the city is in
+// BlackCityFronts.
 static constexpr BrokenShoreRallyPoint AllianceRallyPoints[RALLY_POINT_MAX] =
 {
     {    0.0f,    0.0f,  0.0f,   0.0f,   0.0f },
@@ -596,6 +599,21 @@ static constexpr BrokenShoreLeaderPlace AllianceLeaderPlaces[] =
 // The middle of the gateway into the Black City, from the same videos. The forces that gathered before the
 // gate go through it when they are sent into the city; the nearest demon is over a hill otherwise.
 static constexpr BrokenShoreRallyPoint BlackCityGateway = { 1093.4f, 2325.3f, 20.2f, 0.0f, 0.0f };
+
+// Where the forces fight in the Black City, one after the other, and how far around each. From a retail sniff
+// (12.1.7.71586): the middle of where the leaders were for a while each time. They go to the first that still has demons.
+static constexpr BrokenShoreRallyPoint BlackCityFronts[] =
+{
+    { 1055.0f, 2247.0f, 11.0f, 0.0f, 32.0f },
+    { 1045.0f, 2210.0f,  6.0f, 0.0f, 32.0f },
+    { 1080.0f, 2188.0f,  6.0f, 0.0f, 32.0f },
+    { 1114.0f, 2242.0f, 11.0f, 0.0f, 32.0f },
+    { 1132.0f, 2222.0f,  9.0f, 0.0f, 35.0f },
+    { 1180.0f, 2212.0f, 10.0f, 0.0f, 35.0f },
+    { 1217.0f, 2212.0f, 12.0f, 0.0f, 32.0f },
+    { 1255.0f, 2212.0f, 12.0f, 0.0f, 40.0f },
+    { 1300.0f, 2215.0f, 14.0f, 0.0f, 40.0f }
+};
 
 // The ways the leaders take from place to place, from the same sniff. A fighter joins one at the first place on
 // it that is nearer to where it goes than the fighter itself, so every place is nearer than the one before.

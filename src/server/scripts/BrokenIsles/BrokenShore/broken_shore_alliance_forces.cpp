@@ -25,6 +25,7 @@
 #include "MotionMaster.h"
 #include "MoveSplineInit.h"
 #include "MovementDefines.h"
+#include "PathGenerator.h"
 #include "Random.h"
 #include "ScriptedCreature.h"
 #include "ThreatManager.h"
@@ -316,6 +317,9 @@ struct npc_broken_shore_alliance_soldier : public ScriptedAI
         }
 
         if (GoThroughTheGateway() || GoOverTheBridge())
+            return;
+
+        if (FightInTheCity())
             return;
 
         GameObject* spire = FindNextSpire();
@@ -700,6 +704,68 @@ private:
         return spire->GetFirstCollisionPosition(_standDistance, spire->ToRelativeAngle(angle));
     }
 
+    // In the Black City the fighter goes for the demons around the first of the places the forces fight at that still
+    // has any it can get to, and to the last of them when none has. Returns whether the forces are in the city.
+    bool FightInTheCity()
+    {
+        InstanceScript const* instance = me->GetInstanceScript();
+        if (!instance || instance->GetData(DATA_ALLIANCE_RALLY_POINT) != RALLY_POINT_BLACK_CITY || !GetRallyPoint())
+            return false;
+
+        for (BrokenShoreRallyPoint const& front : BlackCityFronts)
+        {
+            if (Unit* demon = FindDemonAt(front))
+            {
+                TakeOn(demon);
+                return true;
+            }
+        }
+
+        Position place = GetRallyPlace(BlackCityFronts[std::size(BlackCityFronts) - 1]);
+        if (me->GetExactDist2d(place) > SpireStandTolerance && me->GetMotionMaster()->GetCurrentMovementGeneratorType() != POINT_MOTION_TYPE)
+        {
+            me->SetWalk(false);
+            me->GetMotionMaster()->MovePoint(POINT_RALLY, place);
+        }
+
+        return true;
+    }
+
+    // The demon nearest to the fighter of those around a place, but for those it cannot get to: some of them stand on
+    // heights that no way leads up to from there
+    Unit* FindDemonAt(BrokenShoreRallyPoint const& front) const
+    {
+        std::vector<Unit*> units;
+        Trinity::AnyUnfriendlyUnitInObjectRangeCheck check(me, me, me->GetExactDist2d(front.X, front.Y) + front.FightDistance);
+        Trinity::UnitListSearcher<Trinity::AnyUnfriendlyUnitInObjectRangeCheck> searcher(me, units, check);
+        Cell::VisitAllObjects(front.X, front.Y, me->GetMap(), searcher, front.FightDistance);
+        std::erase_if(units, [this, &front](Unit const* unit)
+        {
+            return unit->GetExactDist2d(front.X, front.Y) > front.FightDistance || !IsDemonToFight(unit);
+        });
+        std::sort(units.begin(), units.end(), [this](Unit const* left, Unit const* right)
+        {
+            return me->GetExactDist2dSq(left) < me->GetExactDist2dSq(right);
+        });
+
+        for (Unit* unit : units)
+        {
+            PathGenerator path(me);
+            if (path.CalculatePath(unit->GetPositionX(), unit->GetPositionY(), unit->GetPositionZ())
+                && !(path.GetPathType() & (PATHFIND_NOPATH | PATHFIND_INCOMPLETE | PATHFIND_SHORTCUT)))
+                return unit;
+        }
+
+        return nullptr;
+    }
+
+    // The Anchoring Crystals and Shielded Anchors are left to players
+    bool IsDemonToFight(Unit const* unit) const
+    {
+        return unit->GetEntry() != NPC_ANCHORING_CRYSTAL && unit->GetEntry() != NPC_SHIELDED_ANCHOR
+            && unit->GetEntry() != NPC_ANCHORING_CRYSTAL_CITY && me->IsValidAttackTarget(unit);
+    }
+
     // The demon nearest to the fighter among those around the spire, or around the fighter itself once
     // no spire stands. How far it looks then is up to the place the forces gather at.
     Unit* FindNearestDemon(GameObject* spire) const
@@ -720,7 +786,7 @@ private:
         float nearestDistance = 0.0f;
         for (Unit* unit : units)
         {
-            if (unit->GetEntry() == NPC_ANCHORING_CRYSTAL || unit->GetEntry() == NPC_SHIELDED_ANCHOR || unit->GetEntry() == NPC_ANCHORING_CRYSTAL_CITY || !me->IsValidAttackTarget(unit))
+            if (!IsDemonToFight(unit))
                 continue;
 
             float distance = me->GetExactDist2d(unit);
@@ -757,7 +823,8 @@ struct npc_broken_shore_alliance_leader : public npc_broken_shore_alliance_soldi
 
     void JustEngagedWith(Unit* /*who*/) override
     {
-        if (_yellTimer || !roll_chance_i(LeaderYellChance))
+        InstanceScript const* instance = me->GetInstanceScript();
+        if (_yellTimer || (instance && instance->GetData(DATA_CONVERSATION_PLAYING)) || !roll_chance_i(LeaderYellChance))
             return;
 
         // Varian's first group is something else
