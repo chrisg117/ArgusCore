@@ -248,8 +248,8 @@ Position const PainbringerPosition = { 1254.5f, 2438.9f, 47.1f, 2.95f };
 static constexpr Seconds PainbringerCorpseTime = 4s;
 static constexpr Milliseconds PainbringerNextDelay = 1500ms;
 
-// How close to Gul'dan a player dies
-static constexpr float GuldanDeathDistance = 5.0f;
+// How close to Gul'dan a player dies. The nearest of the demons he brings before him stands almost 17 yards from him.
+static constexpr float GuldanDeathDistance = 15.0f;
 
 // How long after a bridge of ice of Jaina's appears it starts to form
 static constexpr Milliseconds BridgeFormDelay = 500ms;
@@ -287,13 +287,19 @@ static constexpr float GuldanTombDistance = 60.0f;
 // Where what he summons his demons with goes
 Position const GuldanSummonPosition = { 1782.2f, 1483.3f, 103.5f, 0.0f };
 
-// Where his rows of demons run when they are sent: at the Alliance, spread out by how far apart they stand
+// Where his demons run when they are sent, all of them to the same place: into the middle of the Alliance. From a retail
+// sniff (12.1.7.71586).
 Position const GuldanRowDestination = { 1617.0f, 1711.0f, 77.5f, 0.0f };
-static constexpr float GuldanRowSpread = 0.4f;
-static constexpr float GuldanGroundSearchHeight = 10.0f;
 
 // How many seconds a row is fought before what follows it starts anyway
 static constexpr uint32 GuldanRowTimeout = 120;
+
+// And how many it takes at least before what follows it is said, however fast it falls: those who spoke before have
+// finished by then. In the sniff the rows lasted 24 and 21 seconds.
+static constexpr uint32 GuldanRowMinTime = 15;
+
+// How far a demon of the row that is fought looks for somebody to fight when it has nobody
+static constexpr float GuldanDemonFightDistance = 80.0f;
 
 // What happens from when Varian speaks to Gul'dan
 static constexpr Milliseconds GuldanAnswersDelay = 5700ms;
@@ -308,6 +314,9 @@ static constexpr Milliseconds GuldanSecondChargeDelay = 16200ms;
 static constexpr Milliseconds CommandShipsDelay = 18s;
 static constexpr Milliseconds CommandShipsFireDelay = 30500ms;
 static constexpr Milliseconds CommandShipsFireAgainDelay = 53600ms;
+
+// From when the second row has fallen: when the Legion comes at the Alliance, as Gul'dan has said his last
+static constexpr Milliseconds GuldanLegionChargeDelay = 38800ms;
 
 // The Command Ships that come then, behind the tomb. In the sniff they are 620 to 680 yards from where the forces
 // gather, and nothing is seen farther away than 533 here, so they are nearer, in the same directions.
@@ -2102,16 +2111,14 @@ public:
                     demon->SetImmuneToAll(true);
                     demon->SetReactState(REACT_PASSIVE);
                     demon->CastSpell(demon, SPELL_PORTAL_SPAWNED_DEMON_VISUAL, true);
-                    if (guids)
-                        guids->push_back(demon->GetGUID());
+                    guids->push_back(demon->GetGUID());
                 }
             });
         }
 
-        // A row of Gul'dan's demons comes at the Alliance and fights whom it meets
+        // Demons of Gul'dan's come at the Alliance and fight whom they meet
         void SendGuldansDemons(GuidVector const& guids)
         {
-            Creature const* guldan = GetCreature(DATA_GULDAN);
             for (ObjectGuid const& guid : guids)
             {
                 Creature* demon = instance->GetCreature(guid);
@@ -2121,18 +2128,23 @@ public:
                 demon->SetImmuneToAll(false);
                 demon->SetReactState(REACT_AGGRESSIVE);
                 demon->SetWalk(false);
+                demon->SetHomePosition(GuldanRowDestination);
+                demon->GetMotionMaster()->MovePoint(0, GuldanRowDestination);
+            }
+        }
 
-                float x = GuldanRowDestination.GetPositionX();
-                float y = GuldanRowDestination.GetPositionY();
-                if (guldan)
-                {
-                    x += (demon->GetPositionX() - guldan->GetPositionX()) * GuldanRowSpread;
-                    y += (demon->GetPositionY() - guldan->GetPositionY()) * GuldanRowSpread;
-                }
+        // The demons of a row that is fought who have nobody to fight, and are not on their way to it, go for the nearest
+        // of the Alliance
+        void FindFightsForGuldansDemons(GuidVector const& guids)
+        {
+            for (ObjectGuid const& guid : guids)
+            {
+                Creature* demon = instance->GetCreature(guid);
+                if (!demon || !demon->IsAlive() || demon->GetVictim() || demon->GetMotionMaster()->GetCurrentMovementGeneratorType() == POINT_MOTION_TYPE)
+                    continue;
 
-                Position place(x, y, demon->GetMapHeight(x, y, GuldanRowDestination.GetPositionZ() + GuldanGroundSearchHeight));
-                demon->SetHomePosition(place);
-                demon->GetMotionMaster()->MovePoint(0, place);
+                if (Unit* enemy = demon->SelectNearestTarget(GuldanDemonFightDistance))
+                    demon->AI()->AttackStart(enemy);
             }
         }
 
@@ -2149,19 +2161,20 @@ public:
         // Called every second. When the row that is fought has fallen, what follows it starts.
         void UpdateGuldanFight()
         {
-            switch (_guldanFight)
-            {
-                case GULDAN_FIGHT_FIRST_ROW:
-                    if (HaveAllFallen(_guldanFirstRow) || ++_guldanFightTime >= GuldanRowTimeout)
-                        FirstRowFallen();
-                    break;
-                case GULDAN_FIGHT_SECOND_ROW:
-                    if (HaveAllFallen(_guldanSecondRow) || ++_guldanFightTime >= GuldanRowTimeout)
-                        SecondRowFallen();
-                    break;
-                default:
-                    break;
-            }
+            if (_guldanFight == GULDAN_FIGHT_NONE)
+                return;
+
+            GuidVector const& row = _guldanFight == GULDAN_FIGHT_FIRST_ROW ? _guldanFirstRow : _guldanSecondRow;
+            FindFightsForGuldansDemons(row);
+
+            ++_guldanFightTime;
+            if (_guldanFightTime < GuldanRowMinTime || (_guldanFightTime < GuldanRowTimeout && !HaveAllFallen(row)))
+                return;
+
+            if (_guldanFight == GULDAN_FIGHT_FIRST_ROW)
+                FirstRowFallen();
+            else
+                SecondRowFallen();
         }
 
         // Varian, Sylvanas and Gul'dan have more words, the Legion appears behind the second row, that row comes at
@@ -2171,7 +2184,7 @@ public:
             _guldanFight = GULDAN_FIGHT_NONE;
 
             StartConversation(CONVERSATION_FIRST_ROW_FALLEN);
-            SummonGuldansDemonsLater(GuldanLegionDelay, SUMMON_GROUP_LEGION, nullptr);
+            SummonGuldansDemonsLater(GuldanLegionDelay, SUMMON_GROUP_LEGION, &_guldansLegion);
             _scheduler.Schedule(GuldanSecondChargeDelay, TASK_GROUP_STOP_GULDAN, [this](TaskContext /*context*/)
             {
                 SendGuldansDemons(_guldanSecondRow);
@@ -2203,7 +2216,7 @@ public:
         }
 
         // Varian speaks once more, and the lords of the Legion appear in four groups. Three of them speak in turn,
-        // and then Gul'dan, which ends the stage and the scenario.
+        // and then Gul'dan, the Legion charges, and that ends the stage and the scenario.
         void SecondRowFallen()
         {
             _guldanFight = GULDAN_FIGHT_NONE;
@@ -2218,6 +2231,10 @@ public:
             SummonGuldansDemonsLater(23400ms, SUMMON_GROUP_LORDS_4, &_guldansLords);
             TalkLater(24s, TASK_GROUP_STOP_GULDAN, DATA_GULDAN, SAY_GULDAN_DO_YOU_SEE_NOW);
             TalkLater(36100ms, TASK_GROUP_STOP_GULDAN, DATA_GULDAN, SAY_GULDAN_NOW_YOU_WILL_FALL);
+            _scheduler.Schedule(GuldanLegionChargeDelay, TASK_GROUP_STOP_GULDAN, [this](TaskContext /*context*/)
+            {
+                SendGuldansDemons(_guldansLegion);
+            });
             _scheduler.Schedule(42s, TASK_GROUP_STOP_GULDAN, [this](TaskContext context)
             {
                 SendScenarioEvent(GAME_EVENT_GULDAN_CONFRONTED);
@@ -2323,6 +2340,7 @@ public:
         uint32 _guldanFightTime = 0;
         GuidVector _guldanFirstRow;
         GuidVector _guldanSecondRow;
+        GuidVector _guldansLegion;
         GuidVector _guldansLords;
         GuidVector _finaleShips;
         bool _scenarioCompleted = false;
