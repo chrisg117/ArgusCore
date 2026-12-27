@@ -23552,6 +23552,18 @@ inline void BeforeVisibilityDestroy<GameObject>(GameObject* t, Player* p)
     }
 }
 
+// A vehicle's passengers are only shown to those who have the vehicle (CanSeeOrDetect). One that was looked at before
+// its vehicle was shown has to be looked at again.
+template<class Action>
+static void ForEachPassengerOfShownVehicle(Unit const* vehicle, Action&& action)
+{
+    if (Vehicle const* vehicleKit = vehicle->GetVehicleKit())
+        for (auto const& [seatId, seat] : vehicleKit->Seats)
+            if (!seat.IsEmpty())
+                if (Unit* passenger = ObjectAccessor::GetUnit(*vehicle, seat.Passenger.Guid))
+                    action(passenger);
+}
+
 void Player::UpdateVisibilityOf(Trinity::IteratorPair<WorldObject**> targets)
 {
     if (targets.begin() == targets.end())
@@ -23664,6 +23676,9 @@ void Player::UpdateVisibilityOf(WorldObject* target)
             // target aura duration for caster show only if target exist at caster client
             // send data at target visibility change (adding to client)
             SendInitialVisiblePackets(target);
+
+            if (Unit const* unit = target->ToUnit())
+                ForEachPassengerOfShownVehicle(unit, [this](Unit* passenger) { UpdateVisibilityOf(passenger); });
         }
     }
 }
@@ -23777,6 +23792,17 @@ void Player::UpdateVisibilityOf(T* target, UpdateData& data, std::set<WorldObjec
             #ifdef TRINITY_DEBUG
                 TC_LOG_DEBUG("maps", "Object {} is visible now for player {}. Distance = {}", target->GetGUID().ToString(), GetGUID().ToString(), GetDistance(target));
             #endif
+
+            if constexpr (std::is_base_of_v<Unit, T>)
+            {
+                ForEachPassengerOfShownVehicle(target, [&](Unit* passenger)
+                {
+                    if (Creature* creature = passenger->ToCreature())
+                        UpdateVisibilityOf(creature, data, visibleNow);
+                    else if (Player* player = passenger->ToPlayer())
+                        UpdateVisibilityOf(player, data, visibleNow);
+                });
+            }
         }
     }
 }
