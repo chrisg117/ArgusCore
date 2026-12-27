@@ -169,6 +169,15 @@ enum BrokenShoreCreatureIds
     NPC_BAINE_BLOODHOOF                 = 90710,
     NPC_VOLJIN                          = 90708,
 
+    // The Horde's own landing, on the beach south of the Alliance's, and those who storm it
+    NPC_DARKSPEAR_HEADHUNTER            = 93704,
+    NPC_BILGEWATER_BLASTMASTER          = 112921,
+    NPC_SILVERMOON_BLOOD_KNIGHT         = 114479,
+    NPC_EARTHEN_RING_SHAMAN_1           = 90712,
+    NPC_EARTHEN_RING_SHAMAN_2           = 97521,
+    NPC_HORDE_PRIEST                    = 112879,
+    NPC_FEL_COMMANDER_AZGALOR           = 93719,
+
     // Krosus (Alliance)
     NPC_KROSUS                          = 90544,
     NPC_FEL_LAVA                        = 113129, // in the pool, sends demons to the Alliance's ledge
@@ -320,7 +329,18 @@ enum BrokenShoreSpells
     SPELL_SHIELD_BLOCK                  = 32587,
     SPELL_GLACIAL_SPIKE                 = 199509, // Lady Jaina Proudmoore
     SPELL_WHIRLWIND                     = 41056,  // King Varian Wrynn
-    SPELL_THUNDERCLAP                   = 84622   // Gelbin Mekkatorque
+    SPELL_THUNDERCLAP                   = 84622,  // Gelbin Mekkatorque and Baine Bloodhoof
+
+    // The same for the Horde's
+    SPELL_LIGHTNING_BOLT                = 224721, // Thrall and the Earthen Ring Shaman
+    SPELL_LAVA_BURST                    = 224722,
+    SPELL_COMMAND_LIGHTNING             = 167014, // Thrall
+    SPELL_COMMAND_EARTH                 = 199207,
+    SPELL_CLEAVE                        = 178532, // Vol'jin
+    SPELL_DARK_SHOT                     = 224782, // Lady Sylvanas Windrunner
+
+    SPELL_AZGALOR_FEL_CRACK             = 224907,
+    SPELL_SIEGE_CANNON_HORDE            = 224969  // the Legion's cannons in the Horde's part of the Black City
 };
 
 // What the leaders and their enemies say to each other. The lines and who speaks them are in the database.
@@ -383,6 +403,19 @@ enum BrokenShoreDisplays
 enum BrokenShoreSpawnIds
 {
     SPAWN_ID_LEGION_GATEWAY             = 14600409,
+    SPAWN_ID_LEGION_GATEWAY_HORDE       = 14601503,
+
+    // The Horde's beach. The spires are in the order in which they fall, each with three crystals of its own.
+    SPAWN_ID_BEACH_THRALL               = 14601500,
+    SPAWN_ID_BEACH_VOLJIN               = 14601501,
+    SPAWN_ID_AZGALOR                    = 14601502,
+    SPAWN_ID_HORDE_SPIRE                = 14601500,
+    SPAWN_ID_HORDE_CRYSTAL              = 14601540,
+
+    // Inland, where the Horde's other two leaders are, and the cannons in the order in which they fall
+    SPAWN_ID_INLAND_SYLVANAS            = 14601640,
+    SPAWN_ID_INLAND_BAINE               = 14601641,
+    SPAWN_ID_HORDE_SIEGE_CANNON         = 14601510,
 
     // The Alliance's ship, in the transports table, where an id has to fit in 20 bits, and those of its crew who do
     // something during the ride
@@ -471,7 +504,10 @@ enum BrokenShoreActions
 
     // What Krosus has the Fel Lava do as he goes to the Horde and when he dies
     ACTION_FEL_LAVA_SEND_DEMONS         = 7,
-    ACTION_FEL_LAVA_END                 = 8
+    ACTION_FEL_LAVA_END                 = 8,
+
+    // What the instance script has Fel Commander Azgalor do: come down to the Horde's beach and fight
+    ACTION_AZGALOR_ADVANCE              = 9
 };
 
 // The faction of the scenario's demons
@@ -522,7 +558,11 @@ enum BrokenShoreDataTypes
     DATA_WORGEN_FORM                    = 17,
 
     // Whether the last conversation is still being spoken (1) or not (0)
-    DATA_CONVERSATION_PLAYING           = 18
+    DATA_CONVERSATION_PLAYING           = 18,
+
+    // Where the Horde fights on its beach and inland (BrokenShoreHordeFronts)
+    DATA_HORDE_BEACH_FRONT              = 19,
+    DATA_HORDE_INLAND_FRONT             = 20
 };
 
 enum BrokenShoreRallyPoints
@@ -598,6 +638,36 @@ static constexpr BrokenShoreLeaderPlace AllianceLeaderPlaces[] =
     { RALLY_POINT_GULDAN,           NPC_GENN_GREYMANE,         1618.0f, 1714.5f, 77.5f },
     { RALLY_POINT_GULDAN,           NPC_GELBIN_MEKKATORQUE,    1617.0f, 1709.0f, 77.5f }
 };
+
+// The Alliance sees the Horde storm its own beach and its leaders make their way inland. They do so by themselves:
+// nothing that dies there counts for the scenario of the Alliance.
+enum BrokenShoreHordeFronts
+{
+    HORDE_FRONT_NONE                    = 0, // they stay where they are
+    HORDE_FRONT_FIRST_SPIRE             = 1,
+    HORDE_FRONT_SECOND_SPIRE            = 2,
+    HORDE_FRONT_THIRD_SPIRE             = 3,
+    HORDE_FRONT_BEACH                   = 4, // when no spire stands any more
+    HORDE_FRONT_PORTAL                  = 5, // among the Shielded Anchors of the Horde's portal
+    HORDE_FRONT_MAX
+};
+
+// From a retail sniff (12.1.7.71586), as are the others
+static constexpr BrokenShoreRallyPoint HordeFronts[HORDE_FRONT_MAX] =
+{
+    {    0.0f,    0.0f,  0.0f,   0.0f,  0.0f },
+    {  640.0f, 1897.0f,  2.2f, 150.0f, 35.0f },
+    {  640.0f, 1946.0f,  2.6f, 150.0f, 35.0f },
+    {  630.0f, 1858.0f,  1.9f, 150.0f, 40.0f },
+    {  620.0f, 1914.0f,  1.9f, 150.0f, 90.0f },
+    { 1057.0f, 1848.0f, 28.0f, 100.0f, 45.0f }
+};
+
+// Whether something is on the Horde's side of the island, up to the end of the Black City
+inline bool IsOnTheHordesSide(Position const* where)
+{
+    return where->GetPositionX() < 1300.0f && where->GetPositionY() < 2000.0f;
+}
 
 // The middle of the gateway into the Black City, from the same videos. The forces that gathered before the
 // gate go through it when they are sent into the city; the nearest demon is over a hill otherwise.
@@ -732,7 +802,13 @@ enum BrokenShoreSpawnGroups
     SPAWN_GROUP_CREVASSE_SCENERY        = 14621,
 
     // The Command Ship that fires the Hellfire Cannons
-    SPAWN_GROUP_COMMAND_SHIP            = 14620
+    SPAWN_GROUP_COMMAND_SHIP            = 14620,
+
+    // The Horde's landing as the Alliance sees it, Lady Sylvanas Windrunner and Baine Bloodhoof at the Horde's
+    // portal, and the Legion's cannons that they destroy in the Black City
+    SPAWN_GROUP_HORDE_BEACH             = 14622,
+    SPAWN_GROUP_HORDE_INLAND            = 14623,
+    SPAWN_GROUP_HORDE_BLACK_CITY        = 14624
 };
 
 // creature_summon_groups of the map: the demons that Gul'dan brings before him
@@ -753,7 +829,11 @@ enum BrokenShorePaths
     PATH_ARGANOTH                       = 14600200,
     PATH_PAINBRINGER                    = 14600408,
     PATH_GULDAN                         = 14600601,
-    PATH_HORDE                          = 14601400
+    PATH_HORDE                          = 14601400,
+    PATH_THRALL_TO_PORTAL               = 14601500,
+    PATH_BAINE_BLACK_CITY               = 14601501,
+    PATH_VOLJIN_TO_PORTAL               = 14601502,
+    PATH_SYLVANAS_BLACK_CITY            = 14601503
 };
 
 // WorldSafeLocs.db2. The "Start" locations are relative to the faction's ship, not to the map.
