@@ -226,6 +226,8 @@ enum BrokenShoreSpells
     SPELL_FELSOUL_INFERNO               = 183673,
 
     SPELL_ATTACK_ME_COSMETIC            = 182424, // the arrow over an Anchoring Crystal
+    SPELL_SPIRE_VISUAL                  = 217980, // the runes around a Spire of Woe
+    SPELL_RIDE_ANCHOR_VEHICLE           = 218009,
     SPELL_CANNONBALL                    = 198935, // the Alliance's cannons on the beach
     SPELL_HOLY_CHANNELING               = 51361,  // the Alliance Priests who do not fight
 

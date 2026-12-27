@@ -44,7 +44,9 @@
 #include "TaskScheduler.h"
 #include "TemporarySummon.h"
 #include "Transport.h"
+#include "Vehicle.h"
 #include "broken_shore.h"
+#include <algorithm>
 #include <array>
 #include <functional>
 #include <span>
@@ -376,10 +378,14 @@ static constexpr float PortalAnchorDistance = 25.0f;
 // about 15 yards out, and the spires stand more than 50 yards apart.
 static constexpr float SpireCrystalDistance = 30.0f;
 
-// How long an Anchoring Crystal takes to go round its spire, which is a guess, and how many points its
-// circle is made of. The core leaves out the point a crystal starts at, which shows the less the more there are.
-static constexpr float CrystalLapTime = 20.0f;
-static constexpr uint8 CrystalCircleSteps = 32;
+// The vehicle that carries the Anchoring Crystals goes round a circle this small, so that they go round the spire.
+// Radius, points and times are from a retail sniff (12.1.7.71586). Most of them take the longer time for a lap.
+static constexpr float AnchorVehicleRadius = 0.5f;
+static constexpr uint8 AnchorVehicleSteps = 8;
+static constexpr float AnchorVehicleLapTime = 33.0f;
+static constexpr float AnchorVehicleFastLapTime = 16.5f;
+static constexpr std::array<ObjectGuid::LowType, 4> FastAnchorVehicleSpawns = { 14600151, 14600153, 14601617, 14601618 };
+static constexpr uint8 AnchorVehicleSeats = 3;
 
 // The core ends a circle after one lap unless it is told how long the circling is to last
 static constexpr Milliseconds CrystalCirclingTime = 12h;
@@ -2623,39 +2629,83 @@ struct npc_broken_shore_ship_crew : public NullCreatureAI
 };
 
 // 91704, 110618 - Anchoring Crystal
-// Circles the Spire of Woe or the Legion's cannon it is spawned at, at the distance and height it is spawned at, and does nothing
-// else. It floats (CREATURE_STATIC_FLAG_FLOATING), which makes the circle a level one. For a creature on the
-// ground the core looks up the ground under every point of the circle, finds none where that is more than
-// half a yard above the height it is given, and sends the creature down through the beach.
+// Rides round the Spire of Woe or the Legion's cannon that it holds, and does nothing else
 struct npc_broken_shore_anchoring_crystal : public NullCreatureAI
 {
-    npc_broken_shore_anchoring_crystal(Creature* creature) : NullCreatureAI(creature), _radius(0.0f) { }
+    npc_broken_shore_anchoring_crystal(Creature* creature) : NullCreatureAI(creature) { }
+};
 
-    // The circling is started here and not when the crystal appears, because its spire may appear after it,
-    // and started again when something has stopped it
-    void UpdateAI(uint32 /*diff*/) override
+// 109494 - Anchor Vehicle
+// Stands unseen in the middle of a Spire of Woe or a cannon of the Legion's, turns, and has the Anchoring Crystals as
+// passengers. The runes around the spire are its aura, which is gone with the last crystal.
+struct npc_broken_shore_anchor_vehicle : public NullCreatureAI
+{
+    npc_broken_shore_anchor_vehicle(Creature* creature) : NullCreatureAI(creature), _centre(creature->GetHomePosition()) { }
+
+    void JustAppeared() override
     {
-        if (me->GetMotionMaster()->GetCurrentMovementGeneratorType() == EFFECT_MOTION_TYPE
-            || me->HasUnitState(UNIT_STATE_ROOT | UNIT_STATE_STUNNED | UNIT_STATE_CONFUSED | UNIT_STATE_FLEEING))
+        DoCastSelf(SPELL_SPIRE_VISUAL);
+
+        // The crystals may appear after it
+        _scheduler.Schedule(0s, [this](TaskContext context)
+        {
+            if (!TakeCrystals())
+                context.Repeat(500ms);
+        });
+    }
+
+    void PassengerBoarded(Unit* /*passenger*/, int8 /*seatId*/, bool apply) override
+    {
+        if (apply || !me->GetVehicleKit())
             return;
 
-        if (!_radius)
-        {
-            GameObject* spire = me->FindNearestGameObject(me->GetEntry() == NPC_ANCHORING_CRYSTAL ? GO_SPIRE_OF_WOE : GO_LEGION_SIEGE_CANNON, SpireCrystalDistance);
-            if (!spire)
+        for (uint8 seat = 0; seat < AnchorVehicleSeats; ++seat)
+            if (Unit* crystal = me->GetVehicleKit()->GetPassenger(seat); crystal && crystal->IsAlive())
                 return;
 
-            _circleCentre.Relocate(spire->GetPositionX(), spire->GetPositionY(), me->GetPositionZ());
-            _radius = me->GetExactDist2d(spire);
-        }
+        me->RemoveAurasDueToSpell(SPELL_SPIRE_VISUAL);
+    }
 
-        me->GetMotionMaster()->MoveCirclePath(_circleCentre.GetPositionX(), _circleCentre.GetPositionY(), _circleCentre.GetPositionZ(), _radius, false,
-            CrystalCircleSteps, CrystalCirclingTime, 2.0f * float(M_PI) * _radius / CrystalLapTime);
+    void UpdateAI(uint32 diff) override
+    {
+        _scheduler.Update(diff);
+
+        if (me->GetMotionMaster()->GetCurrentMovementGeneratorType() == EFFECT_MOTION_TYPE)
+            return;
+
+        bool fast = std::ranges::find(FastAnchorVehicleSpawns, me->GetSpawnId()) != FastAnchorVehicleSpawns.end();
+        me->GetMotionMaster()->MoveCirclePath(_centre.GetPositionX(), _centre.GetPositionY(), _centre.GetPositionZ(), AnchorVehicleRadius, false,
+            AnchorVehicleSteps, CrystalCirclingTime, 2.0f * float(M_PI) * AnchorVehicleRadius / (fast ? AnchorVehicleFastLapTime : AnchorVehicleLapTime));
     }
 
 private:
-    Position _circleCentre;
-    float _radius;
+    // Returns whether every seat is taken
+    bool TakeCrystals()
+    {
+        for (uint32 entry : { NPC_ANCHORING_CRYSTAL, NPC_ANCHORING_CRYSTAL_CITY })
+        {
+            std::vector<Creature*> crystals;
+            me->GetCreatureListWithEntryInGrid(crystals, entry, SpireCrystalDistance);
+            for (Creature* crystal : crystals)
+            {
+                if (_seatsTaken >= AnchorVehicleSeats)
+                    return true;
+
+                if (!crystal->IsAlive() || crystal->GetVehicle() || !_crystals.insert(crystal->GetGUID()).second)
+                    continue;
+
+                crystal->CastSpell(me, SPELL_RIDE_ANCHOR_VEHICLE, CastSpellExtraArgs(TRIGGERED_FULL_MASK)
+                    .AddSpellMod(SPELLVALUE_BASE_POINT0, ++_seatsTaken));
+            }
+        }
+
+        return _seatsTaken >= AnchorVehicleSeats;
+    }
+
+    Position _centre;
+    TaskScheduler _scheduler;
+    GuidSet _crystals;
+    uint8 _seatsTaken = 0;
 };
 
 // 114863 - Spire of Woe
@@ -3155,6 +3205,7 @@ void AddSC_scenario_broken_shore()
     RegisterCreatureAI(npc_captain_angelica_broken_shore);
     RegisterCreatureAI(npc_broken_shore_ship_crew);
     RegisterBrokenShoreCreatureAI(npc_broken_shore_anchoring_crystal);
+    RegisterBrokenShoreCreatureAI(npc_broken_shore_anchor_vehicle);
     RegisterBrokenShoreCreatureAI(npc_broken_shore_spire_of_woe);
     RegisterBrokenShoreCreatureAI(npc_broken_shore_eredar_chaos_guard);
     RegisterBrokenShoreCreatureAI(npc_broken_shore_command_ship);
