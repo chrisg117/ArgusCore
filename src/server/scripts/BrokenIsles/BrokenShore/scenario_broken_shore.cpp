@@ -2802,6 +2802,29 @@ class spell_broken_shore_cannonball : public SpellScript
     }
 };
 
+// What a player is told who gains it
+static constexpr uint32 BROADCAST_TEXT_GAIN_FOR_THE_ALLIANCE = 115911;
+
+// 185265 - For the Alliance!
+class spell_broken_shore_for_the_alliance : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return sBroadcastTextStore.HasRecord(BROADCAST_TEXT_GAIN_FOR_THE_ALLIANCE);
+    }
+
+    void Tell()
+    {
+        if (Player* player = GetHitPlayer())
+            GetCaster()->Whisper(BROADCAST_TEXT_GAIN_FOR_THE_ALLIANCE, player, true);
+    }
+
+    void Register() override
+    {
+        AfterHit += SpellHitFn(spell_broken_shore_for_the_alliance::Tell);
+    }
+};
+
 // 92074 - Alliance Priest
 // 112879 - Horde Priest
 // and the dead. They are for show: the priests stand and channel where they do not fight.
@@ -3214,6 +3237,7 @@ void AddSC_scenario_broken_shore()
     RegisterBrokenShoreCreatureAI(npc_broken_shore_scenery);
     RegisterSpellScript(spell_broken_shore_felsoul_inferno);
     RegisterSpellScript(spell_broken_shore_cannonball);
+    RegisterSpellScript(spell_broken_shore_for_the_alliance);
     RegisterSpellScript(spell_broken_shore_gateway_destruction);
     RegisterSpellScript(spell_broken_shore_hellfire_cannons);
 }
