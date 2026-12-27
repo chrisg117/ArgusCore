@@ -362,8 +362,6 @@ enum BrokenShoreConversations
     // Defeat the Commander
     CONVERSATION_ARGANOTH_COMES         = 953,
     CONVERSATION_ARGANOTH_LANDS         = 954,
-    CONVERSATION_ARGANOTH_LOW_HEALTH    = 957,
-    CONVERSATION_ARGANOTH_INFERNO       = 1050,
 
     // Find Varian
     CONVERSATION_ARGANOTH_SLAIN         = 958,

@@ -701,6 +701,10 @@ public:
                 case DATA_START_CONVERSATION:
                     StartConversation(data);
                     break;
+                // Somebody speaks this long without one
+                case DATA_CONVERSATION_PLAYING:
+                    _conversationTime = Milliseconds(data);
+                    break;
                 default:
                     break;
             }

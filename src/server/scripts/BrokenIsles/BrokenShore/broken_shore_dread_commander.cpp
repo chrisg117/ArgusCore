@@ -16,9 +16,11 @@
  */
 
 #include "ScriptMgr.h"
+#include "DB2Stores.h"
 #include "InstanceScript.h"
 #include "MotionMaster.h"
 #include "ScriptedCreature.h"
+#include "TaskScheduler.h"
 #include "broken_shore.h"
 
 // Where he flies to before he comes down, and the way he flies over the beach until then (waypoint_path)
@@ -29,6 +31,22 @@ static constexpr float ArganothFlightSpeed = 30.0f;
 // How much of his health he has left when he says that the master will mend his flesh, which takes him 16 seconds.
 // From the same sniff as the rest.
 static constexpr int32 ArganothLowHealth = 45;
+
+// What he says in the fight, and Jaina's warning, as broadcast texts. On retail they are the conversations 957 and 1050, from
+// which the times are, and his last words cut them off. A 7.3.5 client plays both at once, and goes on with a voice when its
+// conversation is removed. So here each voice is a sound of the speaker's, which can be stopped.
+enum ArganothBroadcastTexts
+{
+    BROADCAST_TEXT_STAYED_HOME          = 95567,
+    BROADCAST_TEXT_MEND_MY_FLESH        = 95568,
+    BROADCAST_TEXT_INFERNO              = 95056,
+    BROADCAST_TEXT_JAINA_INFERNALS      = 95058
+};
+
+static constexpr Milliseconds ArganothMendMyFleshDelay = 3478ms;
+static constexpr Milliseconds ArganothLowHealthTalkTime = 19548ms;
+static constexpr Milliseconds JainaInfernalsDelay = 7036ms;
+static constexpr Milliseconds ArganothInfernoTalkTime = 8487ms;
 
 enum ArganothEvents
 {
@@ -98,6 +116,7 @@ struct npc_broken_shore_dread_commander_arganoth : public ScriptedAI
     void Reset() override
     {
         _events.Reset();
+        _talk.CancelAll();
         _summons.DespawnAll();
         _lowHealth = false;
         _saidLowHealthLine = false;
@@ -129,6 +148,7 @@ struct npc_broken_shore_dread_commander_arganoth : public ScriptedAI
     void JustDied(Unit* /*killer*/) override
     {
         _summons.DespawnAll();
+        me->StopDistanceSound();
     }
 
     void UpdateAI(uint32 diff) override
@@ -137,12 +157,15 @@ struct npc_broken_shore_dread_commander_arganoth : public ScriptedAI
             return;
 
         _events.Update(diff);
+        _talk.Update(diff);
 
         // He does not talk over himself or the leaders
         if (_lowHealth && !_saidLowHealthLine && !IsConversationPlaying())
         {
             _saidLowHealthLine = true;
-            StartConversation(CONVERSATION_ARGANOTH_LOW_HEALTH);
+            SetTalkTime(ArganothLowHealthTalkTime);
+            Speak(me, BROADCAST_TEXT_STAYED_HOME);
+            _talk.Schedule(ArganothMendMyFleshDelay, [this](TaskContext /*context*/) { Speak(me, BROADCAST_TEXT_MEND_MY_FLESH); });
         }
 
         if (me->HasUnitState(UNIT_STATE_CASTING))
@@ -168,7 +191,14 @@ struct npc_broken_shore_dread_commander_arganoth : public ScriptedAI
                         break;
 
                     _saidInferno = true;
-                    StartConversation(CONVERSATION_ARGANOTH_INFERNO);
+                    SetTalkTime(ArganothInfernoTalkTime);
+                    Speak(me, BROADCAST_TEXT_INFERNO);
+                    _talk.Schedule(JainaInfernalsDelay, [this](TaskContext /*context*/)
+                    {
+                        if (InstanceScript* instance = me->GetInstanceScript())
+                            if (Creature* jaina = instance->GetCreature(DATA_LADY_JAINA_PROUDMOORE))
+                                Speak(jaina, BROADCAST_TEXT_JAINA_INFERNALS);
+                    });
                     break;
                 default:
                     break;
@@ -180,10 +210,19 @@ struct npc_broken_shore_dread_commander_arganoth : public ScriptedAI
     }
 
 private:
-    void StartConversation(uint32 conversationId)
+    // Yells a text with its voice, which StopDistanceSound ends
+    static void Speak(Creature* speaker, uint32 broadcastTextId)
+    {
+        speaker->Yell(broadcastTextId);
+        if (BroadcastTextEntry const* text = sBroadcastTextStore.LookupEntry(broadcastTextId))
+            speaker->PlayDistanceSound(text->SoundKitID[speaker->GetGender() == GENDER_FEMALE ? 1 : 0]);
+    }
+
+    // Nobody else starts to talk for that long
+    void SetTalkTime(Milliseconds time)
     {
         if (InstanceScript* instance = me->GetInstanceScript())
-            instance->SetData(DATA_START_CONVERSATION, conversationId);
+            instance->SetData(DATA_CONVERSATION_PLAYING, time.count());
     }
 
     bool IsConversationPlaying() const
@@ -193,6 +232,7 @@ private:
     }
 
     EventMap _events;
+    TaskScheduler _talk;
     SummonList _summons;
     bool _lowHealth;
     bool _saidLowHealthLine;
