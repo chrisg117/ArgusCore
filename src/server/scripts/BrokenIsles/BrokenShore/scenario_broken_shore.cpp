@@ -158,6 +158,9 @@ Position const GelbinBridgePosition = { 1414.0f, 2145.0f, 21.5f, 4.78f };
 Position const JainaFirstIcePosition  = { 1413.35f, 2137.95f, 21.84f, 4.974f };
 Position const JainaSecondIcePosition = { 1522.84f, 1802.42f, 37.33f, 5.393f };
 static constexpr float JainaIceTolerance = 1.0f;
+
+// Where Thrall stands as he makes the Horde's second bridge
+Position const ThrallEarthPosition = { 1434.56f, 1718.61f, 34.22f, 5.498f };
 static constexpr Milliseconds JainaPlacedDelay = 200ms;
 
 // Varian's forces stand in rows behind them: where the middle of the first row is, and how far apart the
@@ -250,15 +253,23 @@ static constexpr Milliseconds PainbringerNextDelay = 1500ms;
 // How close to Gul'dan a player dies. The nearest of the demons he brings before him stands almost 17 yards from him.
 static constexpr float GuldanDeathDistance = 15.0f;
 
-// How long after a bridge of ice of Jaina's appears it starts to form
-static constexpr Milliseconds BridgeFormDelay = 500ms;
+// What is seen of the bridges, which form as they appear. From a retail sniff (12.1.7.71586).
+static constexpr uint32 IceBridgeSpellVisual   = 60487;
+static constexpr uint32 EarthBridgeSpellVisual = 60510;
 
 // "Stop Gul'dan". When Jaina walks to where she makes her second bridge of ice, when she starts on it, when it is
 // there, and the Horde's with it, when the Horde leaves its ledge over that and when the forces cross Jaina's.
+// Thrall makes the Horde's: when he runs to where he makes it and how fast, when he starts on it, when he goes back to
+// the others and how long after the first of them he leaves, as the last.
 // Varian and Sylvanas talk once more when he is this near to its far end.
 static constexpr Milliseconds HordeLeavesDelay = 10900ms;
 static constexpr Milliseconds JainaToSecondIceDelay = 1200ms;
 static constexpr Milliseconds JainaSecondIceDelay = 4s;
+static constexpr Milliseconds ThrallToEarthDelay = 400ms;
+static constexpr float ThrallToEarthSpeed = 10.5f;
+static constexpr Milliseconds ThrallEarthDelay = 4500ms;
+static constexpr Milliseconds ThrallBackDelay = 12500ms;
+static constexpr Milliseconds ThrallLeavesDelay = 10100ms;
 static constexpr Milliseconds SecondBridgeDelay = 10100ms;
 static constexpr Milliseconds SecondCrossDelay = 13s;
 static constexpr float VarianAtTheChasmDistance = 15.0f;
@@ -721,15 +732,11 @@ public:
                         go->DespawnOrUnsummon(SpireFallTime);
                     }
                     break;
-                // A bridge of ice is spawned as a closed door and opened a moment after it appears. The
-                // model's animation for a door that opens is the ice forming, and a client only plays it
-                // for a door it already has; an open door then shows the finished bridge.
-                case GO_ICE_BRIDGE:
-                    _scheduler.Schedule(BridgeFormDelay, [this, guid = go->GetGUID()](TaskContext /*context*/)
-                    {
-                        if (GameObject* bridge = instance->GetGameObject(guid))
-                            bridge->SetGoState(GO_STATE_ACTIVE);
-                    });
+                case GO_BRIDGE_JAINA:
+                    go->SetUInt32Value(GAMEOBJECT_SPELL_VISUAL_ID, IceBridgeSpellVisual);
+                    break;
+                case GO_BRIDGE_THRALL:
+                    go->SetUInt32Value(GAMEOBJECT_SPELL_VISUAL_ID, EarthBridgeSpellVisual);
                     break;
                 default:
                     break;
@@ -1934,7 +1941,8 @@ public:
         // Gul'dan has said his last. It is the last stage of the scenario.
         // Varian and Sylvanas talk across the pool, and the Horde leaves for the ridge. Jaina makes a bridge of ice
         // from the ledge where Krosus was fought to the slope below the height that Gul'dan stands on; the Alliance
-        // crosses it and gathers before him, and Varian and he have their words. Gul'dan brings two rows of demons
+        // crosses it and gathers before him, and Varian and he have their words. Thrall makes a bridge of earth for the
+        // Horde at the same time. Gul'dan brings two rows of demons
         // before him, which are fought one after the other, and then the Legion, which is not.
         // TODO: what the Horde does on the ridge.
         void StartStopGuldan()
@@ -1972,10 +1980,31 @@ public:
             {
                 MakeIce(JainaSecondIcePosition, TASK_GROUP_STOP_GULDAN);
             });
+            _scheduler.Schedule(ThrallToEarthDelay, TASK_GROUP_STOP_GULDAN, [this](TaskContext /*context*/)
+            {
+                if (Creature* thrall = GetCreature(DATA_THRALL))
+                {
+                    thrall->SetEmoteState(EMOTE_ONESHOT_NONE);
+                    thrall->SetWalk(false);
+                    thrall->GetMotionMaster()->MovePoint(0, ThrallEarthPosition, true, ThrallEarthPosition.GetOrientation(), ThrallToEarthSpeed);
+                }
+            });
+            _scheduler.Schedule(ThrallEarthDelay, TASK_GROUP_STOP_GULDAN, [this](TaskContext /*context*/)
+            {
+                if (Creature* thrall = GetCreature(DATA_THRALL))
+                    thrall->CastSpell(thrall, SPELL_SUMMON_EARTH, true);
+            });
             _scheduler.Schedule(SecondBridgeDelay, TASK_GROUP_STOP_GULDAN, [this](TaskContext /*context*/)
             {
                 EndIceSpell();
+                if (Creature* thrall = GetCreature(DATA_THRALL))
+                    thrall->RemoveAurasDueToSpell(SPELL_SUMMON_EARTH);
                 instance->SpawnGroupSpawn(SPAWN_GROUP_BRIDGE_TO_GULDAN, true);
+            });
+            _scheduler.Schedule(ThrallBackDelay, TASK_GROUP_STOP_GULDAN, [this](TaskContext /*context*/)
+            {
+                if (Creature* thrall = GetCreature(DATA_THRALL))
+                    thrall->GetMotionMaster()->MovePoint(0, thrall->GetHomePosition());
             });
             _scheduler.Schedule(SecondCrossDelay, TASK_GROUP_STOP_GULDAN, [this](TaskContext /*context*/)
             {
@@ -1994,8 +2023,8 @@ public:
             });
         }
 
-        // The Horde's leaders and those with them run from their ledge over a bridge of ice of their own and up to the
-        // ridge, where they stay
+        // The Horde's leaders and those with them run from their ledge over Thrall's bridge of earth and up to the ridge,
+        // where they stay
         void HordeLeaves()
         {
             Creature* sylvanas = GetCreature(DATA_LADY_SYLVANAS_WINDRUNNER);
@@ -2009,7 +2038,8 @@ public:
                     || creature->GetExactDist2d(sylvanas) > HordeForcesDistance)
                     continue;
 
-                _scheduler.Schedule(randtime(0ms, HordeSetOffSpread), [this, guid = creature->GetGUID()](TaskContext /*context*/)
+                Milliseconds const setOffDelay = creature->GetEntry() == NPC_THRALL ? ThrallLeavesDelay : randtime(0ms, HordeSetOffSpread);
+                _scheduler.Schedule(setOffDelay, [this, guid = creature->GetGUID()](TaskContext /*context*/)
                 {
                     Creature* creature = instance->GetCreature(guid);
                     if (!creature)
