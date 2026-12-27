@@ -143,6 +143,10 @@ namespace Movement
          */
         void SetSteering();
 
+        /* Enables steering that looks only half a second ahead and does not slow down or turn for obstacles. Disabled by default
+         */
+        void SetFastSteering();
+
         /* Enables no-speed limit
          * if not set, the speed will be limited by certain flags to 50.0f, and otherwise 28.0f
          */
@@ -180,6 +184,7 @@ namespace Movement
     inline void MoveSplineInit::SetOrientationFixed(bool enable) { args.flags.OrientationFixed = enable; }
     inline void MoveSplineInit::SetJumpOrientationFixed(bool enable) { args.flags.JumpOrientationFixed = enable; }
     inline void MoveSplineInit::SetSteering() { args.flags.Steering = true; }
+    inline void MoveSplineInit::SetFastSteering() { args.flags.FastSteering = true; }
     inline void MoveSplineInit::SetUnlimitedSpeed() { args.flags.UnlimitedSpeed = true; }
 
     inline void MoveSplineInit::SetParabolic(float amplitude, float start_time)
