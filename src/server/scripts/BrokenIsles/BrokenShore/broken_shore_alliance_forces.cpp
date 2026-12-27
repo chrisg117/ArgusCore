@@ -225,8 +225,7 @@ enum BrokenShoreFighterBridge
 // 110627 - Gilnean Druid
 // 114466 - Darnassus Sentinel
 // The Alliance's forces. While the instance script has them charge they go for a Spire of Woe and fight the
-// demons around it, and move on to the next when it has fallen. The Anchoring Crystals that hold it are
-// left to players. When the demons' commander has come they go for him. Where no spire stands they fight
+// demons around it and the Anchoring Crystals that hold it, and move on to the next when it has fallen. When the demons' commander has come they go for him. Where no spire stands they fight
 // the demons around them, and gather where the instance script has them when there are none. Some fight from
 // afar (RangedFighters), and most have abilities (FighterAbilities).
 struct npc_broken_shore_alliance_soldier : public ScriptedAI
@@ -780,12 +779,28 @@ protected:
         return nullptr;
     }
 
+    // Whether the fighter goes for the Anchoring Crystals of a Spire of Woe and for Shielded Anchors, as a retail sniff
+    // (12.1.7.71586) has them all do
+    virtual bool AttacksAnchors() const { return true; }
+
 private:
-    // The Anchoring Crystals and Shielded Anchors are left to players
     bool IsDemonToFight(Unit const* unit) const
     {
-        return unit->GetEntry() != NPC_ANCHORING_CRYSTAL && unit->GetEntry() != NPC_SHIELDED_ANCHOR
-            && unit->GetEntry() != NPC_ANCHORING_CRYSTAL_CITY && me->IsValidAttackTarget(unit);
+        switch (unit->GetEntry())
+        {
+            // The crystals in the Black City are left to players, or the city would fall sooner than it does on retail
+            case NPC_ANCHORING_CRYSTAL_CITY:
+                return false;
+            case NPC_ANCHORING_CRYSTAL:
+            case NPC_SHIELDED_ANCHOR:
+                if (!AttacksAnchors() || unit->HasAura(SPELL_CHAOS_SHIELD))
+                    return false;
+                break;
+            default:
+                break;
+        }
+
+        return me->IsValidAttackTarget(unit);
     }
 
     // The demon nearest to the fighter among those around the spire, or around the fighter itself once
@@ -894,6 +909,9 @@ protected:
     {
         return GetFront() != nullptr;
     }
+
+    // The instance script has the Horde's spires and anchors fall as the Alliance gets on with its own
+    bool AttacksAnchors() const override { return false; }
 
     void Think() override
     {
