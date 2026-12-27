@@ -1306,59 +1306,69 @@ void Map::RemoveAreaTriggerFromMoveList(AreaTrigger* at)
 
 void Map::MoveAllCreaturesInMoveList()
 {
-    _creatureToMoveLock = true;
-    for (std::vector<Creature*>::iterator itr = _creaturesToMove.begin(); itr != _creaturesToMove.end(); ++itr)
+    // Passengers follow once the list is done with: nothing can be added to it before that, and those that change
+    // cells as well have to be. They are moved in the next round.
+    while (!_creaturesToMove.empty())
     {
-        Creature* c = *itr;
-        if (c->FindMap() != this) //pet is teleported to another map
-            continue;
+        std::vector<Creature*> movedVehicles;
 
-        if (c->_moveState != MAP_OBJECT_CELL_MOVE_ACTIVE)
+        _creatureToMoveLock = true;
+        for (std::vector<Creature*>::iterator itr = _creaturesToMove.begin(); itr != _creaturesToMove.end(); ++itr)
         {
-            c->_moveState = MAP_OBJECT_CELL_MOVE_NONE;
-            continue;
-        }
+            Creature* c = *itr;
+            if (c->FindMap() != this) //pet is teleported to another map
+                continue;
 
-        c->_moveState = MAP_OBJECT_CELL_MOVE_NONE;
-        if (!c->IsInWorld())
-            continue;
-
-        // do move or do move to respawn or remove creature if previous all fail
-        if (CreatureCellRelocation(c, Cell(c->_newPosition.m_positionX, c->_newPosition.m_positionY)))
-        {
-            // update pos
-            c->Relocate(c->_newPosition);
-            if (c->IsVehicle())
-                c->GetVehicleKit()->RelocatePassengers();
-            //CreatureRelocationNotify(c, new_cell, new_cell.cellCoord());
-            c->UpdatePositionData();
-            c->UpdateObjectVisibility(false);
-        }
-        else
-        {
-            // if creature can't be move in new cell/grid (not loaded) move it to repawn cell/grid
-            // creature coordinates will be updated and notifiers send
-            if (!CreatureRespawnRelocation(c, false))
+            if (c->_moveState != MAP_OBJECT_CELL_MOVE_ACTIVE)
             {
-                // ... or unload (if respawn grid also not loaded)
+                c->_moveState = MAP_OBJECT_CELL_MOVE_NONE;
+                continue;
+            }
+
+            c->_moveState = MAP_OBJECT_CELL_MOVE_NONE;
+            if (!c->IsInWorld())
+                continue;
+
+            // do move or do move to respawn or remove creature if previous all fail
+            if (CreatureCellRelocation(c, Cell(c->_newPosition.m_positionX, c->_newPosition.m_positionY)))
+            {
+                // update pos
+                c->Relocate(c->_newPosition);
+                if (c->IsVehicle())
+                    movedVehicles.push_back(c);
+                //CreatureRelocationNotify(c, new_cell, new_cell.cellCoord());
+                c->UpdatePositionData();
+                c->UpdateObjectVisibility(false);
+            }
+            else
+            {
+                // if creature can't be move in new cell/grid (not loaded) move it to repawn cell/grid
+                // creature coordinates will be updated and notifiers send
+                if (!CreatureRespawnRelocation(c, false))
+                {
+                    // ... or unload (if respawn grid also not loaded)
 #ifdef TRINITY_DEBUG
-                TC_LOG_DEBUG("maps", "Creature {} cannot be move to unloaded respawn grid.", c->GetGUID().ToString());
+                    TC_LOG_DEBUG("maps", "Creature {} cannot be move to unloaded respawn grid.", c->GetGUID().ToString());
 #endif
-                //AddObjectToRemoveList(Pet*) should only be called in Pet::Remove
-                //This may happen when a player just logs in and a pet moves to a nearby unloaded cell
-                //To avoid this, we can load nearby cells when player log in
-                //But this check is always needed to ensure safety
-                /// @todo pets will disappear if this is outside CreatureRespawnRelocation
-                //need to check why pet is frequently relocated to an unloaded cell
-                if (c->IsPet())
-                    ((Pet*)c)->Remove(PET_SAVE_NOT_IN_SLOT, true);
-                else
-                    AddObjectToRemoveList(c);
+                    //AddObjectToRemoveList(Pet*) should only be called in Pet::Remove
+                    //This may happen when a player just logs in and a pet moves to a nearby unloaded cell
+                    //To avoid this, we can load nearby cells when player log in
+                    //But this check is always needed to ensure safety
+                    /// @todo pets will disappear if this is outside CreatureRespawnRelocation
+                    //need to check why pet is frequently relocated to an unloaded cell
+                    if (c->IsPet())
+                        ((Pet*)c)->Remove(PET_SAVE_NOT_IN_SLOT, true);
+                    else
+                        AddObjectToRemoveList(c);
+                }
             }
         }
+        _creaturesToMove.clear();
+        _creatureToMoveLock = false;
+
+        for (Creature* vehicle : movedVehicles)
+            vehicle->GetVehicleKit()->RelocatePassengers();
     }
-    _creaturesToMove.clear();
-    _creatureToMoveLock = false;
 }
 
 void Map::MoveAllGameObjectsInMoveList()
