@@ -200,8 +200,10 @@ enum BrokenShoreGameObjectIds
     GO_LEGION_PORTAL_3                  = 254017,
     GO_LEGION_PORTAL_4                  = 254018,
 
-    // A custom template: the object Blizzard spawns for Jaina's bridge of ice is not known
-    GO_ICE_BRIDGE                       = 1460001
+    // The bridges over the gaps: Jaina's of ice and Thrall's of earth. The model of either draws nothing, what is
+    // seen is a spell visual.
+    GO_BRIDGE_JAINA                     = 242549,
+    GO_BRIDGE_THRALL                    = 254234
 };
 
 enum BrokenShoreSpells
@@ -250,6 +252,7 @@ enum BrokenShoreSpells
     SPELL_STAGE_3_SCENE                 = 181926,
 
     SPELL_SUMMON_ICE                    = 220571, // Jaina, as her bridges of ice form
+    SPELL_SUMMON_EARTH                  = 224826, // Thrall, as his bridges of earth form
 
     // Gul'dan holds Tirion over the pool with the first, over and over
     SPELL_FEL_CHAINS                    = 186589,
