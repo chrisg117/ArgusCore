@@ -226,11 +226,10 @@ static constexpr Milliseconds IntoTheCityDelay = 24700ms;
 static constexpr uint32 BlackCityHalfwayPoints = 150;
 
 // The Horde razes its own side of the city, which is not here, and that counts as well: this many points, this often,
-// up to this many. In a retail sniff (12.1.7.71586) 157 of the 300 points came from what the player could not see, over
+// for as long as the assault takes. In a retail sniff (12.1.7.71586) 157 of the 300 points came from what the player could not see, over
 // the three minutes that the assault took.
 static constexpr Milliseconds HordeAssaultPeriod = 2400ms;
 static constexpr uint32 HordeAssaultPoints = 2;
-static constexpr uint32 HordeAssaultPointsMax = 150;
 
 // How long what the blast of the falling portal comes from stays
 static constexpr Seconds GatewayBlastTime = 10s;
@@ -1512,18 +1511,13 @@ public:
         // The Horde's share of the Black City
         void StartTheHordesAssault()
         {
-            _hordeAssaultPoints = 0;
             _scheduler.Schedule(HordeAssaultPeriod, TASK_GROUP_RAZE_THE_BLACK_CITY, [this](TaskContext context)
             {
                 // There is nobody to count it for while players are away
                 if (instance->HavePlayers())
-                {
                     AddBlackCityPoints(HordeAssaultPoints);
-                    _hordeAssaultPoints += HordeAssaultPoints;
-                }
 
-                if (_hordeAssaultPoints < HordeAssaultPointsMax)
-                    context.Repeat(HordeAssaultPeriod);
+                context.Repeat(HordeAssaultPeriod);
             });
         }
 
@@ -2320,7 +2314,6 @@ public:
         uint8 _spiresDestroyed;
         uint8 _allianceRallyPoint;
         uint32 _blackCityPoints;
-        uint32 _hordeAssaultPoints = 0;
         GuidVector _conversations;
         Milliseconds _conversationTime = 0ms;
         bool _allianceForcesCharging;
