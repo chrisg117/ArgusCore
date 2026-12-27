@@ -20,6 +20,7 @@
 #include "GameTime.h"
 #include "Log.h"
 #include "Map.h"
+#include "MovementPackets.h"
 #include "ObjectAccessor.h"
 #include "PhasingHandler.h"
 #include "Player.h"
@@ -209,10 +210,28 @@ void DynamicObject::RemoveAura()
         _removedAura->_Remove(AURA_REMOVE_BY_DEFAULT);
 }
 
+// A channel that moving does not end leaves the player without control for as long as they look from elsewhere. The
+// client crashes if a player who still has control lets go of a movement key just as the view changes.
+static bool TakesControlFromCaster(DynamicObject const* view)
+{
+    SpellInfo const* spellInfo = sSpellMgr->GetSpellInfo(view->GetSpellId(), DIFFICULTY_NONE);
+    return spellInfo && spellInfo->IsMoveAllowedChannel();
+}
+
+static void SendActiveMover(Player* player, ObjectGuid const& moverGuid)
+{
+    WorldPackets::Movement::MoveSetActiveMover packet;
+    packet.MoverGUID = moverGuid;
+    player->SendDirectMessage(packet.Write());
+}
+
 void DynamicObject::SetCasterViewpoint()
 {
     if (Player* caster = _caster->ToPlayer())
     {
+        if (TakesControlFromCaster(this))
+            SendActiveMover(caster, ObjectGuid::Empty);
+
         caster->SetViewpoint(this, true);
         _isViewpoint = true;
     }
@@ -222,6 +241,9 @@ void DynamicObject::RemoveCasterViewpoint()
 {
     if (Player* caster = _caster->ToPlayer())
     {
+        if (TakesControlFromCaster(this))
+            SendActiveMover(caster, caster->GetUnitBeingMoved()->GetGUID());
+
         caster->SetViewpoint(this, false);
         _isViewpoint = false;
     }
