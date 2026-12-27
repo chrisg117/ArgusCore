@@ -2642,7 +2642,7 @@ struct npc_broken_shore_anchoring_crystal : public NullCreatureAI
 // passengers. The runes around the spire are its aura, which is gone with the last crystal.
 struct npc_broken_shore_anchor_vehicle : public NullCreatureAI
 {
-    npc_broken_shore_anchor_vehicle(Creature* creature) : NullCreatureAI(creature), _centre(creature->GetHomePosition()) { }
+    npc_broken_shore_anchor_vehicle(Creature* creature) : NullCreatureAI(creature) { }
 
     void JustAppeared() override
     {
@@ -2684,21 +2684,31 @@ private:
     // in jerks, which are yards for its passengers.
     void InitCircle(Movement::MoveSplineInit& init) const
     {
-        init.Path().emplace_back(me->GetPositionX(), me->GetPositionY(), me->GetPositionZ());
+        // It is on the circle, and looks along it
+        Position const& start = me->GetHomePosition();
+        float angle = start.GetOrientation() - float(M_PI_2);
+        float centreX = start.GetPositionX() - AnchorVehicleRadius * std::cos(angle);
+        float centreY = start.GetPositionY() - AnchorVehicleRadius * std::sin(angle);
 
-        float angle = _centre.GetOrientation();
-        for (uint8 i = 0; i < AnchorVehicleSteps; ++i, angle += 2.0f * float(M_PI) / AnchorVehicleSteps)
-            init.Path().emplace_back(_centre.GetPositionX() + AnchorVehicleRadius * std::cos(angle),
-                _centre.GetPositionY() + AnchorVehicleRadius * std::sin(angle), _centre.GetPositionZ());
+        init.Path().emplace_back(start.GetPositionX(), start.GetPositionY(), start.GetPositionZ());
+        for (uint8 i = 0; i < AnchorVehicleSteps; ++i)
+        {
+            angle += 2.0f * float(M_PI) / AnchorVehicleSteps;
+            init.Path().emplace_back(centreX + AnchorVehicleRadius * std::cos(angle), centreY + AnchorVehicleRadius * std::sin(angle), start.GetPositionZ());
+        }
 
+        // Without the fast steering a client has the vehicle slow down for obstacles and then catch up
         init.SetFly();
         init.SetSmooth();
         init.SetCyclic();
         init.SetUncompressed();
         init.SetSteering();
+        init.SetFastSteering();
 
+        // The first lap goes on to the second point, and every lap after it takes as long as the first
         bool fast = std::ranges::find(FastAnchorVehicleSpawns, me->GetSpawnId()) != FastAnchorVehicleSpawns.end();
-        init.SetVelocity(2.0f * float(M_PI) * AnchorVehicleRadius / (fast ? AnchorVehicleFastLapTime : AnchorVehicleLapTime));
+        float length = 2.0f * float(M_PI) * AnchorVehicleRadius * (AnchorVehicleSteps + 1) / AnchorVehicleSteps;
+        init.SetVelocity(length / (fast ? AnchorVehicleFastLapTime : AnchorVehicleLapTime));
     }
 
     // Returns whether every seat is taken
@@ -2724,7 +2734,6 @@ private:
         return _seatsTaken >= AnchorVehicleSeats;
     }
 
-    Position _centre;
     TaskScheduler _scheduler;
     GuidSet _crystals;
     uint8 _seatsTaken = 0;
