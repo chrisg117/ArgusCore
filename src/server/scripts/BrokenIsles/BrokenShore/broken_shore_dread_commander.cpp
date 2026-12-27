@@ -199,7 +199,82 @@ private:
     bool _saidInferno;
 };
 
+// Where he stops to roar on his way to the Horde's beach, how fast he gets there, and where he goes from there. From the same sniff.
+static constexpr Position AzgalorAboveTheBeach = { 665.61f, 1928.04f, 4.89f };
+static constexpr Position AzgalorOnTheBeach = { 621.9f, 1918.24f, 1.91f };
+static constexpr float AzgalorChargeSpeed = 19.7f;
+
+enum AzgalorEvents
+{
+    EVENT_AZGALOR_FIGHT                 = 1,
+    EVENT_AZGALOR_FEL_CRACK
+};
+
+// 93719 - Fel Commander Azgalor
+// The Horde's counterpart of Dread Commander Arganoth. He watches from above the Horde's beach until the instance script
+// has him come down, when the last Spire of Woe there has fallen.
+struct npc_broken_shore_fel_commander_azgalor : public ScriptedAI
+{
+    npc_broken_shore_fel_commander_azgalor(Creature* creature) : ScriptedAI(creature) { }
+
+    void JustAppeared() override
+    {
+        me->SetImmuneToAll(true);
+        me->SetReactState(REACT_PASSIVE);
+    }
+
+    void DoAction(int32 action) override
+    {
+        if (action == ACTION_AZGALOR_ADVANCE)
+            me->GetMotionMaster()->MovePoint(POINT_ABOVE_THE_BEACH, AzgalorAboveTheBeach, true, {}, AzgalorChargeSpeed);
+    }
+
+    void MovementInform(uint32 type, uint32 id) override
+    {
+        if (type != POINT_MOTION_TYPE || id != POINT_ABOVE_THE_BEACH)
+            return;
+
+        me->HandleEmoteCommand(EMOTE_ONESHOT_BATTLE_ROAR);
+        _events.ScheduleEvent(EVENT_AZGALOR_FIGHT, 2500ms);
+    }
+
+    void JustEngagedWith(Unit* /*who*/) override
+    {
+        _events.ScheduleEvent(EVENT_AZGALOR_FEL_CRACK, 6s);
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        bool fighting = UpdateVictim();
+
+        _events.Update(diff);
+        while (uint32 eventId = _events.ExecuteEvent())
+        {
+            switch (eventId)
+            {
+                case EVENT_AZGALOR_FIGHT:
+                    me->SetImmuneToAll(false);
+                    me->SetReactState(REACT_AGGRESSIVE);
+                    me->SetHomePosition(AzgalorOnTheBeach);
+                    me->GetMotionMaster()->MovePoint(POINT_BEACH, AzgalorOnTheBeach);
+                    break;
+                case EVENT_AZGALOR_FEL_CRACK:
+                    if (fighting)
+                        DoCastVictim(SPELL_AZGALOR_FEL_CRACK);
+                    _events.Repeat(16s);
+                    break;
+                default:
+                    break;
+            }
+        }
+    }
+
+private:
+    EventMap _events;
+};
+
 void AddSC_broken_shore_dread_commander()
 {
+    RegisterBrokenShoreCreatureAI(npc_broken_shore_fel_commander_azgalor);
     RegisterBrokenShoreCreatureAI(npc_broken_shore_dread_commander_arganoth);
 }

@@ -126,7 +126,12 @@ static constexpr BrokenShoreRangedFighter RangedFighters[] =
     { NPC_GNOMEREGAN_TINKERER_2,         SPELL_ZAPMASTER_9000 },
     { NPC_GNOMEREGAN_TINKERER_3,         SPELL_ZAPMASTER_9000 },
     { NPC_GNOMEREGAN_TINKERER_4,         SPELL_ZAPMASTER_9000 },
-    { NPC_STORMWIND_PRIEST,              SPELL_HOLY_SMITE     }
+    { NPC_STORMWIND_PRIEST,              SPELL_HOLY_SMITE     },
+    { NPC_THRALL,                        SPELL_LIGHTNING_BOLT },
+    { NPC_LADY_SYLVANAS_WINDRUNNER,      SPELL_DARK_SHOT      },
+    { NPC_EARTHEN_RING_SHAMAN_1,         SPELL_LIGHTNING_BOLT },
+    { NPC_EARTHEN_RING_SHAMAN_2,         SPELL_LIGHTNING_BOLT },
+    { NPC_BILGEWATER_BLASTMASTER,        SPELL_SHOOT          }
 };
 
 // The abilities of the fighters, how long after the start of a fight they first cast each and how often from
@@ -174,7 +179,14 @@ static constexpr BrokenShoreFighterAbility FighterAbilities[] =
     { NPC_STORMWIND_KNIGHT_1,            SPELL_SHIELD_BLOCK,     ABILITY_TARGET_SELF,    30s,  60s },
     { NPC_STORMWIND_KNIGHT_2,            SPELL_SHIELD_BLOCK,     ABILITY_TARGET_SELF,    30s,  60s },
     { NPC_STORMWIND_KNIGHT_3,            SPELL_SHIELD_BLOCK,     ABILITY_TARGET_SELF,    30s,  60s },
-    { NPC_STORMWIND_KNIGHT_4,            SPELL_SHIELD_BLOCK,     ABILITY_TARGET_SELF,    30s,  60s }
+    { NPC_STORMWIND_KNIGHT_4,            SPELL_SHIELD_BLOCK,     ABILITY_TARGET_SELF,    30s,  60s },
+    { NPC_THRALL,                        SPELL_COMMAND_LIGHTNING, ABILITY_TARGET_VICTIM, 32s,  53s },
+    { NPC_THRALL,                        SPELL_COMMAND_EARTH,    ABILITY_TARGET_VICTIM,  42s,  57s },
+    { NPC_VOLJIN,                        SPELL_CLEAVE,           ABILITY_TARGET_SELF,    11s,  40s },
+    { NPC_BAINE_BLOODHOOF,               SPELL_THUNDERCLAP,      ABILITY_TARGET_SELF,    11s,  19s },
+    { NPC_EARTHEN_RING_SHAMAN_1,         SPELL_LAVA_BURST,       ABILITY_TARGET_VICTIM,   9s,  20s },
+    { NPC_EARTHEN_RING_SHAMAN_2,         SPELL_LAVA_BURST,       ABILITY_TARGET_VICTIM,   9s,  20s },
+    { NPC_SILVERMOON_BLOOD_KNIGHT,       SPELL_CRUSADER_STRIKE,  ABILITY_TARGET_VICTIM,   4s,   5s }
 };
 
 // An ability that cannot be cast just then, because its target is too far or the fighter casts something else,
@@ -304,6 +316,13 @@ struct npc_broken_shore_alliance_soldier : public ScriptedAI
 
         _thinkTimer = FighterThinkInterval;
 
+        Think();
+    }
+
+protected:
+    // What a fighter does next that is not fighting
+    virtual void Think()
+    {
         KeepWorgenForm();
 
         if (!IsCharging())
@@ -349,7 +368,6 @@ struct npc_broken_shore_alliance_soldier : public ScriptedAI
         }
     }
 
-protected:
     // In a fight the core does the hitting; this is for what else a fighter does
     void UpdateFight()
     {
@@ -381,6 +399,12 @@ protected:
     float GetDirectionFraction() const
     {
         return _direction / float(2 * M_PI);
+    }
+
+    virtual bool IsCharging() const
+    {
+        InstanceScript const* instance = me->GetInstanceScript();
+        return instance && instance->GetData(DATA_ALLIANCE_FORCES_CHARGING);
     }
 
 private:
@@ -424,12 +448,6 @@ private:
         InstanceScript const* instance = me->GetInstanceScript();
         if ((_worgenForm || (instance && instance->GetData(DATA_WORGEN_FORM))) && !me->HasAura(spell))
             DoCastSelf(spell);
-    }
-
-    bool IsCharging() const
-    {
-        InstanceScript const* instance = me->GetInstanceScript();
-        return instance && instance->GetData(DATA_ALLIANCE_FORCES_CHARGING);
     }
 
     // Whether the fighter is one of those who hold out with Varian before the demons' portal, and still does
@@ -481,7 +499,7 @@ private:
         float nextDistance = 0.0f;
         for (GameObject* spire : spires)
         {
-            if (spire->GetGoState() != GO_STATE_READY)
+            if (spire->GetGoState() != GO_STATE_READY || IsOnTheHordesSide(spire))
                 continue;
 
             float distance = spire->GetExactDist2d(ChargePosition);
@@ -682,6 +700,7 @@ private:
         return GetRallyPlace(rally);
     }
 
+protected:
     // Where the fighter waits there: a few yards from it, on its own side. Each leader has a place.
     Position GetRallyPlace(BrokenShoreRallyPoint const& rally) const
     {
@@ -695,6 +714,7 @@ private:
         return Position(x, y, me->GetMapHeight(x, y, rally.Z + 5.0f));
     }
 
+private:
     // Where the fighter waits at a spire, facing it
     Position GetPlaceAtSpire(GameObject* spire) const
     {
@@ -731,6 +751,7 @@ private:
         return true;
     }
 
+protected:
     // The demon nearest to the fighter of those around a place, but for those it cannot get to: some of them stand on
     // heights that no way leads up to from there
     Unit* FindDemonAt(BrokenShoreRallyPoint const& front) const
@@ -759,6 +780,7 @@ private:
         return nullptr;
     }
 
+private:
     // The Anchoring Crystals and Shielded Anchors are left to players
     bool IsDemonToFight(Unit const* unit) const
     {
@@ -853,6 +875,74 @@ private:
     uint32 _yellTimer;
 };
 
+// 90708 - Vol'jin
+// 90709 - Lady Sylvanas Windrunner
+// 90710 - Baine Bloodhoof
+// 90711 - Thrall
+// 90712, 97521 - Earthen Ring Shaman
+// 93704 - Darkspear Headhunter
+// 112921 - Bilgewater Blastmaster
+// 114479 - Silvermoon Blood Knight
+// The Horde's forces as the Alliance sees them, on their beach and inland. They fight the demons where the instance
+// script has them do so and wait there when there are none. Their leaders hold what they attack.
+struct npc_broken_shore_horde_soldier : public npc_broken_shore_alliance_soldier
+{
+    npc_broken_shore_horde_soldier(Creature* creature) : npc_broken_shore_alliance_soldier(creature) { }
+
+protected:
+    bool IsCharging() const override
+    {
+        return GetFront() != nullptr;
+    }
+
+    void Think() override
+    {
+        // On the way from one place to the next nothing keeps them
+        BrokenShoreRallyPoint const* front = GetFront();
+        if (!front || me->GetMotionMaster()->GetCurrentMovementGeneratorType() == WAYPOINT_MOTION_TYPE)
+            return;
+
+        if (Unit* demon = FindDemonAt(*front))
+        {
+            TakeOn(demon);
+            return;
+        }
+
+        Position place = GetRallyPlace(*front);
+        if (me->GetExactDist2d(place) > SpireStandTolerance && me->GetMotionMaster()->GetCurrentMovementGeneratorType() != POINT_MOTION_TYPE)
+        {
+            me->SetWalk(false);
+            me->GetMotionMaster()->MovePoint(POINT_RALLY, place);
+        }
+    }
+
+    void TakeOn(Unit* demon) override
+    {
+        if (me->IsElite())
+            demon->GetThreatManager().AddThreat(me, float(demon->GetMaxHealth()), nullptr, true, true);
+
+        npc_broken_shore_alliance_soldier::TakeOn(demon);
+    }
+
+private:
+    // Where the Horde fights that is not too far from the fighter
+    BrokenShoreRallyPoint const* GetFront() const
+    {
+        InstanceScript const* instance = me->GetInstanceScript();
+        if (!instance)
+            return nullptr;
+
+        for (uint32 type : { DATA_HORDE_BEACH_FRONT, DATA_HORDE_INLAND_FRONT })
+        {
+            uint32 front = instance->GetData(type);
+            if (front != HORDE_FRONT_NONE && front < HORDE_FRONT_MAX && me->GetExactDist2d(HordeFronts[front].X, HordeFronts[front].Y) <= HordeFronts[front].JoinDistance)
+                return &HordeFronts[front];
+        }
+
+        return nullptr;
+    }
+};
+
 // How long an Argent Dawnbringer who has been freed takes to get out of the cage
 static constexpr uint32 LeaveCageTime = 1500;
 
@@ -898,5 +988,6 @@ void AddSC_broken_shore_alliance_forces()
 {
     RegisterBrokenShoreCreatureAI(npc_broken_shore_alliance_soldier);
     RegisterBrokenShoreCreatureAI(npc_broken_shore_alliance_leader);
+    RegisterBrokenShoreCreatureAI(npc_broken_shore_horde_soldier);
     RegisterBrokenShoreCreatureAI(npc_broken_shore_argent_dawnbringer);
 }

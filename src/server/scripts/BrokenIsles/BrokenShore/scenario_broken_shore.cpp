@@ -45,6 +45,8 @@
 #include "TemporarySummon.h"
 #include "Transport.h"
 #include "broken_shore.h"
+#include <array>
+#include <functional>
 #include <span>
 
 ObjectData const creatureData[] =
@@ -337,6 +339,11 @@ Position const FinaleShipPositions[] =
     { 1476.5f, 1240.2f, 166.7f, 1.2f }
 };
 
+// Where Lady Sylvanas Windrunner and Baine Bloodhoof are until they go for the Horde's portal, and the Legion's cannons in the
+// Horde's part of the Black City. From the same sniff.
+Position const InlandHordePosition = { 995.7f, 1877.5f, 24.8f };
+Position const HordeSiegeCannonPositions[] = { { 1072.94f, 1737.33f, 26.75f }, { 1133.39f, 1729.31f, 26.33f }, { 1196.35f, 1692.68f, 27.07f } };
+
 // Where a player is taken when the cinematic is over: the deck of the gunship over Stormwind Harbor. The
 // place is where the spell after "Broken Shore Complete" (208514) teleports to. The client has that spell's
 // effect and not the spell itself, so the core does not know it and the script does what it would.
@@ -401,6 +408,27 @@ static constexpr Milliseconds SiegeCannonFirstMin = 9s;
 static constexpr Milliseconds SiegeCannonPeriodMin = 11s;
 static constexpr Milliseconds SiegeCannonPeriodMax = 19s;
 Position const SiegeCannonTarget = { 749.02f, 2158.18f, 116.26f, 0.0f };
+Position const SiegeCannonTargetHorde = { 765.92f, 1782.78f, 100.23f, 0.0f };
+
+// The Horde's part of the island as the Alliance sees it. When what happens there is from the same sniff: the Horde charges
+// a little after the Alliance and its spires fall this long after those of the Alliance, with their crystals before them.
+// Its commander comes when the last has fallen, and when he is dead Thrall and Vol'jin leave the beach.
+static constexpr Milliseconds HordeChargeDelay = 35500ms;
+static constexpr Milliseconds HordeCrystalArrowsDelay = 46s;
+static constexpr Milliseconds HordeSpireDelay = 12s;
+static constexpr std::array<Milliseconds, 3> HordeCrystalDelays = { 2s, 7s, 12s };
+static constexpr std::size_t HordeSpires = 3;
+static constexpr Milliseconds AzgalorDelay = 5s;
+static constexpr Milliseconds HordeLeavesTheBeachDelay = 34s;
+
+// Lady Sylvanas Windrunner and Baine Bloodhoof go for the Horde's portal in the stage in which the Alliance goes for its own,
+// which falls a little after that, and then for the Legion's cannons in the Black City
+static constexpr Milliseconds HordePortalDelay = 30s;
+static constexpr Milliseconds HordeGatewayDelay = 4s;
+static constexpr Milliseconds HordeIntoTheCityDelay = 20s;
+static constexpr std::array<Milliseconds, 2> HordeSiegeCannonDelays = { 100s, 207s };
+static constexpr Milliseconds HordeAnchorDelay = 3s;
+static constexpr float HordeAnchorDistance = 15.0f;
 
 // How far around Jaina the cannons and the demons they fire at are looked for
 static constexpr float CannonSearchDistance = 150.0f;
@@ -469,7 +497,8 @@ enum BrokenShoreTaskGroups
     TASK_GROUP_BLACK_CITY_SCENE         = 10, // the end of the cutscene after it, which nothing calls off
     TASK_GROUP_TIRION                   = 11, // what is said before the pool, Tirion's fall and Krosus rising
     TASK_GROUP_PAINBRINGERS             = 13, // the Mo'arg Painbringers coming out of the portal
-    TASK_GROUP_STOP_GULDAN              = 12  // what is said when Krosus has fallen and before Gul'dan, and Jaina's second bridge
+    TASK_GROUP_STOP_GULDAN              = 12, // what is said when Krosus has fallen and before Gul'dan, and Jaina's second bridge
+    TASK_GROUP_HORDE                    = 15  // what the Horde does on its own side of the island
 };
 
 // "The Battle for Broken Shore". The scenario itself is attached to the map by the `scenarios` table
@@ -551,6 +580,14 @@ public:
             Creature* creature = unit->ToCreature();
             if (!creature)
                 return;
+
+            // Where it is from counts, not where a player has led it
+            Position home = creature->GetHomePosition();
+            if (IsOnTheHordesSide(&home))
+            {
+                HordeSideDeath(creature);
+                return;
+            }
 
             switch (creature->GetEntry())
             {
@@ -644,6 +681,10 @@ public:
                     return _worgenForm ? 1 : 0;
                 case DATA_CONVERSATION_PLAYING:
                     return _conversationTime > 0ms ? 1 : 0;
+                case DATA_HORDE_BEACH_FRONT:
+                    return _hordeBeachFront;
+                case DATA_HORDE_INLAND_FRONT:
+                    return _hordeInlandFront;
                 default:
                     return 0;
             }
@@ -928,11 +969,11 @@ public:
             return crystals;
         }
 
-        // Puts an arrow over every Anchoring Crystal for ten seconds
-        void ShowCrystalArrows()
+        // Puts an arrow over every Anchoring Crystal on one side's beach for ten seconds
+        void ShowCrystalArrows(bool horde)
         {
             for (ObjectGuid const& guid : _spireGUIDs)
-                if (GameObject const* spire = instance->GetGameObject(guid))
+                if (GameObject const* spire = instance->GetGameObject(guid); spire && IsOnTheHordesSide(spire) == horde)
                     for (Creature* crystal : GetCrystals(spire))
                         if (crystal->IsAlive())
                             crystal->CastSpell(crystal, SPELL_ATTACK_ME_COSMETIC, true);
@@ -969,6 +1010,8 @@ public:
         {
             _scheduler.CancelGroup(TASK_GROUP_CRYSTALS);
 
+            HordeSpireFallsLater();
+
             switch (++_spiresDestroyed)
             {
                 case 1:
@@ -981,6 +1024,103 @@ public:
                     break;
                 default:
                     break;
+            }
+        }
+
+        void StartHordeTask(Milliseconds delay, std::function<void()> task)
+        {
+            _scheduler.Schedule(delay, TASK_GROUP_HORDE, [task = std::move(task)](TaskContext /*context*/) { task(); });
+        }
+
+        // The next Spire of Woe on the Horde's beach falls, and its Anchoring Crystals before it. The Horde then goes for
+        // the one after it, and has to deal with its demons' commander when there is none.
+        void HordeSpireFallsLater()
+        {
+            if (_hordeSpiresFalling >= HordeSpires)
+                return;
+
+            uint32 index = _hordeSpiresFalling++;
+            for (std::size_t i = 0; i < HordeCrystalDelays.size(); ++i)
+            {
+                StartHordeTask(HordeCrystalDelays[i], [this, spawnId = SPAWN_ID_HORDE_CRYSTAL + index * HordeCrystalDelays.size() + i]
+                {
+                    if (Creature* crystal = instance->GetCreatureBySpawnId(spawnId))
+                        crystal->KillSelf();
+                });
+            }
+
+            StartHordeTask(HordeSpireDelay, [this, index]
+            {
+                if (GameObject* spire = instance->GetGameObjectBySpawnId(SPAWN_ID_HORDE_SPIRE + index))
+                    DestroySpire(spire);
+
+                _hordeBeachFront = std::max<uint8>(_hordeBeachFront, HORDE_FRONT_SECOND_SPIRE + index);
+            });
+
+            if (_hordeSpiresFalling == HordeSpires)
+            {
+                StartHordeTask(HordeSpireDelay + AzgalorDelay, [this]
+                {
+                    // Until then others came for those who had died
+                    instance->SetSpawnGroupInactive(SPAWN_GROUP_HORDE_BEACH);
+
+                    if (Creature* azgalor = instance->GetCreatureBySpawnId(SPAWN_ID_AZGALOR))
+                        azgalor->AI()->DoAction(ACTION_AZGALOR_ADVANCE);
+                });
+            }
+        }
+
+        // What dies on the Horde's side is none of the Alliance's business, but the Horde goes on with it
+        void HordeSideDeath(Creature* creature)
+        {
+            switch (creature->GetEntry())
+            {
+                case NPC_FEL_COMMANDER_AZGALOR:
+                    StartHordeTask(HordeLeavesTheBeachDelay, [this]
+                    {
+                        SendAlong(SPAWN_ID_BEACH_THRALL, PATH_THRALL_TO_PORTAL);
+                    });
+                    StartHordeTask(HordeLeavesTheBeachDelay + 2s, [this]
+                    {
+                        SendAlong(SPAWN_ID_BEACH_VOLJIN, PATH_VOLJIN_TO_PORTAL);
+                    });
+                    break;
+                // Without its guard a Shielded Anchor does not last
+                case NPC_EREDAR_CHAOS_GUARD:
+                    if (Creature* anchor = creature->FindNearestCreature(NPC_SHIELDED_ANCHOR, HordeAnchorDistance))
+                    {
+                        StartHordeTask(HordeAnchorDelay, [this, guid = anchor->GetGUID()]
+                        {
+                            if (Creature* anchor = instance->GetCreature(guid))
+                                anchor->KillSelf();
+                        });
+                    }
+                    break;
+                default:
+                    break;
+            }
+        }
+
+        // Has one of the Horde's leaders run along a path
+        void SendAlong(ObjectGuid::LowType spawnId, uint32 pathId)
+        {
+            Creature* creature = instance->GetCreatureBySpawnId(spawnId);
+            if (!creature || !creature->IsAlive())
+                return;
+
+            creature->CombatStop(true);
+            creature->SetEmoteState(EMOTE_ONESHOT_NONE);
+            creature->SetWalk(false);
+            creature->GetMotionMaster()->Clear();
+            creature->GetMotionMaster()->MovePath(pathId, false);
+        }
+
+        void DestroyHordeSiegeCannon(uint32 index)
+        {
+            if (GameObject* cannon = instance->GetGameObjectBySpawnId(SPAWN_ID_HORDE_SIEGE_CANNON + index))
+            {
+                cannon->SetGoState(GO_STATE_DESTROYED);
+                cannon->DespawnOrUnsummon(SiegeCannonFallTime);
             }
         }
 
@@ -1036,8 +1176,11 @@ public:
                     // A spire that still stands, which takes a GM skipping the stage, falls with the rest
                     for (ObjectGuid const& guid : _spireGUIDs)
                         if (GameObject* spire = instance->GetGameObject(guid))
-                            if (spire->GetGoState() == GO_STATE_READY)
+                            if (spire->GetGoState() == GO_STATE_READY && !IsOnTheHordesSide(spire))
                                 DestroySpire(spire);
+
+                    while (_hordeSpiresFalling < HordeSpires)
+                        HordeSpireFallsLater();
                     break;
                 // His death ends the stage, so only respawning is stopped and his corpse stays
                 case STAGE_DEFEAT_THE_COMMANDER:
@@ -1051,7 +1194,11 @@ public:
                     break;
                 // The forces fall back from the anchors
                 case STAGE_DESTROY_THE_PORTAL:
-                    CollapseTheGateway();
+                    CollapseTheGateway(SPAWN_ID_LEGION_GATEWAY);
+                    StartHordeTask(HordeGatewayDelay, [this]
+                    {
+                        CollapseTheGateway(SPAWN_ID_LEGION_GATEWAY_HORDE);
+                    });
                     instance->SpawnGroupDespawn(SPAWN_GROUP_DESTROY_THE_PORTAL, true);
                     instance->SpawnGroupDespawn(SPAWN_GROUP_COMMAND_SHIP, true);
                     _scheduler.CancelGroup(TASK_GROUP_DESTROY_THE_PORTAL);
@@ -1225,6 +1372,7 @@ public:
             instance->SpawnGroupSpawn(SPAWN_GROUP_SPIRES_OF_WOE, true);
             instance->SpawnGroupSpawn(SPAWN_GROUP_STORM_THE_BEACH, true);
             instance->SpawnGroupSpawn(SPAWN_GROUP_BEACH_SCENERY, true);
+            instance->SpawnGroupSpawn(SPAWN_GROUP_HORDE_BEACH, true);
             instance->SpawnGroupSpawn(SPAWN_GROUP_ALLIANCE_LEADERS, true);
             instance->SpawnGroupSpawn(SPAWN_GROUP_ALLIANCE_LANDING_FORCE, true);
             instance->SpawnGroupSpawn(SPAWN_GROUP_DEFEAT_THE_COMMANDER, true);
@@ -1262,11 +1410,21 @@ public:
             _scheduler.Schedule(BeachCrystalsDelay, TASK_GROUP_CRYSTALS, [this](TaskContext /*context*/)
             {
                 StartConversation(CONVERSATION_CRYSTALS);
-                ShowCrystalArrows();
+                ShowCrystalArrows(false);
             });
             _scheduler.Schedule(BeachCrystalsDelay + CrystalArrowsRepeatDelay, TASK_GROUP_CRYSTALS, [this](TaskContext /*context*/)
             {
-                ShowCrystalArrows();
+                ShowCrystalArrows(false);
+            });
+
+            // The Horde charges on its beach
+            StartHordeTask(HordeChargeDelay, [this]
+            {
+                _hordeBeachFront = std::max<uint8>(_hordeBeachFront, HORDE_FRONT_FIRST_SPIRE);
+            });
+            StartHordeTask(HordeCrystalArrowsDelay, [this]
+            {
+                ShowCrystalArrows(true);
             });
         }
 
@@ -1290,7 +1448,6 @@ public:
         // "Slay Dread Commander Arganoth." Needs GAME_EVENT_ARGANOTH_SLAIN, sent from OnUnitDeath.
         // He speaks from the air as he flies to the middle of the beach, drops down on it, and can be fought
         // as Genn answers him.
-        // TODO: Fel Commander Azgalor for the Horde.
         void StartDefeatTheCommander()
         {
             StartConversation(CONVERSATION_ARGANOTH_COMES);
@@ -1322,6 +1479,17 @@ public:
         {
             instance->SpawnGroupSpawn(SPAWN_GROUP_FIND_VARIAN, true);
             instance->SpawnGroupSpawn(SPAWN_GROUP_CAMP_SCENERY, true);
+
+            // Far from players, where nothing is loaded until something has it
+            BrokenShoreRallyPoint const& portal = HordeFronts[HORDE_FRONT_PORTAL];
+            instance->LoadGrid(portal.X, portal.Y);
+            instance->LoadGrid(InlandHordePosition.GetPositionX(), InlandHordePosition.GetPositionY());
+            instance->SpawnGroupSpawn(SPAWN_GROUP_HORDE_INLAND, true);
+
+            // They go on with it whether players are near or not
+            for (ObjectGuid::LowType spawnId : { SPAWN_ID_INLAND_SYLVANAS, SPAWN_ID_INLAND_BAINE })
+                if (Creature* leader = instance->GetCreatureBySpawnId(spawnId))
+                    leader->setActive(true);
 
             // Nobody lands any more
             instance->SetSpawnGroupInactive(SPAWN_GROUP_ALLIANCE_LANDING_FORCE);
@@ -1470,6 +1638,10 @@ public:
                 _allianceRallyPoint = RALLY_POINT_ANCHORS;
             });
             StartConversationLater(JainaCrystalsDelay, TASK_GROUP_DESTROY_THE_PORTAL, CONVERSATION_FOCUS_ON_THE_CRYSTALS);
+            StartHordeTask(HordePortalDelay, [this]
+            {
+                _hordeInlandFront = HORDE_FRONT_PORTAL;
+            });
         }
 
         // "Assault the demon city." A progress bar: 300 points from GAME_EVENT_BLACK_CITY_1 to _4,
@@ -1484,6 +1656,7 @@ public:
         {
             instance->SpawnGroupSpawn(SPAWN_GROUP_RAZE_THE_BLACK_CITY, true);
             SpawnGuldanAndTirion();
+            StartTheHordesWayThroughTheCity();
 
             _blackCityPoints = 0;
 
@@ -1515,6 +1688,30 @@ public:
             SetEntranceLocation(WORLD_SAFE_LOC_ALLIANCE_CITY);
         }
 
+        // The Horde's leaders are done with their portal and make their way through their own part of the city, where the
+        // Legion's cannons fall one after the other. Nobody is left on the Horde's beach by then.
+        void StartTheHordesWayThroughTheCity()
+        {
+            instance->SpawnGroupDespawn(SPAWN_GROUP_HORDE_BEACH, true);
+
+            for (Position const& cannon : HordeSiegeCannonPositions)
+                instance->LoadGrid(cannon.GetPositionX(), cannon.GetPositionY());
+            instance->SpawnGroupSpawn(SPAWN_GROUP_HORDE_BLACK_CITY, true);
+
+            StartHordeTask(HordeIntoTheCityDelay, [this]
+            {
+                _hordeInlandFront = HORDE_FRONT_NONE;
+                SendAlong(SPAWN_ID_INLAND_BAINE, PATH_BAINE_BLACK_CITY);
+            });
+            StartHordeTask(HordeIntoTheCityDelay + 1500ms, [this]
+            {
+                SendAlong(SPAWN_ID_INLAND_SYLVANAS, PATH_SYLVANAS_BLACK_CITY);
+            });
+
+            for (std::size_t i = 0; i < HordeSiegeCannonDelays.size(); ++i)
+                StartHordeTask(HordeSiegeCannonDelays[i], [this, i] { DestroyHordeSiegeCannon(i); });
+        }
+
         // The Horde's share of the Black City
         void StartTheHordesAssault()
         {
@@ -1530,9 +1727,9 @@ public:
 
         // The demons' portal goes down with a blast, and does so for the client as well: an object that is only removed
         // is gone at once
-        void CollapseTheGateway()
+        void CollapseTheGateway(ObjectGuid::LowType spawnId)
         {
-            GameObject* gateway = instance->GetGameObjectBySpawnId(SPAWN_ID_LEGION_GATEWAY);
+            GameObject* gateway = instance->GetGameObjectBySpawnId(spawnId);
             if (!gateway)
                 return;
 
@@ -1601,6 +1798,12 @@ public:
             instance->LoadGrid(GuldanTombPosition.GetPositionX(), GuldanTombPosition.GetPositionY());
 
             SpawnGuldanAndTirion();
+
+            // The Horde's leaders are on their ledge when they are seen next
+            _scheduler.CancelGroup(TASK_GROUP_HORDE);
+            instance->SpawnGroupDespawn(SPAWN_GROUP_HORDE_BEACH, true);
+            instance->SpawnGroupDespawn(SPAWN_GROUP_HORDE_INLAND, true);
+            instance->SpawnGroupDespawn(SPAWN_GROUP_HORDE_BLACK_CITY, true);
             instance->SpawnGroupSpawn(SPAWN_GROUP_HORDE_LEADERS, true);
             instance->SpawnGroupSpawn(SPAWN_GROUP_CREVASSE_SCENERY, true);
 
@@ -2342,6 +2545,9 @@ public:
         uint32 _checkTimer;
         TaskScheduler _scheduler;
         uint8 _spiresDestroyed;
+        uint8 _hordeSpiresFalling = 0;
+        uint8 _hordeBeachFront = HORDE_FRONT_NONE;
+        uint8 _hordeInlandFront = HORDE_FRONT_NONE;
         uint8 _allianceRallyPoint;
         uint32 _blackCityPoints;
         GuidVector _conversations;
@@ -2543,6 +2749,7 @@ class spell_broken_shore_cannonball : public SpellScript
 };
 
 // 92074 - Alliance Priest
+// 112879 - Horde Priest
 // and the dead. They are for show: the priests stand and channel where they do not fight.
 struct npc_broken_shore_scenery : public NullCreatureAI
 {
@@ -2550,7 +2757,7 @@ struct npc_broken_shore_scenery : public NullCreatureAI
 
     void JustAppeared() override
     {
-        if (me->GetEntry() == NPC_ALLIANCE_PRIEST)
+        if (me->GetEntry() == NPC_ALLIANCE_PRIEST || me->GetEntry() == NPC_HORDE_PRIEST)
             DoCastSelf(SPELL_HOLY_CHANNELING);
     }
 };
@@ -2619,7 +2826,8 @@ struct npc_broken_shore_command_ship : public NullCreatureAI
 };
 
 // 55091 - General Purpose Bunny JMF (Look 2 - Flying, Infinite AOI)
-// Where a cannon of the Legion's in the Black City fires from, at the fleet, while its Anchoring Crystals hold it
+// Where a cannon of the Legion's in the Black City fires from, at the fleet, while its Anchoring Crystals hold it. Those on the
+// Horde's side have none here and fire for as long as they stand.
 struct npc_broken_shore_siege_cannon : public NullCreatureAI
 {
     npc_broken_shore_siege_cannon(Creature* creature) : NullCreatureAI(creature) { }
@@ -2628,10 +2836,19 @@ struct npc_broken_shore_siege_cannon : public NullCreatureAI
     {
         _scheduler.Schedule(SiegeCannonFirstMin, SiegeCannonPeriodMax, [this](TaskContext context)
         {
-            if (!me->FindNearestCreature(NPC_ANCHORING_CRYSTAL_CITY, SpireCrystalDistance))
+            if (IsOnTheHordesSide(me))
+            {
+                GameObject const* cannon = me->FindNearestGameObject(GO_LEGION_SIEGE_CANNON, SpireCrystalDistance);
+                if (!cannon || cannon->GetGoState() != GO_STATE_READY)
+                    return;
+
+                me->CastSpell(SiegeCannonTargetHorde, SPELL_SIEGE_CANNON_HORDE, true);
+            }
+            else if (me->FindNearestCreature(NPC_ANCHORING_CRYSTAL_CITY, SpireCrystalDistance))
+                me->CastSpell(SiegeCannonTarget, SPELL_SIEGE_CANNON, true);
+            else
                 return;
 
-            me->CastSpell(SiegeCannonTarget, SPELL_SIEGE_CANNON, true);
             context.Repeat(SiegeCannonPeriodMin, SiegeCannonPeriodMax);
         });
     }
