@@ -225,6 +225,13 @@ static constexpr Milliseconds IntoTheCityDelay = 24700ms;
 // How many of the Black City's 300 points make Varian say that it is halfway done
 static constexpr uint32 BlackCityHalfwayPoints = 150;
 
+// The Horde razes its own side of the city, which is not here, and that counts as well: this many points, this often,
+// up to this many. In a retail sniff (12.1.7.71586) 157 of the 300 points came from what the player could not see, over
+// the three minutes that the assault took.
+static constexpr Milliseconds HordeAssaultPeriod = 2400ms;
+static constexpr uint32 HordeAssaultPoints = 2;
+static constexpr uint32 HordeAssaultPointsMax = 150;
+
 // How long what the blast of the falling portal comes from stays
 static constexpr Seconds GatewayBlastTime = 10s;
 
@@ -1452,7 +1459,7 @@ public:
 
         // "Assault the demon city." A progress bar: 300 points from GAME_EVENT_BLACK_CITY_1 to _4,
         // worth 1, 2, 5 and 10 points each and sent from OnUnitDeath. The city's demons respawn,
-        // because killing each of them once does not fill the bar. The Unattended Cannons that players
+        // though slowly, so that the bar can always be filled. The Unattended Cannons that players
         // can fight from are spawned with them and need no scripting.
         // The leaders talk where the forces fell back to when the portal was destroyed. With Varian's last
         // line there the forces go to the city's gate, where an Argent Dawnbringer is caged. Varian talks
@@ -1485,11 +1492,30 @@ public:
                 _scheduler.Schedule(IntoTheCityDelay, TASK_GROUP_RAZE_THE_BLACK_CITY, [this](TaskContext /*context*/)
                 {
                     _allianceRallyPoint = RALLY_POINT_BLACK_CITY;
+                    StartTheHordesAssault();
                 });
             });
 
             // Players who release from here on go to the graveyard at the edge of the city
             SetEntranceLocation(WORLD_SAFE_LOC_ALLIANCE_CITY);
+        }
+
+        // The Horde's share of the Black City
+        void StartTheHordesAssault()
+        {
+            _hordeAssaultPoints = 0;
+            _scheduler.Schedule(HordeAssaultPeriod, TASK_GROUP_RAZE_THE_BLACK_CITY, [this](TaskContext context)
+            {
+                // There is nobody to count it for while players are away
+                if (instance->HavePlayers())
+                {
+                    AddBlackCityPoints(HordeAssaultPoints);
+                    _hordeAssaultPoints += HordeAssaultPoints;
+                }
+
+                if (_hordeAssaultPoints < HordeAssaultPointsMax)
+                    context.Repeat(HordeAssaultPeriod);
+            });
         }
 
         // The demons' portal goes down with a blast, and does so for the client as well: an object that is only removed
@@ -2277,6 +2303,7 @@ public:
         uint8 _spiresDestroyed;
         uint8 _allianceRallyPoint;
         uint32 _blackCityPoints;
+        uint32 _hordeAssaultPoints = 0;
         GuidVector _conversations;
         Milliseconds _conversationTime = 0ms;
         bool _allianceForcesCharging;
