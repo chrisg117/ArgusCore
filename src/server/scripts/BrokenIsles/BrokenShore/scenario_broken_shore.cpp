@@ -473,6 +473,7 @@ public:
         // The core has no script hook for scenario step changes, so the current step is polled.
         void Update(uint32 diff) override
         {
+            _conversationTime -= std::min(_conversationTime, Milliseconds(diff));
             _scheduler.Update(diff);
 
             ResurrectReleasedPlayers();
@@ -615,6 +616,8 @@ public:
                     return _allianceRallyPoint;
                 case DATA_WORGEN_FORM:
                     return _worgenForm ? 1 : 0;
+                case DATA_CONVERSATION_PLAYING:
+                    return _conversationTime > 0ms ? 1 : 0;
                 default:
                     return 0;
             }
@@ -843,10 +846,26 @@ public:
         // Every player hears a conversation
         void StartConversation(uint32 conversationId)
         {
-            instance->DoOnPlayers([conversationId](Player* player)
+            _conversations.clear();
+            instance->DoOnPlayers([this, conversationId](Player* player)
             {
-                Conversation::CreateConversation(conversationId, player, *player, player->GetGUID());
+                if (Conversation* conversation = Conversation::CreateConversation(conversationId, player, *player, player->GetGUID()))
+                {
+                    _conversations.push_back(conversation->GetGUID());
+                    _conversationTime = conversation->GetLastLineEndTime(player->GetSession()->GetSessionDbcLocale());
+                }
             });
+        }
+
+        // Cuts the last conversation short
+        void EndConversation()
+        {
+            for (ObjectGuid const& guid : _conversations)
+                if (Conversation* conversation = instance->GetConversation(guid))
+                    conversation->Remove();
+
+            _conversations.clear();
+            _conversationTime = 0ms;
         }
 
         void StartConversationLater(Milliseconds delay, uint32 taskGroup, uint32 conversationId)
@@ -1285,6 +1304,8 @@ public:
             // Nobody lands any more
             instance->SetSpawnGroupInactive(SPAWN_GROUP_ALLIANCE_LANDING_FORCE);
 
+            // The commander may have died in the middle of a line, and has his last words now
+            EndConversation();
             StartConversation(CONVERSATION_ARGANOTH_SLAIN);
             _scheduler.Schedule(LeadersSetOffDelay, TASK_GROUP_FIND_VARIAN, [this](TaskContext /*context*/)
             {
@@ -2256,6 +2277,8 @@ public:
         uint8 _spiresDestroyed;
         uint8 _allianceRallyPoint;
         uint32 _blackCityPoints;
+        GuidVector _conversations;
+        Milliseconds _conversationTime = 0ms;
         bool _allianceForcesCharging;
         bool _commanderArrived;
         bool _worgenForm = false;

@@ -757,7 +757,8 @@ struct npc_broken_shore_alliance_leader : public npc_broken_shore_alliance_soldi
 
     void JustEngagedWith(Unit* /*who*/) override
     {
-        if (_yellTimer || !roll_chance_i(LeaderYellChance))
+        InstanceScript const* instance = me->GetInstanceScript();
+        if (_yellTimer || (instance && instance->GetData(DATA_CONVERSATION_PLAYING)) || !roll_chance_i(LeaderYellChance))
             return;
 
         // Varian's first group is something else

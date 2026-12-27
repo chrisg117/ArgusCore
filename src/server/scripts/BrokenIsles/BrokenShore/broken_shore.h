@@ -516,7 +516,10 @@ enum BrokenShoreDataTypes
     DATA_START_CONVERSATION             = 16,
 
     // Whether those that land have taken their worgen form (1) or not yet (0)
-    DATA_WORGEN_FORM                    = 17
+    DATA_WORGEN_FORM                    = 17,
+
+    // Whether the last conversation is still being spoken (1) or not (0)
+    DATA_CONVERSATION_PLAYING           = 18
 };
 
 enum BrokenShoreRallyPoints
