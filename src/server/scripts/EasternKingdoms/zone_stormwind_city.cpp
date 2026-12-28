@@ -516,9 +516,6 @@ struct StormwindKeepFighterAI : public ScriptedAI
 {
     StormwindKeepFighterAI(Creature* creature, uint32 enemyEntry) : ScriptedAI(creature), _enemyEntry(enemyEntry), _lookTimer(LookInterval) { }
 
-    // The three fights in the Petitioner's Chamber, which retail no longer has, go on without an end and keep to themselves
-    bool IsInPetitionersChamber() const { return me->HasStringId("PetitionersChamber"); }
-
     void UpdateAI(uint32 diff) override
     {
         if (UpdateVictim())
@@ -533,7 +530,7 @@ struct StormwindKeepFighterAI : public ScriptedAI
         _lookTimer = LookInterval;
 
         std::vector<Creature*> enemies;
-        me->GetCreatureListWithEntryInGrid(enemies, _enemyEntry, IsInPetitionersChamber() ? ChamberLookRange : LookRange);
+        me->GetCreatureListWithEntryInGrid(enemies, _enemyEntry, LookRange);
         std::erase_if(enemies, [this](Creature const* enemy)
         {
             return !enemy->IsAlive() || !me->IsValidAttackTarget(enemy) || !me->IsWithinLOSInMap(enemy);
@@ -550,7 +547,6 @@ protected:
 private:
     static constexpr Milliseconds LookInterval = 1s;
     static constexpr float LookRange = 20.0f;
-    static constexpr float ChamberLookRange = 8.0f;
 
     uint32 _enemyEntry;
     Milliseconds _lookTimer;
@@ -560,13 +556,6 @@ private:
 struct npc_demons_among_us_royal_guard : public StormwindKeepFighterAI
 {
     npc_demons_among_us_royal_guard(Creature* creature) : StormwindKeepFighterAI(creature, NPC_FELBLADE_ASSASSIN) { }
-
-    // One who has beaten his assassin waits for the next, whatever goes on across the room
-    void MoveInLineOfSight(Unit* who) override
-    {
-        if (!IsInPetitionersChamber())
-            StormwindKeepFighterAI::MoveInLineOfSight(who);
-    }
 };
 
 // 100993 - Felblade Assassin
@@ -594,18 +583,11 @@ struct npc_demons_among_us_felblade_assassin : public StormwindKeepFighterAI
         });
     }
 
-    // A guard needs some 45 seconds for one, whatever the levels. The three in the Petitioner's Chamber are left to the
-    // player: were they beaten too, all three could be gone at once and the room empty.
+    // A guard needs some 45 seconds for one, whatever the levels
     void DamageTaken(Unit* attacker, uint32& damage, DamageEffectType damageType, SpellInfo const* spellInfo) override
     {
         if (!attacker || !attacker->IsCreature() || attacker->IsControlledByPlayer() || damageType == DOT)
             return;
-
-        if (IsInPetitionersChamber())
-        {
-            damage = me->HealthAbovePct(ChamberHealthPct) ? me->CountPctFromMaxHealth(urand(1, 3)) : 0;
-            return;
-        }
 
         // of the leaders' spells, these two hit twice as hard as any blow
         bool const strong = spellInfo && (spellInfo->Id == SPELL_MALFURION_STARFIRE || spellInfo->Id == SPELL_VELEN_HOLY_SMITE);
@@ -619,8 +601,6 @@ protected:
     }
 
 private:
-    static constexpr int32 ChamberHealthPct = 70;
-
     TaskScheduler _scheduler;
 };
 
