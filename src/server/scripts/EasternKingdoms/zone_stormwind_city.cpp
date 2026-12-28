@@ -227,12 +227,29 @@ enum DemonsAmongUsData
     OBJECTIVE_LEARN_WHAT_JACE_KNOWS         = 285798,
 
     NPC_JACE_DARKWEAVER_STANDING            = 100675,
+    NPC_STORMWIND_ROYAL_GUARD               = 100449,
 
     // The Fallen Lion's reward: the aura lasts as long as the Jace it summons
     SPELL_SUMMON_JACE_DARKWEAVER            = 200891,
+    // Scene 1445: the demons show themselves, Jace and Malfurion call out, the portal opens
+    SPELL_REVEAL_THE_ENEMY_SCENE            = 225500,
+    // The Felblade Assassin's channel, and the blows it is made of
+    SPELL_UNWAVERING_ASSAULT                = 225207,
+    SPELL_UNWAVERING_ASSAULT_DAMAGE         = 225208,
+    // The leaders in the battle
+    SPELL_AYSA_FISTS_OF_FURY                = 165144,
+    SPELL_FALSTAD_STORMHAMMER               = 226992,
+    SPELL_JACE_BLADE_DANCE                  = 222938,
+    SPELL_LEADER_MOONFIRE                   = 15798,
+    SPELL_MALFURION_STARFIRE                = 78907,
+    SPELL_MOIRA_MIND_BLAST                  = 84825,
+    SPELL_MOIRA_MIND_FLAY                   = 203037,
+    SPELL_MURADIN_AVATAR                    = 19135,
+    SPELL_TYRANDE_SHOOT                     = 224681,
+    SPELL_VELEN_HOLY_FIRE                   = 17140,
+    SPELL_VELEN_HOLY_SMITE                  = 9734,
 
     SAY_JACE_SAY_THE_WORD                   = 1,
-    SAY_JACE_THE_ENEMY_IS_AMONG_US          = 2,
 
     // Also played, with the player in Jace's place, for the demon hunter
     CONVERSATION_ILLIDARI_AMONG_US          = 3053,
@@ -249,8 +266,7 @@ static bool HasObjectiveDoneInLog(Player const* player, uint32 questId, uint32 o
 
 static bool HasRevealedFelbladeAssassins(Player const* player)
 {
-    return HasObjectiveDoneInLog(player, QUEST_DEMONS_AMONG_THEM, OBJECTIVE_WARN_ANDUIN_WRYNN)
-        || HasObjectiveDoneInLog(player, QUEST_DEMONS_AMONG_US, OBJECTIVE_LEARN_WHAT_JACE_KNOWS);
+    return HasObjectiveDoneInLog(player, QUEST_DEMONS_AMONG_THEM, OBJECTIVE_WARN_ANDUIN_WRYNN);
 }
 
 // The credit shows the player the Felblade Assassins spread through the Keep; the nearest one turns on them
@@ -587,6 +603,312 @@ private:
     Milliseconds _lookTimer;
 };
 
+// The battle of Stormwind Keep (Demons Among Us), in a phase of its own: the Royal Guards hold off the Felblade Assassins,
+// who keep coming. Neither side walks, so each looks around for its next opponent.
+struct StormwindKeepFighterAI : public ScriptedAI
+{
+    StormwindKeepFighterAI(Creature* creature, uint32 enemyEntry) : ScriptedAI(creature), _enemyEntry(enemyEntry), _lookTimer(LookInterval) { }
+
+    // They pick each other in UpdateAI, so that no more than the nearest guards join a fight
+    void MoveInLineOfSight(Unit* who) override
+    {
+        if (who->GetEntry() != _enemyEntry)
+            ScriptedAI::MoveInLineOfSight(who);
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        if (UpdateVictim())
+        {
+            UpdateFight(diff);
+            return;
+        }
+
+        _lookTimer -= Milliseconds(diff);
+        if (_lookTimer > 0s)
+            return;
+        _lookTimer = LookInterval;
+
+        std::vector<Creature*> enemies;
+        me->GetCreatureListWithEntryInGrid(enemies, _enemyEntry, LookRange);
+        std::erase_if(enemies, [this](Creature const* enemy)
+        {
+            return !enemy->IsAlive() || !me->IsValidAttackTarget(enemy) || !me->IsWithinLOSInMap(enemy) || !WantsToFight(enemy);
+        });
+
+        auto nearest = std::ranges::min_element(enemies, {}, [this](Creature const* enemy) { return me->GetExactDistSq(enemy); });
+        if (nearest != enemies.end())
+            AttackStart(*nearest);
+    }
+
+protected:
+    static constexpr float BesideRange = 5.0f;
+
+    virtual void UpdateFight(uint32 /*diff*/) { }
+
+    virtual bool WantsToFight(Creature const* enemy) const { return me->IsWithinDist(enemy, BesideRange, true, false, false); }
+
+private:
+    static constexpr Milliseconds LookInterval = 1s;
+    static constexpr float LookRange = 16.0f;
+
+    uint32 _enemyEntry;
+    Milliseconds _lookTimer;
+};
+
+// 100449 - Stormwind Royal Guard: the assassins' blades do them no harm that matters (creature_template_sparring)
+struct npc_demons_among_us_royal_guard : public StormwindKeepFighterAI
+{
+    npc_demons_among_us_royal_guard(Creature* creature) : StormwindKeepFighterAI(creature, NPC_FELBLADE_ASSASSIN) { }
+
+protected:
+    // As in a retail sniff (12.1.7.71586): the guards posted beside an assassin fight him, and where there are none, others
+    // come over. Otherwise they leave him to those posted there; in one fight of three somebody lends a hand.
+    bool WantsToFight(Creature const* enemy) const override
+    {
+        if (StormwindKeepFighterAI::WantsToFight(enemy))
+            return true;
+
+        std::vector<Creature*> guards;
+        enemy->GetCreatureListWithEntryInGrid(guards, me->GetEntry(), BesideRange);
+        bool const guarded = std::ranges::any_of(guards, [this, enemy](Creature const* guard)
+        {
+            return guard != me && guard->IsAlive() && guard->GetHomePosition().GetExactDist(enemy) < BesideRange;
+        });
+        return !guarded || roll_chance_i(1);
+    }
+};
+
+// 100993 - Felblade Assassin
+struct npc_demons_among_us_felblade_assassin : public StormwindKeepFighterAI
+{
+    npc_demons_among_us_felblade_assassin(Creature* creature) : StormwindKeepFighterAI(creature, NPC_STORMWIND_ROYAL_GUARD) { }
+
+    void InitializeAI() override
+    {
+        me->SetCorpseDelay(4);
+        StormwindKeepFighterAI::InitializeAI();
+    }
+
+    // Times from a retail sniff (12.1.7.71586): one who has just come stands for a while before the guards are on him, and
+    // the next one takes his place after 11 to 166 seconds, half of them within 54
+    void JustAppeared() override
+    {
+        StormwindKeepFighterAI::JustAppeared();
+        me->SetRespawnDelay(roll_chance_i(50) ? urand(10, 50) : urand(50, 135));
+        me->SetImmuneToNPC(true);
+        _arrivalTimer = randtime(500ms, 12s);
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        if (_arrivalTimer > 0s)
+        {
+            _arrivalTimer -= Milliseconds(diff);
+            if (_arrivalTimer <= 0s)
+                me->SetImmuneToNPC(false);
+        }
+
+        StormwindKeepFighterAI::UpdateAI(diff);
+    }
+
+    void Reset() override
+    {
+        _scheduler.CancelAll();
+    }
+
+    void JustEngagedWith(Unit* /*who*/) override
+    {
+        _scheduler.Schedule(3s, 8s, [this](TaskContext task)
+        {
+            DoCastSelf(SPELL_UNWAVERING_ASSAULT);
+            task.Repeat(10s, 14s);
+        });
+    }
+
+    // A guard needs some 45 seconds for one, whatever the levels
+    void DamageTaken(Unit* attacker, uint32& damage, DamageEffectType damageType, SpellInfo const* spellInfo) override
+    {
+        if (!attacker || !attacker->IsCreature() || attacker->IsControlledByPlayer() || damageType == DOT)
+            return;
+
+        // of the leaders' spells, these two hit twice as hard as any blow
+        bool const strong = spellInfo && (spellInfo->Id == SPELL_MALFURION_STARFIRE || spellInfo->Id == SPELL_VELEN_HOLY_SMITE);
+        damage = me->CountPctFromMaxHealth(strong ? urand(10, 11) : urand(3, 6));
+    }
+
+protected:
+    void UpdateFight(uint32 diff) override
+    {
+        _scheduler.Update(diff);
+    }
+
+private:
+    TaskScheduler _scheduler;
+    Milliseconds _arrivalTimer = 0ms;
+};
+
+struct LeaderSpell
+{
+    uint32 Leader;
+    uint32 SpellId;
+    Milliseconds First;
+    Milliseconds RepeatMin;                 // 0: once in a fight
+    Milliseconds RepeatMax;
+    float Range;                            // 0: on the leader's self
+};
+
+// Times from a retail sniff (12.1.7.71586), counted from the start of a fight
+static constexpr std::array<LeaderSpell, 12> LeaderSpells =
+{ {
+    { 100974, SPELL_AYSA_FISTS_OF_FURY,  6100ms, 16s,    18s,    0.0f  },
+    { 100975, SPELL_FALSTAD_STORMHAMMER, 1200ms, 1600ms, 2400ms, 45.0f },
+    { 100977, SPELL_MALFURION_STARFIRE,  1200ms, 3650ms, 6s,     40.0f },
+    { 100977, SPELL_LEADER_MOONFIRE,     4800ms, 0ms,    0ms,    30.0f },
+    { 100979, SPELL_MOIRA_MIND_FLAY,     100ms,  0ms,    0ms,    20.0f },
+    { 100979, SPELL_MOIRA_MIND_BLAST,    6500ms, 6s,     8s,     45.0f },
+    { 100980, SPELL_TYRANDE_SHOOT,       100ms,  5700ms, 9700ms, 40.0f },
+    { 100980, SPELL_LEADER_MOONFIRE,     6100ms, 0ms,    0ms,    30.0f },
+    { 100981, SPELL_VELEN_HOLY_SMITE,    1s,     7s,     8s,     40.0f },
+    { 100981, SPELL_VELEN_HOLY_FIRE,     4600ms, 0ms,    0ms,    30.0f },
+    { 101055, SPELL_JACE_BLADE_DANCE,    100ms,  6900ms, 6900ms, 8.0f  },
+    { 102554, SPELL_MURADIN_AVATAR,      11s,    0ms,    0ms,    0.0f  }
+} };
+
+// 100974, 100975, 100977, 100978, 100979, 100980, 100981, 101055, 102554 - the leaders at the throne: they keep their
+// places. An assassin who comes near one of them has them all against him; when he falls, they wait for the next.
+struct npc_demons_among_us_leader : public ScriptedAI
+{
+    npc_demons_among_us_leader(Creature* creature) : ScriptedAI(creature), _lookTimer(LookInterval)
+    {
+        SetCombatMovement(false);
+    }
+
+    void Reset() override
+    {
+        _scheduler.CancelAll();
+    }
+
+    void JustEngagedWith(Unit* /*who*/) override
+    {
+        for (LeaderSpell const& spell : LeaderSpells)
+            if (spell.Leader == me->GetEntry())
+                _scheduler.Schedule(spell.First, [this, &spell](TaskContext task) { CastLeaderSpell(spell, task); });
+    }
+
+    // They are never beaten
+    void DamageTaken(Unit* attacker, uint32& damage, DamageEffectType /*damageType*/, SpellInfo const* /*spellInfo*/) override
+    {
+        if (attacker && attacker->IsCreature())
+            damage = 0;
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        if (UpdateVictim())
+        {
+            _scheduler.Update(diff);
+            return;
+        }
+
+        _lookTimer -= Milliseconds(diff);
+        if (_lookTimer > 0s)
+            return;
+        _lookTimer = LookInterval;
+
+        std::vector<Creature*> assassins;
+        me->GetCreatureListWithEntryInGrid(assassins, NPC_FELBLADE_ASSASSIN, HelpRange);
+        std::erase_if(assassins, [this](Creature const* assassin)
+        {
+            return !assassin->IsAlive() || !me->IsValidAttackTarget(assassin) || !me->IsWithinLOSInMap(assassin)
+                || (!me->IsWithinDist(assassin, AttackRange, true, false, false) && !IsFightingALeader(assassin));
+        });
+
+        auto nearest = std::ranges::min_element(assassins, {}, [this](Creature const* assassin) { return me->GetExactDistSq(assassin); });
+        if (nearest != assassins.end())
+            AttackStart(*nearest);
+    }
+
+private:
+    static constexpr Milliseconds LookInterval = 1s;
+    static constexpr float AttackRange = 19.5f;
+    static constexpr float HelpRange = 40.0f;
+
+    static bool IsFightingALeader(Creature const* assassin)
+    {
+        return std::ranges::any_of(assassin->GetCombatManager().GetPvECombatRefs(), [assassin](auto const& ref)
+        {
+            Unit const* other = ref.second->GetOther(assassin);
+            return std::ranges::any_of(LeaderSpells, [other](LeaderSpell const& spell) { return spell.Leader == other->GetEntry(); });
+        });
+    }
+
+    void CastLeaderSpell(LeaderSpell const& spell, TaskContext& task)
+    {
+        Unit* target = spell.Range > 0.0f ? me->GetVictim() : me;
+        if (!target || me->HasUnitState(UNIT_STATE_CASTING) || (target != me && !me->IsWithinCombatRange(target, spell.Range)))
+        {
+            task.Repeat(500ms);
+            return;
+        }
+
+        // they have no mana to pay with
+        me->CastSpell(target, spell.SpellId, TRIGGERED_IGNORE_POWER_COST);
+        if (spell.RepeatMin > 0ms)
+            task.Repeat(spell.RepeatMin, spell.RepeatMax);
+    }
+
+    TaskScheduler _scheduler;
+    Milliseconds _lookTimer;
+};
+
+// 225500 - Demon Attack Client Scene: however it ends (watched, skipped, or a client that never answers), the player has
+// seen the enemy
+class spell_demons_among_us_reveal_the_enemy : public AuraScript
+{
+    PrepareAuraScript(spell_demons_among_us_reveal_the_enemy);
+
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_SPEAK_WITH_JACE_CREDIT });
+    }
+
+    void AfterRemove(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/)
+    {
+        Player* player = GetTarget()->ToPlayer();
+        if (player && player->IsInWorld() && player->GetQuestStatus(QUEST_DEMONS_AMONG_US) == QUEST_STATUS_INCOMPLETE
+            && !player->IsQuestObjectiveComplete(QUEST_DEMONS_AMONG_US, OBJECTIVE_LEARN_WHAT_JACE_KNOWS))
+            player->CastSpell(player, SPELL_SPEAK_WITH_JACE_CREDIT, true);
+    }
+
+    void Register() override
+    {
+        AfterEffectRemove += AuraEffectRemoveFn(spell_demons_among_us_reveal_the_enemy::AfterRemove, EFFECT_0, SPELL_AURA_PLAY_SCENE, AURA_EFFECT_HANDLE_REAL);
+    }
+};
+
+// 225207 - Unwavering Assault
+class spell_felblade_assassin_unwavering_assault : public AuraScript
+{
+    PrepareAuraScript(spell_felblade_assassin_unwavering_assault);
+
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_UNWAVERING_ASSAULT_DAMAGE });
+    }
+
+    void HandlePeriodic(AuraEffect const* /*aurEff*/)
+    {
+        if (Unit* victim = GetTarget()->GetVictim())
+            GetTarget()->CastSpell(victim, SPELL_UNWAVERING_ASSAULT_DAMAGE, true);
+    }
+
+    void Register() override
+    {
+        OnEffectPeriodic += AuraEffectPeriodicFn(spell_felblade_assassin_unwavering_assault::HandlePeriodic, EFFECT_0, SPELL_AURA_PERIODIC_DUMMY);
+    }
+};
+
 // 101858, 100675 - Jace Darkweaver (Demons Among Us): the first is the one The Fallen Lion's reward summons, who runs up
 // to the throne; the second then stands in his place, for the player who has not yet taken the quest or given the word.
 // Either offers the quest, and the player's word reveals the enemy.
@@ -619,8 +941,10 @@ struct npc_demons_among_us_jace : public ScriptedAI
             || player->IsQuestObjectiveComplete(QUEST_DEMONS_AMONG_US, OBJECTIVE_LEARN_WHAT_JACE_KNOWS))
             return true;
 
-        Talk(SAY_JACE_THE_ENEMY_IS_AMONG_US, player);
-        RevealFelbladeAssassins(me, player);
+        // The scene has his words; its end counts, and takes the player into the battle
+        player->CastSpell(player, SPELL_REVEAL_THE_ENEMY_SCENE, true);
+        // The court is gone while it plays
+        player->UpdateObjectVisibility(false);
         return true;
     }
 
@@ -1385,11 +1709,16 @@ void AddSC_stormwind_city()
     RegisterSpellScript(spell_admiral_rogers_script_effect);
     RegisterSpellScript(spell_teleport_prep_alliance);
     RegisterSpellScript(spell_teleport_timer_alliance);
+    RegisterSpellScript(spell_demons_among_us_reveal_the_enemy);
+    RegisterSpellScript(spell_felblade_assassin_unwavering_assault);
 
     // Creatures
     RegisterCreatureAI(npc_demons_among_them_anduin);
     RegisterCreatureAI(npc_demons_among_them_felblade_assassin);
+    RegisterCreatureAI(npc_demons_among_us_felblade_assassin);
     RegisterCreatureAI(npc_demons_among_us_jace);
+    RegisterCreatureAI(npc_demons_among_us_leader);
+    RegisterCreatureAI(npc_demons_among_us_royal_guard);
     RegisterCreatureAI(npc_to_be_prepared_duelist);
     RegisterCreatureAI(npc_the_fallen_lion_gilnean_gryphon);
     RegisterCreatureAI(npc_the_fallen_lion_anduin);
