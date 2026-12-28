@@ -516,6 +516,13 @@ struct StormwindKeepFighterAI : public ScriptedAI
 {
     StormwindKeepFighterAI(Creature* creature, uint32 enemyEntry) : ScriptedAI(creature), _enemyEntry(enemyEntry), _lookTimer(LookInterval) { }
 
+    // They pick each other in UpdateAI, so that no more than the nearest guards join a fight
+    void MoveInLineOfSight(Unit* who) override
+    {
+        if (who->GetEntry() != _enemyEntry)
+            ScriptedAI::MoveInLineOfSight(who);
+    }
+
     void UpdateAI(uint32 diff) override
     {
         if (UpdateVictim())
@@ -533,7 +540,7 @@ struct StormwindKeepFighterAI : public ScriptedAI
         me->GetCreatureListWithEntryInGrid(enemies, _enemyEntry, LookRange);
         std::erase_if(enemies, [this](Creature const* enemy)
         {
-            return !enemy->IsAlive() || !me->IsValidAttackTarget(enemy) || !me->IsWithinLOSInMap(enemy);
+            return !enemy->IsAlive() || !me->IsValidAttackTarget(enemy) || !me->IsWithinLOSInMap(enemy) || !WantsToFight(enemy);
         });
 
         auto nearest = std::ranges::min_element(enemies, {}, [this](Creature const* enemy) { return me->GetExactDistSq(enemy); });
@@ -542,11 +549,15 @@ struct StormwindKeepFighterAI : public ScriptedAI
     }
 
 protected:
+    static constexpr float BesideRange = 5.0f;
+
     virtual void UpdateFight(uint32 /*diff*/) { }
+
+    virtual bool WantsToFight(Creature const* enemy) const { return me->IsWithinDist(enemy, BesideRange, true, false, false); }
 
 private:
     static constexpr Milliseconds LookInterval = 1s;
-    static constexpr float LookRange = 20.0f;
+    static constexpr float LookRange = 16.0f;
 
     uint32 _enemyEntry;
     Milliseconds _lookTimer;
@@ -556,6 +567,23 @@ private:
 struct npc_demons_among_us_royal_guard : public StormwindKeepFighterAI
 {
     npc_demons_among_us_royal_guard(Creature* creature) : StormwindKeepFighterAI(creature, NPC_FELBLADE_ASSASSIN) { }
+
+protected:
+    // As in a retail sniff (12.1.7.71586): the guards posted beside an assassin fight him, and where there are none, others
+    // come over. Otherwise they leave him to those posted there; in one fight of three somebody lends a hand.
+    bool WantsToFight(Creature const* enemy) const override
+    {
+        if (StormwindKeepFighterAI::WantsToFight(enemy))
+            return true;
+
+        std::vector<Creature*> guards;
+        enemy->GetCreatureListWithEntryInGrid(guards, me->GetEntry(), BesideRange);
+        bool const guarded = std::ranges::any_of(guards, [this, enemy](Creature const* guard)
+        {
+            return guard != me && guard->IsAlive() && guard->GetHomePosition().GetExactDist(enemy) < BesideRange;
+        });
+        return !guarded || roll_chance_i(1);
+    }
 };
 
 // 100993 - Felblade Assassin
@@ -567,6 +595,28 @@ struct npc_demons_among_us_felblade_assassin : public StormwindKeepFighterAI
     {
         me->SetCorpseDelay(4);
         StormwindKeepFighterAI::InitializeAI();
+    }
+
+    // Times from a retail sniff (12.1.7.71586): one who has just come stands for a while before the guards are on him, and
+    // the next one takes his place after 11 to 166 seconds, half of them within 54
+    void JustAppeared() override
+    {
+        StormwindKeepFighterAI::JustAppeared();
+        me->SetRespawnDelay(roll_chance_i(50) ? urand(10, 50) : urand(50, 135));
+        me->SetImmuneToNPC(true);
+        _arrivalTimer = randtime(500ms, 12s);
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        if (_arrivalTimer > 0s)
+        {
+            _arrivalTimer -= Milliseconds(diff);
+            if (_arrivalTimer <= 0s)
+                me->SetImmuneToNPC(false);
+        }
+
+        StormwindKeepFighterAI::UpdateAI(diff);
     }
 
     void Reset() override
@@ -602,6 +652,7 @@ protected:
 
 private:
     TaskScheduler _scheduler;
+    Milliseconds _arrivalTimer = 0ms;
 };
 
 struct LeaderSpell
