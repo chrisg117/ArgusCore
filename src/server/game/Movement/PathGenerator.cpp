@@ -729,39 +729,50 @@ void PathGenerator::ValidatePathAgainstCollision()
                 float const landingDist  = std::min(fenceNearDist + JUMP_LANDING_OFFSET, totalLen);
                 float const approachDist = std::max(0.0f, fenceNearDist - 0.5f);
 
+                // The direct ray can pass below a floor (stairs, a ledge between start and
+                // destination): the ground found from there is whatever lies under the building.
+                // Such a point is no place to walk to or land on.
+                auto snapToGround = [this](G3D::Vector3& point)
+                {
+                    float const rayZ = point.z;
+                    _source->UpdateAllowedPositionZ(point.x, point.y, point.z);
+                    return std::fabs(point.z - rayZ) <= JUMP_CLEARANCE_HEIGHT;
+                };
+
                 G3D::Vector3 fenceApproach = pathStart + dir * approachDist;
-                _source->UpdateAllowedPositionZ(fenceApproach.x, fenceApproach.y, fenceApproach.z);
-
                 G3D::Vector3 landing = pathStart + dir * landingDist;
-                _source->UpdateAllowedPositionZ(landing.x, landing.y, landing.z);
+                bool const canJump = snapToGround(fenceApproach) && snapToGround(landing);
 
-                // Walk straight at the fence, then jump. Using the MMAP detour here would
-                // route the NPC sideways along the fence so the jump never fires from the
-                // right position. A straight approach is correct because the NPC's side of
-                // the fence is already clear (that is why the NPC is here).
-                if (approachDist < 0.5f)
+                if (canJump)
                 {
-                    // Already at the fence, build a 2-point immediate-jump path.
-                    _pathPoints.resize(2);
-                    _pathPoints[0] = pathStart;
-                    _pathPoints[1] = landing;
-                    _jumpSegmentIndices.push_back(0);
-                }
-                else
-                {
-                    // Walk directly to the near side of the fence, then jump over it.
-                    _pathPoints.resize(3);
-                    _pathPoints[0] = pathStart;
-                    _pathPoints[1] = fenceApproach;
-                    _pathPoints[2] = landing;
-                    _jumpSegmentIndices.push_back(1);
-                }
+                    // Walk straight at the fence, then jump. Using the MMAP detour here would
+                    // route the NPC sideways along the fence so the jump never fires from the
+                    // right position. A straight approach is correct because the NPC's side of
+                    // the fence is already clear (that is why the NPC is here).
+                    if (approachDist < 0.5f)
+                    {
+                        // Already at the fence, build a 2-point immediate-jump path.
+                        _pathPoints.resize(2);
+                        _pathPoints[0] = pathStart;
+                        _pathPoints[1] = landing;
+                        _jumpSegmentIndices.push_back(0);
+                    }
+                    else
+                    {
+                        // Walk directly to the near side of the fence, then jump over it.
+                        _pathPoints.resize(3);
+                        _pathPoints[0] = pathStart;
+                        _pathPoints[1] = fenceApproach;
+                        _pathPoints[2] = landing;
+                        _jumpSegmentIndices.push_back(1);
+                    }
 
-                SetActualEndPosition(_pathPoints.back());
-                _type = PathType(PATHFIND_NORMAL | PATHFIND_HAS_JUMP);
+                    SetActualEndPosition(_pathPoints.back());
+                    _type = PathType(PATHFIND_NORMAL | PATHFIND_HAS_JUMP);
 
-                TC_LOG_DEBUG("maps.mmaps", "++ PathGenerator::ValidatePathAgainstCollision: jump path built, fenceDist={:.1f} approachDist={:.1f} landingDist={:.1f}", fenceNearDist, approachDist, landingDist);
-                return;
+                    TC_LOG_DEBUG("maps.mmaps", "++ PathGenerator::ValidatePathAgainstCollision: jump path built, fenceDist={:.1f} approachDist={:.1f} landingDist={:.1f}", fenceNearDist, approachDist, landingDist);
+                    return;
+                }
             }
         }
     }
