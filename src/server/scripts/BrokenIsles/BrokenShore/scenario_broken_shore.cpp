@@ -2697,13 +2697,11 @@ private:
             init.Path().emplace_back(centreX + AnchorVehicleRadius * std::cos(angle), centreY + AnchorVehicleRadius * std::sin(angle), start.GetPositionZ());
         }
 
-        // Without the fast steering a client has the vehicle slow down for obstacles and then catch up
+        // On retail the path has the steering flags as well. With them a 7.3.5 client has the vehicle stutter or not turn at all.
         init.SetFly();
         init.SetSmooth();
         init.SetCyclic();
         init.SetUncompressed();
-        init.SetSteering();
-        init.SetFastSteering();
 
         // The first lap goes on to the second point, and every lap after it takes as long as the first
         bool fast = std::ranges::find(FastAnchorVehicleSpawns, me->GetSpawnId()) != FastAnchorVehicleSpawns.end();
