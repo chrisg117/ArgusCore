@@ -516,7 +516,7 @@ struct StormwindKeepFighterAI : public ScriptedAI
 {
     StormwindKeepFighterAI(Creature* creature, uint32 enemyEntry) : ScriptedAI(creature), _enemyEntry(enemyEntry), _lookTimer(LookInterval) { }
 
-    // The three fights in the Petitioner's Chamber, which retail no longer has, are slower and keep to themselves
+    // The three fights in the Petitioner's Chamber, which retail no longer has, go on without an end and keep to themselves
     bool IsInPetitionersChamber() const { return me->HasStringId("PetitionersChamber"); }
 
     void UpdateAI(uint32 diff) override
@@ -594,7 +594,8 @@ struct npc_demons_among_us_felblade_assassin : public StormwindKeepFighterAI
         });
     }
 
-    // A guard needs some 45 seconds for one, whatever the levels, and twice that in the Petitioner's Chamber
+    // A guard needs some 45 seconds for one, whatever the levels. The three in the Petitioner's Chamber are left to the
+    // player: were they beaten too, all three could be gone at once and the room empty.
     void DamageTaken(Unit* attacker, uint32& damage, DamageEffectType damageType, SpellInfo const* spellInfo) override
     {
         if (!attacker || !attacker->IsCreature() || attacker->IsControlledByPlayer() || damageType == DOT)
@@ -602,7 +603,7 @@ struct npc_demons_among_us_felblade_assassin : public StormwindKeepFighterAI
 
         if (IsInPetitionersChamber())
         {
-            damage = me->CountPctFromMaxHealth(urand(1, 3));
+            damage = me->HealthAbovePct(ChamberHealthPct) ? me->CountPctFromMaxHealth(urand(1, 3)) : 0;
             return;
         }
 
@@ -618,6 +619,8 @@ protected:
     }
 
 private:
+    static constexpr int32 ChamberHealthPct = 70;
+
     TaskScheduler _scheduler;
 };
 
