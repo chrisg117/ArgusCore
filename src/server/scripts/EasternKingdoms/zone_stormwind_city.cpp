@@ -564,7 +564,7 @@ struct npc_demons_among_us_felblade_assassin : public StormwindKeepFighterAI
 
     void JustEngagedWith(Unit* /*who*/) override
     {
-        _scheduler.Schedule(3s, 8s, [this](TaskContext& task)
+        _scheduler.Schedule(3s, 8s, [this](TaskContext task)
         {
             DoCastSelf(SPELL_UNWAVERING_ASSAULT);
             task.Repeat(10s, 14s);
