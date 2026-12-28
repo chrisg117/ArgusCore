@@ -24,6 +24,7 @@
 #include "MotionMaster.h"
 #include "MoveSplineInit.h"
 #include "ObjectAccessor.h"
+#include "ObjectMgr.h"
 #include "PhasingHandler.h"
 #include "Player.h"
 #include "ScriptMgr.h"
@@ -363,6 +364,50 @@ struct at_the_call_of_war_throne_room : AreaTriggerAI
             player->KilledMonsterCredit(NPC_JACE_DARKWEAVER_THRONE_ROOM);
 
         StartFallenLionCourt(player);
+    }
+};
+
+enum TheLegionReturnsData
+{
+    QUEST_THE_LEGION_RETURNS                = 40519,
+    SPELL_LAUNCH_THE_LEGION_RETURNS         = 221136
+};
+
+// 40519 - The Legion Returns: offers itself to Alliance players when they log in or reach the level for it.
+// Demon hunters come to Stormwind with quests of their own
+class player_the_legion_returns : public PlayerScript
+{
+public:
+    player_the_legion_returns() : PlayerScript("player_the_legion_returns") { }
+
+    void OnLogin(Player* player, bool /*firstLogin*/) override
+    {
+        if (!CanBeOffered(player))
+            return;
+
+        // the quest window would be lost behind the loading screen
+        player->m_Events.AddEventAtOffset([player] { Offer(player); }, 5s);
+    }
+
+    void OnLevelChanged(Player* player, uint8 /*oldLevel*/) override
+    {
+        Offer(player);
+    }
+
+private:
+    static bool CanBeOffered(Player* player)
+    {
+        if (player->GetClass() == CLASS_DEMON_HUNTER)
+            return false;
+
+        Quest const* quest = sObjectMgr->GetQuestTemplate(QUEST_THE_LEGION_RETURNS);
+        return quest && player->CanTakeQuest(quest, false);
+    }
+
+    static void Offer(Player* player)
+    {
+        if (CanBeOffered(player))
+            player->CastSpell(player, SPELL_LAUNCH_THE_LEGION_RETURNS, true);
     }
 };
 
@@ -1241,6 +1286,7 @@ void AddSC_stormwind_city()
     RegisterConversationAI(conversation_the_fallen_lion_council);
 
     // Players
+    new player_the_legion_returns();
     new player_second_sight();
 
     // Areatriggers
