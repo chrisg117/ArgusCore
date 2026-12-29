@@ -301,10 +301,11 @@ enum BrokenShoreSpells
     // Raze the Black City
     SPELL_GATEWAY_DESTRUCTION_VISUAL    = 185595, // where the demons' portal is, as it falls
     SPELL_SIEGE_CANNON                  = 183699,
-    SPELL_CHARM_RESCUE                  = 199815, // an Argent Dawnbringer who has been freed
+    SPELL_CHARM_RESCUE                  = 199815, // an Argent Dawnbringer who has been freed, on the player to follow
     SPELL_LEGION_BYE                    = 208511, // the demons who are left when the city has been razed
 
     // Stop Gul'dan
+    SPELL_GAZE_OF_SARGERAS              = 181559, // kills a player who comes too near to the portal
     SPELL_SUMMONING_VISUAL              = 182742, // Gul'dan, as his demons come
     SPELL_FINALE_SHIP_VFX               = 181979, // the Command Ships that come
     SPELL_LASER_FROM_SPACE              = 183746, // and what they fire
@@ -541,7 +542,8 @@ enum BrokenShoreDataTypes
 
     DATA_GELBIN_MEKKATORQUE             = 10,
 
-    // Told by a Legion Cage: a player has opened it and freed the Argent Dawnbringer inside
+    // Told by a Legion Cage: a player has opened it and freed the Argent Dawnbringer inside. The Dawnbringer is told
+    // with the player's GUID, and asked whether it has been freed (GetData) and which player it follows (GetGUID).
     DATA_DAWNBRINGER_FREED              = 11,
 
     // Told with a player's GUID: the cutscene after "Raze the Black City" is over for that player
@@ -776,6 +778,7 @@ enum BrokenShoreSpawnGroups
     SPAWN_GROUP_FIND_VARIAN             = 14603,
     SPAWN_GROUP_DESTROY_THE_PORTAL      = 14604,
     SPAWN_GROUP_RAZE_THE_BLACK_CITY     = 14605,
+    SPAWN_GROUP_BLACK_CITY_PRISONERS    = 14625, // of whom those who follow a player outlast the stage
     SPAWN_GROUP_THE_HIGHLORD            = 14606,
     SPAWN_GROUP_KROSUS                  = 14607,
     SPAWN_GROUP_STOP_GULDAN             = 14608,

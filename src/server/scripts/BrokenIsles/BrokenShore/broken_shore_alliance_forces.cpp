@@ -17,6 +17,7 @@
 
 #include "ScriptMgr.h"
 #include "CellImpl.h"
+#include "CombatManager.h"
 #include "Creature.h"
 #include "DB2Stores.h"
 #include "GameObject.h"
@@ -25,12 +26,16 @@
 #include "MotionMaster.h"
 #include "MoveSplineInit.h"
 #include "MovementDefines.h"
+#include "ObjectAccessor.h"
 #include "PathGenerator.h"
+#include "Player.h"
 #include "Random.h"
 #include "ScriptedCreature.h"
 #include "ThreatManager.h"
 #include "broken_shore.h"
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <span>
 #include <vector>
 
@@ -961,45 +966,327 @@ private:
     }
 };
 
-// How long an Argent Dawnbringer who has been freed takes to get out of the cage
+// An Argent Dawnbringer who has been freed stands in the open cage for this long, and then takes this long to get out
+static constexpr uint32 StandInCageTime = 3 * IN_MILLISECONDS;
 static constexpr uint32 LeaveCageTime = 1500;
+static constexpr float LeaveCageDistance = 5.0f;
+
+// How many of them follow one player, and on which side of the player each one keeps
+static constexpr std::size_t DawnbringerFollowersMax = 3;
+static constexpr float DawnbringerFollowAngles[DawnbringerFollowersMax] = { float(M_PI), 0.7f * float(M_PI), 1.3f * float(M_PI) };
+
+// How near to the player they keep, how far from themselves they look for whom the player fights, and how far away the
+// player has to be for them to leave a fight, and to be put at the player's side
+static constexpr float DawnbringerFollowDistance = 3.0f;
+static constexpr float DawnbringerFightDistance = 30.0f;
+static constexpr float DawnbringerLeaveFightDistance = 35.0f;
+static constexpr float DawnbringerLostDistance = 60.0f;
+
+// The way that the others run: out of the city, past Varian's camp and back over the hill. They start with whichever of
+// the first few places is nearest. From a retail sniff (12.1.7.71586).
+static constexpr std::size_t DawnbringerWayStarts = 4;
+static constexpr Position DawnbringerWay[] =
+{
+    { 1054.9f, 2236.6f,  9.1f },
+    { 1073.6f, 2257.4f, 13.2f },
+    { 1072.9f, 2279.0f, 15.6f },
+    { 1084.7f, 2307.2f, 19.5f },
+    { 1094.9f, 2331.4f, 20.4f },
+    { 1123.7f, 2356.1f, 20.8f },
+    { 1144.9f, 2377.3f, 25.3f },
+    { 1160.2f, 2397.8f, 30.2f },
+    { 1169.3f, 2433.1f, 34.3f },
+    { 1151.7f, 2466.6f, 33.8f },
+    { 1083.0f, 2437.0f, 32.0f },
+    { 1020.4f, 2396.3f, 35.0f },
+    {  988.5f, 2389.1f, 40.7f },
+    {  954.9f, 2381.2f, 46.7f },
+    {  925.3f, 2364.6f, 50.3f },
+    {  898.7f, 2306.1f, 58.5f },
+    {  879.2f, 2254.6f, 67.5f },
+    {  860.4f, 2227.0f, 73.7f },
+    {  839.5f, 2199.4f, 83.6f },
+    {  810.7f, 2158.3f, 84.3f },
+    {  785.6f, 2084.6f, 64.4f }
+};
+
+enum DawnbringerStates
+{
+    DAWNBRINGER_CAGED,
+    DAWNBRINGER_FREED,      // still in the cage
+    DAWNBRINGER_LEAVES_CAGE,
+    DAWNBRINGER_FOLLOWS,
+    DAWNBRINGER_RUNS,
+    DAWNBRINGER_STAYS       // the player it followed is dead or gone
+};
 
 // 94223, 97502 - Argent Dawnbringer
-// Caged in the Black City. One that a player frees joins the Alliance's forces and fights the city's demons with
-// them.
+// Caged in the Black City. One that a player frees follows that player and fights whom the player fights, until the
+// player dies, even when the city has fallen. In a retail sniff (12.1.7.71586) a player had three of them, and the
+// others that the player freed ran away. On retail the player charms them, but the core only has a player charm one
+// creature at a time.
 struct npc_broken_shore_argent_dawnbringer : public npc_broken_shore_alliance_soldier
 {
-    npc_broken_shore_argent_dawnbringer(Creature* creature) : npc_broken_shore_alliance_soldier(creature), _freed(false), _leaveCageTimer(0) { }
+    npc_broken_shore_argent_dawnbringer(Creature* creature) : npc_broken_shore_alliance_soldier(creature), _state(DAWNBRINGER_CAGED),
+        _cageTimer(0), _keepUpTimer(0), _followSlot(0), _way(0) { }
+
+    // Told by the cage who has opened it, before it has the Dawnbringer go
+    void SetGUID(ObjectGuid const& guid, int32 id) override
+    {
+        if (id == DATA_DAWNBRINGER_FREED && _state == DAWNBRINGER_CAGED)
+            _player = guid;
+    }
+
+    ObjectGuid GetGUID(int32 id) const override
+    {
+        return id == DATA_DAWNBRINGER_FREED && _state == DAWNBRINGER_FOLLOWS ? _player : ObjectGuid::Empty;
+    }
+
+    uint32 GetData(uint32 id) const override
+    {
+        return id == DATA_DAWNBRINGER_FREED && _state != DAWNBRINGER_CAGED ? 1 : 0;
+    }
 
     void DoAction(int32 action) override
     {
-        if (action != ACTION_DAWNBRINGER_FREED || _freed)
+        if (action != ACTION_DAWNBRINGER_FREED || _state != DAWNBRINGER_CAGED)
             return;
 
-        _freed = true;
-        _leaveCageTimer = LeaveCageTime;
+        _state = DAWNBRINGER_FREED;
+        _cageTimer = StandInCageTime;
         me->SetImmuneToAll(false);
-        DoCastSelf(SPELL_CHARM_RESCUE, true);
     }
 
     // There is no way out of the cage that the core can find, so nothing keeps the prisoner from the straight one
     void AttackStart(Unit* who) override
     {
-        if (!_leaveCageTimer)
+        if (_state == DAWNBRINGER_FOLLOWS || _state == DAWNBRINGER_STAYS)
             npc_broken_shore_alliance_soldier::AttackStart(who);
     }
 
     void UpdateAI(uint32 diff) override
     {
-        _leaveCageTimer -= std::min(_leaveCageTimer, diff);
+        switch (_state)
+        {
+            case DAWNBRINGER_CAGED:
+                return;
+            case DAWNBRINGER_FREED:
+            case DAWNBRINGER_LEAVES_CAGE:
+                if (_cageTimer > diff)
+                    _cageTimer -= diff;
+                else if (_state == DAWNBRINGER_FREED)
+                    LeaveCage();
+                else
+                    FollowOrRun();
+                return;
+            case DAWNBRINGER_RUNS:
+                Run();
+                return;
+            case DAWNBRINGER_FOLLOWS:
+                KeepUp(diff);
+                break;
+            default:
+                break;
+        }
 
-        if (_freed && !_leaveCageTimer)
-            npc_broken_shore_alliance_soldier::UpdateAI(diff);
+        npc_broken_shore_alliance_soldier::UpdateAI(diff);
+    }
+
+protected:
+    void Think() override
+    {
+        Player* player = GetFollowedPlayer();
+        if (!player)
+            return;
+
+        if (Unit* enemy = FindEnemyOf(player))
+            TakeOn(enemy);
+        else
+            Follow(player);
     }
 
 private:
-    bool _freed;
-    uint32 _leaveCageTimer;
+    Player* GetFollowedPlayer() const
+    {
+        return _state == DAWNBRINGER_FOLLOWS ? ObjectAccessor::GetPlayer(*me, _player) : nullptr;
+    }
+
+    void LeaveCage()
+    {
+        _state = DAWNBRINGER_LEAVES_CAGE;
+        _cageTimer = LeaveCageTime;
+
+        Player const* player = ObjectAccessor::GetPlayer(*me, _player);
+        float angle = me->GetAbsoluteAngle(player ? player->GetPosition() : DawnbringerWay[GetWayStart()]);
+        float x = me->GetPositionX() + LeaveCageDistance * std::cos(angle);
+        float y = me->GetPositionY() + LeaveCageDistance * std::sin(angle);
+        me->SetWalk(false);
+        me->GetMotionMaster()->MovePoint(0, x, y, me->GetMapHeight(x, y, me->GetPositionZ() + 3.0f), false);
+    }
+
+    void FollowOrRun()
+    {
+        Player* player = ObjectAccessor::GetPlayer(*me, _player);
+        std::size_t slot = FindFollowSlot();
+        if (player && player->IsAlive() && slot < DawnbringerFollowersMax)
+        {
+            _followSlot = slot;
+            _state = DAWNBRINGER_FOLLOWS;
+            DoCast(player, SPELL_CHARM_RESCUE, true);
+            return;
+        }
+
+        _state = DAWNBRINGER_RUNS;
+        _way = GetWayStart();
+        me->SetReactState(REACT_PASSIVE);
+    }
+
+    // The first place beside the player that nobody has, DawnbringerFollowersMax when there is none
+    std::size_t FindFollowSlot() const
+    {
+        std::array<bool, DawnbringerFollowersMax> taken = { };
+        for (auto const& [spawnId, creature] : me->GetMap()->GetCreatureBySpawnIdStore())
+            if (npc_broken_shore_argent_dawnbringer const* other = dynamic_cast<npc_broken_shore_argent_dawnbringer const*>(creature->AI()))
+                if (creature->IsAlive() && other->_state == DAWNBRINGER_FOLLOWS && other->_player == _player)
+                    taken[other->_followSlot] = true;
+
+        return std::size_t(std::distance(taken.begin(), std::find(taken.begin(), taken.end(), false)));
+    }
+
+    std::size_t GetWayStart() const
+    {
+        std::size_t start = 0;
+        for (std::size_t i = 1; i < DawnbringerWayStarts; ++i)
+            if (me->GetExactDist2d(DawnbringerWay[i]) < me->GetExactDist2d(DawnbringerWay[start]))
+                start = i;
+
+        return start;
+    }
+
+    void Run()
+    {
+        if (me->GetMotionMaster()->GetCurrentMovementGeneratorType() == POINT_MOTION_TYPE)
+            return;
+
+        if (_way >= std::size(DawnbringerWay))
+        {
+            me->DespawnOrUnsummon();
+            return;
+        }
+
+        me->GetMotionMaster()->MovePoint(0, DawnbringerWay[_way++]);
+    }
+
+    // Sees to it that a fight does not keep the Dawnbringer from the player
+    void KeepUp(uint32 diff)
+    {
+        if (_keepUpTimer > diff)
+        {
+            _keepUpTimer -= diff;
+            return;
+        }
+
+        _keepUpTimer = FighterThinkInterval;
+
+        Player* player = GetFollowedPlayer();
+        if (!player || !player->IsAlive())
+        {
+            _state = DAWNBRINGER_STAYS;
+            me->GetMotionMaster()->Clear();
+            return;
+        }
+
+        float distance = me->GetExactDist2d(player);
+        if (distance > DawnbringerLeaveFightDistance && me->GetVictim())
+        {
+            me->CombatStop(true);
+            me->GetMotionMaster()->Clear();
+        }
+
+        if (distance > DawnbringerLostDistance && !player->IsFalling() && !player->IsFlying())
+        {
+            me->GetMotionMaster()->Clear();
+            me->NearTeleportTo(GetPlaceBeside(player));
+            return;
+        }
+
+        // The player has picked somebody else to fight
+        Unit* target = player->GetSelectedUnit();
+        if (target && me->GetVictim() && target != me->GetVictim() && IsEnemyOf(player, target) && IsWayTo(*target))
+            TakeOn(target);
+    }
+
+    // Its own place beside the player, or the player's when there is no ground there, as at the side of a bridge
+    Position GetPlaceBeside(Player const* player) const
+    {
+        Position place = player->GetPosition();
+        float angle = player->GetOrientation() + DawnbringerFollowAngles[_followSlot];
+        float x = place.GetPositionX() + DawnbringerFollowDistance * std::cos(angle);
+        float y = place.GetPositionY() + DawnbringerFollowDistance * std::sin(angle);
+        float z = me->GetMapHeight(x, y, place.GetPositionZ() + DawnbringerFollowDistance);
+        if (std::fabs(z - place.GetPositionZ()) < DawnbringerFollowDistance)
+            place.Relocate(x, y, z);
+
+        return place;
+    }
+
+    bool IsWayTo(Position const& where) const
+    {
+        PathGenerator path(me);
+        return path.CalculatePath(where.GetPositionX(), where.GetPositionY(), where.GetPositionZ())
+            && !(path.GetPathType() & (PATHFIND_NOPATH | PATHFIND_INCOMPLETE | PATHFIND_SHORTCUT));
+    }
+
+    void Follow(Player* player)
+    {
+        MovementGeneratorType movement = me->GetMotionMaster()->GetCurrentMovementGeneratorType();
+        me->SetWalk(false);
+        if (IsWayTo(*player))
+        {
+            if (movement != FOLLOW_MOTION_TYPE)
+                me->GetMotionMaster()->MoveFollow(player, DawnbringerFollowDistance, ChaseAngle(DawnbringerFollowAngles[_followSlot]));
+        }
+        // Nothing tells the core that Jaina's bridges of ice are there to walk on
+        else if (me->GetExactDist2d(player) > 2.0f * DawnbringerFollowDistance && !player->IsFalling() && !player->IsFlying())
+            me->GetMotionMaster()->MovePoint(0, GetPlaceBeside(player), false);
+    }
+
+    bool IsEnemyOf(Player* player, Unit* enemy) const
+    {
+        return enemy->IsAlive() && player->GetCombatManager().IsInCombatWith(enemy) && me->IsWithinDist(enemy, DawnbringerFightDistance)
+            && me->IsValidAttackTarget(enemy);
+    }
+
+    // Whom the player has picked, or else the nearest of those that are in a fight with the player, if they can be got at
+    Unit* FindEnemyOf(Player* player) const
+    {
+        Unit* target = player->GetSelectedUnit();
+        if (target && IsEnemyOf(player, target) && IsWayTo(*target))
+            return target;
+
+        std::vector<Unit*> enemies;
+        for (auto const& [guid, combat] : player->GetCombatManager().GetPvECombatRefs())
+        {
+            Unit* enemy = combat->GetOther(player);
+            if (IsEnemyOf(player, enemy))
+                enemies.push_back(enemy);
+        }
+
+        std::sort(enemies.begin(), enemies.end(), [this](Unit const* left, Unit const* right)
+        {
+            return me->GetExactDist2dSq(left) < me->GetExactDist2dSq(right);
+        });
+
+        auto enemy = std::find_if(enemies.begin(), enemies.end(), [this](Unit const* candidate) { return IsWayTo(*candidate); });
+        return enemy != enemies.end() ? *enemy : nullptr;
+    }
+
+    DawnbringerStates _state;
+    ObjectGuid _player;
+    uint32 _cageTimer;
+    uint32 _keepUpTimer;
+    std::size_t _followSlot;
+    std::size_t _way;
 };
 
 void AddSC_broken_shore_alliance_forces()

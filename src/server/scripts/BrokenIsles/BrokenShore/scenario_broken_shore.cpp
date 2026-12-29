@@ -17,6 +17,7 @@
 
 #include "ScriptMgr.h"
 #include "CellImpl.h"
+#include "ChatPackets.h"
 #include "Containers.h"
 #include "Conversation.h"
 #include "DB2Stores.h"
@@ -46,6 +47,7 @@
 #include "TemporarySummon.h"
 #include "Transport.h"
 #include "Vehicle.h"
+#include "WorldSession.h"
 #include "broken_shore.h"
 #include <algorithm>
 #include <array>
@@ -214,9 +216,6 @@ static constexpr Milliseconds GuldanLeavesDelay = 3600ms;
 // How far from a Legion Cage the Argent Dawnbringer inside it is at most
 static constexpr float LegionCageDistance = 3.0f;
 
-// How far from the cage the freed Argent Dawnbringer goes first, towards the player who opened it
-static constexpr float LegionCageExitDistance = 5.0f;
-
 // How near to where the forces gather before the gate of the Black City Varian has to be for the talk
 // there to start
 static constexpr float VarianAtTheGateDistance = 14.0f;
@@ -251,13 +250,18 @@ static constexpr Milliseconds CannonWreckTime = 2500ms;
 static constexpr Milliseconds LegionByeTime = 2s;
 
 // The Mo'arg Painbringers come out of the portal one after the other: where, how long one lies dead, and how long
-// after that the next comes
+// after that the next comes. In a retail sniff (12.1.7.71586) the next came 2.6 to 4.3 seconds after the death of the last.
 Position const PainbringerPosition = { 1254.5f, 2438.9f, 47.1f, 2.95f };
-static constexpr Seconds PainbringerCorpseTime = 4s;
-static constexpr Milliseconds PainbringerNextDelay = 1500ms;
+static constexpr Seconds PainbringerCorpseTime = 3s;
+static constexpr Milliseconds PainbringerNextDelay = 500ms;
 
-// How close to Gul'dan a player dies. The nearest of the demons he brings before him stands almost 17 yards from him.
-static constexpr float GuldanDeathDistance = 15.0f;
+// Around the demons' portal at the tomb a player dies, from just before Gul'dan on. The circle is what fits the five
+// deaths and the way around them in a retail sniff (12.1.7.71586), to within four yards.
+Position const GazeOfSargerasPosition = { 1715.0f, 1580.0f, 77.5f, 0.0f };
+static constexpr float GazeOfSargerasDistance = 98.0f;
+
+// What the player is told then
+static constexpr uint32 BROADCAST_TEXT_STAGGERING_PRESENCE = 123033;
 
 // What is seen of the bridges, which form as they appear. From a retail sniff (12.1.7.71586).
 static constexpr uint32 IceBridgeSpellVisual   = 60487;
@@ -455,6 +459,19 @@ static void BoardTheShip(Player* player)
 {
     player->TeleportTo({ .Location = WorldLocation(MAP_BROKEN_SHORE_SCENARIO, ShipDeckPosition),
         .TransportGuid = ObjectGuid::Create<HighGuid::Transport>(SPAWN_ID_ALLIANCE_BATTLESHIP) });
+}
+
+// Shows a text to one player the way a boss's emotes are shown. Player::Whisper has no such way of its own.
+static void SendBossEmote(Player* player, uint32 broadcastTextId)
+{
+    BroadcastTextEntry const* text = sBroadcastTextStore.LookupEntry(broadcastTextId);
+    if (!text)
+        return;
+
+    WorldPackets::Chat::Chat packet;
+    packet.Initialize(CHAT_MSG_RAID_BOSS_EMOTE, LANG_UNIVERSAL, player, player,
+        DB2Manager::GetBroadcastTextValue(text, player->GetSession()->GetSessionDbLocaleIndex(), player->GetGender()));
+    player->SendDirectMessage(packet.Write());
 }
 
 // Has the player see what is to be seen from somewhere else, for a cutscene there. "Stage 2 Far Sight" does the same for
@@ -1667,6 +1684,7 @@ public:
         void StartRazeTheBlackCity()
         {
             instance->SpawnGroupSpawn(SPAWN_GROUP_RAZE_THE_BLACK_CITY, true);
+            instance->SpawnGroupSpawn(SPAWN_GROUP_BLACK_CITY_PRISONERS, true);
             SpawnGuldanAndTirion();
             StartTheHordesWayThroughTheCity();
 
@@ -1775,6 +1793,20 @@ public:
             _scheduler.Schedule(LegionByeTime, [this](TaskContext /*context*/)
             {
                 instance->SpawnGroupDespawn(SPAWN_GROUP_RAZE_THE_BLACK_CITY, true);
+
+                // Those who follow a player go on with them
+                instance->SetSpawnGroupInactive(SPAWN_GROUP_BLACK_CITY_PRISONERS);
+                std::vector<Creature*> prisoners;
+                for (auto const& [spawnId, creature] : instance->GetCreatureBySpawnIdStore())
+                {
+                    CreatureData const* data = creature->GetCreatureData();
+                    if (data && data->spawnGroupData->groupId == SPAWN_GROUP_BLACK_CITY_PRISONERS && creature->AI()
+                        && creature->AI()->GetGUID(DATA_DAWNBRINGER_FREED).IsEmpty())
+                        prisoners.push_back(creature);
+                }
+
+                for (Creature* prisoner : prisoners)
+                    prisoner->DespawnOrUnsummon();
             });
         }
 
@@ -2273,7 +2305,6 @@ public:
             if (!IsTimeToCheckPlayers(diff))
                 return;
 
-            Creature* guldan = GetCreature(DATA_GULDAN);
             BrokenShoreRallyPoint const& gather = AllianceRallyPoints[RALLY_POINT_GULDAN];
 
             bool playerHasCome = false;
@@ -2283,9 +2314,13 @@ public:
                 if (!player || player->IsGameMaster() || !player->IsAlive())
                     continue;
 
-                // Nobody gets to Gul'dan: a player who comes that close to him dies
-                if (guldan && player->GetExactDist(guldan) <= GuldanDeathDistance)
-                    Unit::Kill(guldan, player);
+                // Nobody gets to Gul'dan or the portal
+                if (player->GetExactDist2d(GazeOfSargerasPosition) <= GazeOfSargerasDistance)
+                {
+                    player->CastSpell(player, SPELL_GAZE_OF_SARGERAS, true);
+                    if (!player->IsAlive())
+                        SendBossEmote(player, BROADCAST_TEXT_STAGGERING_PRESENCE);
+                }
                 else if (player->GetExactDist2d(gather.X, gather.Y) <= GuldanConfrontDistance)
                     playerHasCome = true;
             }
@@ -2986,8 +3021,7 @@ class spell_broken_shore_gateway_destruction : public SpellScript
 };
 
 // 240535 - Legion Cage
-// Holds an Argent Dawnbringer. A player who opens it frees the Dawnbringer, once, which then joins the
-// Alliance's forces.
+// Holds an Argent Dawnbringer. A player who opens it frees the Dawnbringer, once.
 struct go_broken_shore_legion_cage : public GameObjectAI
 {
     go_broken_shore_legion_cage(GameObject* go) : GameObjectAI(go) { }
@@ -2995,22 +3029,21 @@ struct go_broken_shore_legion_cage : public GameObjectAI
     bool OnGossipHello(Player* player) override
     {
         std::vector<Creature*> dawnbringers;
-        me->GetCreatureListWithEntryInGrid(dawnbringers, NPC_ARGENT_DAWNBRINGER_1, LegionCageDistance);
-        if (dawnbringers.empty())
-            me->GetCreatureListWithEntryInGrid(dawnbringers, NPC_ARGENT_DAWNBRINGER_2, LegionCageDistance);
+        for (uint32 entry : { NPC_ARGENT_DAWNBRINGER_1, NPC_ARGENT_DAWNBRINGER_2 })
+        {
+            std::vector<Creature*> found;
+            me->GetCreatureListWithEntryInGrid(found, entry, LegionCageDistance);
+            dawnbringers.insert(dawnbringers.end(), found.begin(), found.end());
+        }
 
         for (Creature* dawnbringer : dawnbringers)
         {
-            if (!dawnbringer->IsAlive())
+            // Those who have been freed before may stand by the cage
+            if (!dawnbringer->IsAlive() || !dawnbringer->AI() || dawnbringer->AI()->GetData(DATA_DAWNBRINGER_FREED))
                 continue;
 
+            dawnbringer->AI()->SetGUID(player->GetGUID(), DATA_DAWNBRINGER_FREED);
             dawnbringer->AI()->DoAction(ACTION_DAWNBRINGER_FREED);
-
-            float angle = me->GetAbsoluteAngle(player);
-            float x = me->GetPositionX() + LegionCageExitDistance * std::cos(angle);
-            float y = me->GetPositionY() + LegionCageExitDistance * std::sin(angle);
-            dawnbringer->SetWalk(false);
-            dawnbringer->GetMotionMaster()->MovePoint(0, x, y, dawnbringer->GetMapHeight(x, y, player->GetPositionZ() + 3.0f), false);
 
             me->SetFlag(GO_FLAG_NOT_SELECTABLE);
             if (InstanceScript* instance = me->GetInstanceScript())

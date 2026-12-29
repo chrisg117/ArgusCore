@@ -16,14 +16,17 @@
  */
 
 #include "ScriptMgr.h"
+#include "Containers.h"
 #include "InstanceScript.h"
 #include "Map.h"
 #include "MotionMaster.h"
 #include "ObjectAccessor.h"
 #include "PassiveAI.h"
+#include "Random.h"
 #include "ScriptedCreature.h"
 #include "TaskScheduler.h"
 #include "broken_shore.h"
+#include <vector>
 
 // How much of his health he has left when he leaves the Alliance for the Horde, comes back, and leaves again
 static constexpr int32 KrosusToTheHordeHealth = 75;
@@ -75,11 +78,29 @@ static constexpr FelLavaDemons FelLavaWave[] =
 
 enum KrosusEvents
 {
-    EVENT_SLAM                          = 1,
-    EVENT_FEL_BEAM,
-    EVENT_FEL_STORM,
-    EVENT_ORB_OF_DESTRUCTION
+    EVENT_ABILITY                       = 1
 };
+
+// What he casts, and how long after he starts on it he starts on the next. In two retail sniffs (12.1.7.71586) the first
+// came 4 seconds after he got to the Alliance's ledge from the pool, and 2.4 seconds after he got to a ledge later on.
+// Which one it was, and which came next, was never the same.
+struct KrosusAbility
+{
+    uint32 SpellId;
+    Milliseconds NextMin;
+    Milliseconds NextMax;
+};
+
+static constexpr KrosusAbility KrosusAbilities[] =
+{
+    { SPELL_KROSUS_SLAM,         5s,  7500ms },
+    { SPELL_KROSUS_FEL_BEAM,     5s,  7s     },
+    { SPELL_KROSUS_FEL_STORM,   10s, 11s     },
+    { SPELL_ORB_OF_DESTRUCTION,  6s,  6500ms }
+};
+
+static constexpr Milliseconds KrosusFirstAbilityDelay = 4s;
+static constexpr Milliseconds KrosusAbilityDelay = 2400ms;
 
 enum KrosusPoints
 {
@@ -100,14 +121,14 @@ enum KrosusPhases
 // "Krosus". The instance script has him rise from the pool and sends him at the Alliance's ledge. With 75% of his
 // health left he goes to the Horde's ledge across the pool, with 50% he comes back to the Alliance's, and with 25%
 // he goes to the Horde again, which finishes him off; players can hit him from afar while he is with the Horde. He
-// sinks into the pool as he dies. What he casts and when is from a retail sniff (12.1.7.71586), in which he was
-// never at a ledge for more than 16 seconds: how he goes on after that is a guess.
+// sinks into the pool as he dies. What he casts and when is from two retail sniffs (12.1.7.71586), in which he was
+// never at a ledge for more than about 20 seconds: how he goes on after that is a guess.
 // Each time he goes to the Horde the Fel Lava in the pool sends demons at the Alliance's ledge.
 // The Horde's leaders are not fought by anything: what they take from him is taken by this script.
 struct npc_broken_shore_krosus : public ScriptedAI
 {
     npc_broken_shore_krosus(Creature* creature) : ScriptedAI(creature), _phase(PHASE_WAITING), _moving(false), _onTheWay(false),
-        _reachedFloor(false), _moveCheckTimer(0), _hordeDamageTimer(0), _hordeStrikeTimer(0) { }
+        _reachedFloor(false), _moveCheckTimer(0), _hordeDamageTimer(0), _hordeStrikeTimer(0), _lastAbility(0) { }
 
     // A creature that fights swims where there is water, and the pool is that: he would swim from ledge to
     // ledge instead of running as he does when he first comes
@@ -198,28 +219,9 @@ private:
         {
             switch (eventId)
             {
-                case EVENT_SLAM:
-                    DoCastSelf(SPELL_KROSUS_SLAM);
-                    _events.Repeat(20s);
+                case EVENT_ABILITY:
+                    _events.Repeat(UseAbility());
                     break;
-                case EVENT_FEL_BEAM:
-                    DoCastVictim(SPELL_KROSUS_FEL_BEAM);
-                    _events.Repeat(20s);
-                    break;
-                case EVENT_FEL_STORM:
-                    DoCastSelf(SPELL_KROSUS_FEL_STORM);
-                    _events.Repeat(25s);
-                    break;
-                case EVENT_ORB_OF_DESTRUCTION:
-                {
-                    Unit* target = SelectTarget(SelectTargetMethod::Random, 0, 150.0f, true);
-                    if (!target)
-                        target = me->GetVictim();
-                    if (target)
-                        me->CastSpell(target->GetPosition(), SPELL_ORB_OF_DESTRUCTION, false);
-                    _events.Repeat(25s);
-                    break;
-                }
                 default:
                     break;
             }
@@ -227,6 +229,47 @@ private:
             if (me->HasUnitState(UNIT_STATE_CASTING))
                 return;
         }
+    }
+
+    // Casts something, but nothing other than the Slam twice in a row. Returns when to cast the next.
+    Milliseconds UseAbility()
+    {
+        std::vector<KrosusAbility const*> abilities;
+        for (KrosusAbility const& ability : KrosusAbilities)
+        {
+            // He throws no orbs before he has been with the Horde
+            if (ability.SpellId == SPELL_ORB_OF_DESTRUCTION && _phase == PHASE_ALLIANCE)
+                continue;
+
+            if (ability.SpellId != _lastAbility || ability.SpellId == SPELL_KROSUS_SLAM)
+                abilities.push_back(&ability);
+        }
+
+        KrosusAbility const* ability = Trinity::Containers::SelectRandomContainerElement(abilities);
+        _lastAbility = ability->SpellId;
+
+        // Some of them share a cooldown that is longer than the time between them on retail
+        CastSpellExtraArgs const args(TRIGGERED_IGNORE_SPELL_AND_CATEGORY_CD);
+        switch (ability->SpellId)
+        {
+            case SPELL_KROSUS_FEL_BEAM:
+                DoCastVictim(ability->SpellId, args);
+                break;
+            case SPELL_ORB_OF_DESTRUCTION:
+            {
+                Unit* target = SelectTarget(SelectTargetMethod::Random, 0, 150.0f, true);
+                if (!target)
+                    target = me->GetVictim();
+                if (target)
+                    me->CastSpell(target->GetPosition(), ability->SpellId, args);
+                break;
+            }
+            default:
+                DoCastSelf(ability->SpellId, args);
+                break;
+        }
+
+        return randtime(ability->NextMin, ability->NextMax);
     }
 
     int32 FloorHealth() const
@@ -323,24 +366,16 @@ private:
                 if (_phase == PHASE_ALLIANCE)
                 {
                     LeaderTalk(DATA_KING_VARIAN_WRYNN, SAY_VARIAN_BRACE_YOURSELVES);
-                    _events.ScheduleEvent(EVENT_SLAM, 4s);
-                    _events.ScheduleEvent(EVENT_FEL_BEAM, 10s);
+                    _events.ScheduleEvent(EVENT_ABILITY, KrosusFirstAbilityDelay);
                 }
                 else
-                {
-                    _events.ScheduleEvent(EVENT_ORB_OF_DESTRUCTION, 2400ms);
-                    _events.ScheduleEvent(EVENT_SLAM, 8500ms);
-                    _events.ScheduleEvent(EVENT_FEL_STORM, 11s);
-                }
+                    _events.ScheduleEvent(EVENT_ABILITY, KrosusAbilityDelay);
                 break;
             case PHASE_HORDE:
             case PHASE_HORDE_AGAIN:
                 _hordeDamageTimer = KrosusHordeDamageInterval;
                 _hordeStrikeTimer = 0;
-                if (_phase == PHASE_HORDE)
-                    _events.ScheduleEvent(EVENT_FEL_STORM, 2400ms);
-                else
-                    _events.ScheduleEvent(EVENT_SLAM, 2400ms);
+                _events.ScheduleEvent(EVENT_ABILITY, KrosusAbilityDelay);
                 break;
             default:
                 break;
@@ -437,6 +472,7 @@ private:
     uint32 _moveCheckTimer;
     uint32 _hordeDamageTimer;
     uint32 _hordeStrikeTimer;
+    uint32 _lastAbility;
 };
 
 // 113129 - Fel Lava
