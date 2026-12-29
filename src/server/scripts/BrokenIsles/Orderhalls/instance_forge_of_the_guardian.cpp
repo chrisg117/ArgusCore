@@ -547,6 +547,8 @@ struct npc_kathranatir_violet_hold : public ScriptedAI
         _stage = Stage::LastBattle;
         _scheduler.CancelAll();
         me->RemoveAurasDueToSpell(SPELL_TOMB_OF_ICE);
+        // The last battle is a whole one, whatever the first has cost him
+        me->SetFullHealth();
         // He holds Meryl until somebody hurts him
         me->GetMotionMaster()->Clear();
         me->AttackStop();
@@ -559,7 +561,8 @@ struct npc_kathranatir_violet_hold : public ScriptedAI
         });
         _scheduler.Schedule(82s, [this](TaskContext drain)
         {
-            DoCastSelf(SPELL_DRAIN_LIFE);
+            if (!_choking)
+                DoCastSelf(SPELL_DRAIN_LIFE);
             drain.Repeat(25400ms, 27800ms);
         });
     }
@@ -576,6 +579,13 @@ struct npc_kathranatir_violet_hold : public ScriptedAI
 
     void DamageTaken(Unit* attacker, uint32& damage, DamageEffectType /*damageType*/, SpellInfo const* /*spellInfo = nullptr*/) override
     {
+        // A bolt Meryl sent off before he thawed does not free Meryl
+        if (_choking && attacker && attacker->GetEntry() == NPC_MERYL_VIOLET_HOLD)
+        {
+            damage = 0;
+            return;
+        }
+
         if (damage >= me->GetHealth())
         {
             damage = me->GetHealth() - 1;
@@ -943,6 +953,11 @@ private:
     bool _arrived = false;
 };
 
+static Creature* FindRunningMeryl(WorldObject const* player)
+{
+    return player->FindNearestCreatureWithOptions(300.0f, { .CreatureId = NPC_MERYL_FELSTORM, .PrivateObjectOwnerGuid = player->GetGUID() });
+}
+
 // Phase 5853: Meryl waits at the Violet Hold, once the one who ran there is gone
 class condition_meryl_at_the_violet_hold : public ConditionScript
 {
@@ -955,7 +970,7 @@ public:
         if (!player || !player->IsInWorld())
             return true;
 
-        Creature* running = player->FindNearestCreatureWithOptions(300.0f, { .CreatureId = NPC_MERYL_FELSTORM, .PrivateObjectOwnerGuid = player->GetGUID() });
+        Creature* running = FindRunningMeryl(player);
         return !running || running->AI()->GetData(DATA_ARRIVED);
     }
 };
@@ -1085,7 +1100,7 @@ class spell_mage_transport_the_forge : public SpellScript
     }
 };
 
-// 41036 - The Dreadlord's Prize: whoever gives it up inside is put out at the door
+// 41036 - The Dreadlord's Prize: whoever gives it up inside is put out at the door, on the way there the mage's own Meryl goes
 class quest_the_dreadlords_prize : public QuestScript
 {
 public:
@@ -1093,8 +1108,16 @@ public:
 
     void OnQuestStatusChange(Player* player, Quest const* /*quest*/, QuestStatus /*oldStatus*/, QuestStatus newStatus) override
     {
-        if (newStatus != QUEST_STATUS_NONE || player->GetMapId() != MAP_VIOLET_HOLD)
+        if (newStatus != QUEST_STATUS_NONE)
             return;
+        if (player->GetMapId() != MAP_VIOLET_HOLD)
+        {
+            if (Creature* running = FindRunningMeryl(player))
+                running->DespawnOrUnsummon();
+            // The quest has no flag for it: Meryl is back in the Violet Gate
+            PhasingHandler::OnConditionChange(player);
+            return;
+        }
         if (WorldSafeLocsEntry const* exit = sWorldSafeLocsStore.LookupEntry(SAFE_LOC_EXIT))
             player->TeleportTo(exit->MapID, exit->Loc.X, exit->Loc.Y, exit->Loc.Z, exit->Facing * float(M_PI) / 180.0f);
     }
