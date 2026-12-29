@@ -138,7 +138,9 @@ struct DynamicTreeIntersectionCallback
 
     bool operator()(G3D::Ray const& r, GameObjectModel const& obj, float& distance)
     {
-        _didHit = obj.IntersectRay(r, distance, true, _phaseShift, VMAP::ModelIgnoreFlags::Nothing);
+        // the nearest hit is wanted: a model made of several parts may have one farther away tested first
+        if (obj.IntersectRay(r, distance, false, _phaseShift, VMAP::ModelIgnoreFlags::Nothing))
+            _didHit = true;
         return _didHit;
     }
 
