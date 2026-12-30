@@ -19,18 +19,20 @@ What is playable on the `dev` branch. Counts only; details live in the specs.
 
 **Class halls and artifact weapons**
 
-| Class | Class hall | Artifact weapon |
-|-------|------------|-----------------|
-| Death Knight | Acherus open, campaign through The King Rises | Frost (Blades of the Fallen Prince) |
-| Demon Hunter | Fel Hammer open, campaign slice 1 | Havoc (Twinblades of the Deceiver) |
-| Hunter | Trueshot Lodge open, through The Campaign Begins | Beast Mastery (Titanstrike) |
-| Mage | Hall of the Guardian reached, through The Dreadlord's Prize | Arcane (Aluneth), in-game pass open |
-| Paladin | Sanctum of Light open, through A Sound Plan | Retribution (Ashbringer) |
-| Priest | Netherlight Temple entry and mission table | Shadow (Xal'atath) |
-| Rogue | Hall of Shadows open, through Lethal Efficiency | Outlaw (The Dreadblades) |
-| Warlock | Dreadscar Rift, in progress | Destruction (Scepter of Sargeras), in progress |
-| Warrior | Skyhold open, through Thus Begins the War | Protection (Scale of the Earth-Warder) |
-| All other classes | None | None |
+Blizzlike halls and weapons follow recordings of the retail game. The others were built before we had any, and will all be redone.
+
+| Class | Class hall | Artifact weapon | Blizzlike |
+|-------|------------|-----------------|-----------|
+| Death Knight | Acherus open, campaign through The King Rises | Frost (Blades of the Fallen Prince) | No, to be redone |
+| Demon Hunter | Fel Hammer open, campaign slice 1 | Havoc (Twinblades of the Deceiver) | No, to be redone |
+| Hunter | Trueshot Lodge open, through The Campaign Begins | Beast Mastery (Titanstrike) | No, to be redone |
+| Mage | Hall of the Guardian open, through A Conjuror's Duty | Arcane (Aluneth), in-game pass open | Yes, from retail recordings |
+| Paladin | Sanctum of Light open, through A Sound Plan | Retribution (Ashbringer) | No, to be redone |
+| Priest | Netherlight Temple entry and mission table | Shadow (Xal'atath) | No, to be redone |
+| Rogue | Hall of Shadows open, through Lethal Efficiency | Outlaw (The Dreadblades) | Yes, from retail recordings |
+| Warlock | Dreadscar Rift, in progress | Destruction (Scepter of Sargeras), in progress | No, to be redone |
+| Warrior | Skyhold open, through Thus Begins the War | Protection (Scale of the Earth-Warder) | No, to be redone |
+| All other classes | None | None | - |
 
 **Legion zone quests**
 
