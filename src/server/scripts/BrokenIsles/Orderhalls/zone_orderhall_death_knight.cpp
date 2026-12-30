@@ -41,7 +41,7 @@ enum APactOfNecessityData
     QUEST_A_PACT_OF_NECESSITY               = 40715,
     QUEST_FROST_CHOSEN                      = 40723,
 
-    PLAYERCHOICE_RESPONSE_FROST             = 2531,
+    PLAYERCHOICE_RESPONSE_FROST             = 542,
 
     SPELL_FROST_CHOSEN                      = 200078,
     SPELL_FROST_DEATH_KNIGHT_QUEST_LAUNCH   = 190092,
@@ -58,8 +58,9 @@ public:
 
     void OnResponse(WorldObject* /*object*/, Player* player, PlayerChoice const* /*choice*/, PlayerChoiceResponse const* response) override
     {
-        // The first pick credits the quest; a late click on the window must not pick a second weapon
-        if (player->GetQuestStatus(QUEST_A_PACT_OF_NECESSITY) != QUEST_STATUS_INCOMPLETE)
+        // The first pick credits the quest, and until it is handed in the player may still pick again
+        QuestStatus const status = player->GetQuestStatus(QUEST_A_PACT_OF_NECESSITY);
+        if (status != QUEST_STATUS_INCOMPLETE && status != QUEST_STATUS_COMPLETE)
             return;
 
         if (response->ResponseId == PLAYERCHOICE_RESPONSE_FROST)
@@ -121,10 +122,10 @@ enum TheCallOfIcecrownData
     QUEST_OBJECTIVE_USE_DEATH_GATE          = 278748,
     QUEST_OBJECTIVE_INTRO_SCENE             = 279705,
 
-    NPC_DEATH_GATE                          = 95854,
     NPC_WAYGATE_CREDIT                      = 93970,
     NPC_INTRO_SCENE_CREDIT                  = 96227,
 
+    SPELL_SUMMON_DEATH_GATE                 = 190089,
     SPELL_THE_BLADES_OF_THE_FALLEN_PRINCE   = 190789,
     SPELL_THE_BLADES_SCENE_END              = 190794,
     SPELL_LAUNCH_THE_BLADES_SCENARIO        = 188406,
@@ -139,30 +140,20 @@ enum TheCallOfIcecrownData
     ZONE_ACHERUS                            = 7679
 };
 
-static constexpr float DeathGateDistance = 4.0f;
-static constexpr float DeathGateAngle = float(M_PI / 2); // to the player's left, clear of the NPC they faced
-static constexpr float DeathGateSearchRange = 50.0f;
-static constexpr Seconds DeathGateDuration = 10min;
 static constexpr Milliseconds AcherusArrivalDelay = 1s;
 static constexpr Milliseconds IntroSceneFallback = 60s;
 static constexpr Milliseconds FadeToBlackLimit = 10s;
 
-// The quest's own summon (187409 -> 190089 -> 190088) aims at a target type the core does not implement, so the gate
-// is placed here: beside the player, seen by them alone, and only one at a time
+// 190089 summons the gate (190088) to the player's front left, seen by them alone, until they leave the map or log out.
+// It does not come back after that: the player's own Death Gate leads there too.
+// The quest's accept spell (187409) is not cast: in our data it also triggers 232921, which credits all three objectives
 static void SummonDeathGate(Player* player)
 {
     if (player->GetZoneId() == ZONE_ACHERUS || player->GetQuestObjectiveData(QUEST_THE_CALL_OF_ICECROWN, QUEST_OBJECTIVE_USE_DEATH_GATE) > 0)
         return;
 
-    std::list<Creature*> gates;
-    player->GetCreatureListWithEntryInGrid(gates, NPC_DEATH_GATE, DeathGateSearchRange);
-    for (Creature* gate : gates)
-        if (gate->GetPrivateObjectOwner() == player->GetGUID())
-            gate->DespawnOrUnsummon();
-
-    Position pos = player->GetNearPosition(DeathGateDistance, DeathGateAngle);
-    pos.SetOrientation(pos.GetAbsoluteAngle(player));
-    player->SummonCreature(NPC_DEATH_GATE, pos, TEMPSUMMON_TIMED_DESPAWN, DeathGateDuration, 0, 0, player->GetGUID());
+    player->RemoveAurasDueToSpell(SPELL_SUMMON_DEATH_GATE);
+    player->CastSpell(player, SPELL_SUMMON_DEATH_GATE, CastSpellExtraArgsInit{ .TriggerFlags = TRIGGERED_FULL_MASK });
 }
 
 // 38990 - The Call of Icecrown
@@ -175,6 +166,8 @@ public:
     {
         if (newStatus == QUEST_STATUS_INCOMPLETE)
             SummonDeathGate(player);
+        else if (newStatus == QUEST_STATUS_NONE)
+            player->RemoveAurasDueToSpell(SPELL_SUMMON_DEATH_GATE);
     }
 };
 
@@ -250,7 +243,6 @@ public:
         if (player->GetQuestStatus(QUEST_THE_CALL_OF_ICECROWN) != QUEST_STATUS_INCOMPLETE)
             return;
 
-        SummonDeathGate(player);
         if (player->GetZoneId() == ZONE_ACHERUS)
             HandleAcherusArrival(player);
         else if (player->GetMapId() == MAP_ICECROWN_CITADEL_SCENARIO)
@@ -267,6 +259,36 @@ public:
         else if (player->GetMapId() == MAP_ICECROWN_CITADEL_SCENARIO)
             HandleScenarioArrival(player);
     }
+};
+
+// 95854 - Death Gate
+// The core takes a linked summon away only near its owner, so the gate looks after itself
+struct npc_dk_the_call_of_icecrown_death_gate : public ScriptedAI
+{
+    npc_dk_the_call_of_icecrown_death_gate(Creature* creature) : ScriptedAI(creature) { }
+
+    void IsSummonedBy(WorldObject* summoner) override
+    {
+        if (!summoner->IsPlayer())
+            return;
+
+        _scheduler.Schedule(1s, [this, ownerGuid = summoner->GetGUID()](TaskContext task)
+        {
+            Player* owner = ObjectAccessor::GetPlayer(*me, ownerGuid);
+            if (!owner || !owner->HasAura(SPELL_SUMMON_DEATH_GATE))
+                me->DespawnOrUnsummon();
+            else
+                task.Repeat();
+        });
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        _scheduler.Update(diff);
+    }
+
+private:
+    TaskScheduler _scheduler;
 };
 
 // 187753 - Death Gate (to Acherus)
@@ -674,6 +696,7 @@ void AddSC_orderhall_death_knight()
     RegisterSpellScript(spell_dk_launch_the_blades_of_the_fallen_prince_scenario);
     RegisterGameObjectAI(go_acherus_hall_teleporter);
     RegisterGameObjectAI(go_acherus_soul_forge);
+    RegisterCreatureAI(npc_dk_the_call_of_icecrown_death_gate);
     RegisterCreatureAI(npc_acherus_command_map);
     new player_dk_campaign_tutorial_missions();
     RegisterCreatureAI(npc_thassarian_the_firstborn_rises);
