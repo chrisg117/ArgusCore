@@ -373,6 +373,7 @@ class TC_GAME_API Spell
         void EffectKillCredit();
         void EffectQuestFail();
         void EffectQuestStart();
+        void EffectLaunchQuestTask();
         void EffectRedirectThreat();
         void EffectGameObjectDamage();
         void EffectGameObjectRepair();

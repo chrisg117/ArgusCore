@@ -292,7 +292,7 @@ NonDefaultConstructible<SpellEffectHandlerFn> SpellEffectHandlers[TOTAL_SPELL_EF
     &Spell::EffectChangeBattlePetQuality,                   //204 SPELL_EFFECT_CHANGE_BATTLEPET_QUALITY
     &Spell::EffectLaunchQuestChoice,                        //205 SPELL_EFFECT_LAUNCH_QUEST_CHOICE
     &Spell::EffectNULL,                                     //206 SPELL_EFFECT_ALTER_ITEM
-    &Spell::EffectNULL,                                     //207 SPELL_EFFECT_LAUNCH_QUEST_TASK
+    &Spell::EffectLaunchQuestTask,                          //207 SPELL_EFFECT_LAUNCH_QUEST_TASK
     &Spell::EffectNULL,                                     //208 SPELL_EFFECT_SET_REPUTATION
     &Spell::EffectUnused,                                   //209 SPELL_EFFECT_209
     &Spell::EffectLearnGarrisonBuilding,                    //210 SPELL_EFFECT_LEARN_GARRISON_BUILDING
@@ -4816,6 +4816,25 @@ void Spell::EffectQuestStart()
             player->PlayerTalkClass->SendQuestGiverQuestDetails(quest, player->GetGUID(), true, false);
         }
     }
+}
+
+void Spell::EffectLaunchQuestTask()
+{
+    if (effectHandleMode != SPELL_EFFECT_HANDLE_HIT_TARGET)
+        return;
+
+    Player* player = Object::ToPlayer(unitTarget);
+    if (!player)
+        return;
+
+    // Task quests come and go with their area (PlayerTaskQuests). Any other quest goes straight into the log, without
+    // the quest window SPELL_EFFECT_QUEST_START opens
+    Quest const* quest = sObjectMgr->GetQuestTemplate(effectInfo->MiscValue);
+    if (!quest || quest->IsTask())
+        return;
+
+    if (player->CanTakeQuest(quest, false) && player->CanAddQuest(quest, false))
+        player->AddQuestAndCheckCompletion(quest, nullptr);
 }
 
 void Spell::EffectCreateTamedPet()
