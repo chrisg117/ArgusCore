@@ -24,7 +24,7 @@ What is playable on the `dev` branch. Counts only; details live in the specs.
 | Death Knight | Acherus open, campaign through The King Rises | Frost (Blades of the Fallen Prince) |
 | Demon Hunter | Fel Hammer open, campaign slice 1 | Havoc (Twinblades of the Deceiver) |
 | Hunter | Trueshot Lodge open, through The Campaign Begins | Beast Mastery (Titanstrike) |
-| Mage | Hall of the Guardian reached, through The Dreadlord's Prize | None |
+| Mage | Hall of the Guardian reached, through The Dreadlord's Prize | Arcane (Aluneth), in progress: the Northrend quests |
 | Paladin | Sanctum of Light open, through A Sound Plan | Retribution (Ashbringer) |
 | Priest | Netherlight Temple entry and mission table | Shadow (Xal'atath) |
 | Rogue | Hall of Shadows open, through Lethal Efficiency | Outlaw (The Dreadblades) |
