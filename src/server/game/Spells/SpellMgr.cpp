@@ -4152,6 +4152,15 @@ void SpellMgr::LoadSpellInfoCorrections()
         spellInfo->MaxAffectedTargets = 1;
     });
 
+    // Placing Ancient Scroll of Meitre (scenario The Nexus Vault): the last effect looks for something near, within a range of 0 yards
+    ApplySpellFix({ 225023, 225025, 225026 }, [](SpellInfo* spellInfo)
+    {
+        ApplySpellEffectFix(spellInfo, EFFECT_3, [](SpellEffectInfo* spellEffectInfo)
+        {
+            spellEffectInfo->TargetA = SpellImplicitTargetInfo(TARGET_DEST_CASTER);
+        });
+    });
+
     // Cosmic Smash (Algalon the Observer)
     ApplySpellFix({ 64598 }, [](SpellInfo* spellInfo)
     {
