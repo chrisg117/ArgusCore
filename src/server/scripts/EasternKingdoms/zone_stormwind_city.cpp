@@ -386,11 +386,12 @@ struct at_the_call_of_war_throne_room : AreaTriggerAI
 enum TheLegionReturnsData
 {
     QUEST_THE_LEGION_RETURNS                = 40519,
+    QUEST_I_SKIPPED_THE_INTRO               = 44659, // tracking quest of 227951
     SPELL_LAUNCH_THE_LEGION_RETURNS         = 221136
 };
 
 // 40519 - The Legion Returns: offers itself to Alliance players when they log in or reach the level for it.
-// Demon hunters come to Stormwind with quests of their own
+// Demon hunters come to Stormwind with quests of their own, and whoever skipped the introduction is past it
 class player_the_legion_returns : public PlayerScript
 {
 public:
@@ -413,7 +414,7 @@ public:
 private:
     static bool CanBeOffered(Player* player)
     {
-        if (player->GetClass() == CLASS_DEMON_HUNTER)
+        if (player->GetClass() == CLASS_DEMON_HUNTER || player->IsQuestRewarded(QUEST_I_SKIPPED_THE_INTRO))
             return false;
 
         Quest const* quest = sObjectMgr->GetQuestTemplate(QUEST_THE_LEGION_RETURNS);

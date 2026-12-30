@@ -22,8 +22,10 @@
 #include "DB2Stores.h"
 #include "ConversationAI.h"
 #include "ObjectAccessor.h"
+#include "ObjectMgr.h"
 #include "Player.h"
 #include "PlayerChoice.h"
+#include "QuestDef.h"
 #include "ScriptedCreature.h"
 #include "ScriptedGossip.h"
 #include "SpellAuras.h"
@@ -363,6 +365,44 @@ struct npc_ricket_dalaran_crater : public ScriptedAI
     }
 };
 
+enum SkipBrokenShoreIntroduction
+{
+    QUEST_THE_LEGION_RETURNS_ALLIANCE       = 40519,
+    QUEST_THE_LEGION_RETURNS_HORDE          = 43926
+};
+
+// 227951 - Skip Broken Shore Introduction
+// Recruiter Lee's and Holgar Stormaxe's option. The spell's own data does the rest: Dalaran, the tracking quest 44659 and
+// In the Blink of an Eye (227952). Retail takes The Legion Returns out of the log a few seconds after the arrival
+class spell_skip_broken_shore_introduction : public SpellScript
+{
+    void HandleQuest(SpellEffIndex /*effIndex*/) const
+    {
+        Player* player = GetHitPlayer();
+        if (!player)
+            return;
+
+        for (uint32 questId : { QUEST_THE_LEGION_RETURNS_ALLIANCE, QUEST_THE_LEGION_RETURNS_HORDE })
+        {
+            QuestStatus const oldStatus = player->GetQuestStatus(questId);
+            if (oldStatus != QUEST_STATUS_INCOMPLETE && oldStatus != QUEST_STATUS_COMPLETE)
+                continue;
+
+            player->TakeQuestSourceItem(questId, false);
+            player->RemoveActiveQuest(questId);
+            player->AbandonQuest(questId);
+            sScriptMgr->OnQuestStatusChange(player, questId);
+            if (Quest const* quest = sObjectMgr->GetQuestTemplate(questId))
+                sScriptMgr->OnQuestStatusChange(player, quest, oldStatus, QUEST_STATUS_NONE);
+        }
+    }
+
+    void Register() override
+    {
+        OnEffectHitTarget += SpellEffectFn(spell_skip_broken_shore_introduction::HandleQuest, EFFECT_1, SPELL_EFFECT_QUEST_COMPLETE);
+    }
+};
+
 void AddSC_zone_dalaran_broken_isle()
 {
     // Areatrigger
@@ -380,6 +420,7 @@ void AddSC_zone_dalaran_broken_isle()
 
     // Spellscripts
     RegisterSpellScript(spell_dalaran_order_campaign_intro_aura);
+    RegisterSpellScript(spell_skip_broken_shore_introduction);
     RegisterSpellScript(spell_dalaran_sealed_letter);
     RegisterSpellScript(spell_hunter_force_specialization);
 }
