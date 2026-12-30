@@ -16,6 +16,7 @@
  */
 
 /*
+ * The choice of the mage's first weapon in the Hall of the Guardian: A Mage's Weapon (41085).
  * The mage's way to Aluneth in Northrend: A New Threat (42006) and A Forgotten Enemy (42007) in the Azure Dragonshrine, Eyes of the Dragon
  * (42008), Harnessing the Arcane (42009) and Arcane Unleashed (42010) in Coldarra.
  * Sources: the client's DB2 data (spells, quests) and two retail sniffs (12.1.7.71586) of one player for places, times and order. The ranges
@@ -24,6 +25,7 @@
 
 #include "ScriptMgr.h"
 #include "CreatureAIImpl.h"
+#include "DB2Stores.h"
 #include "EventProcessor.h"
 #include "GameObject.h"
 #include "GameObjectAI.h"
@@ -48,6 +50,7 @@ using Titanstrike::StartConversationFor;
 
 enum Misc
 {
+    QUEST_A_MAGES_WEAPON                = 41085,
     QUEST_A_NEW_THREAT                  = 42006,
     QUEST_A_FORGOTTEN_ENEMY             = 42007,
     QUEST_EYES_OF_THE_DRAGON            = 42008,
@@ -96,6 +99,10 @@ enum Misc
 
 enum Spells
 {
+    SPELL_ARCANE_CHOSEN                 = 203642,
+    SPELL_FORCE_SPECIALIZATION_ARCANE   = 211211,
+    SPELL_FORCE_SPECIALIZATION_FIRE     = 211214,
+
     SPELL_SUMMON_IMAGE_OF_KALEC         = 206916,
     SPELL_HOLOGRAM_IFY                  = 207408,
 
@@ -691,11 +698,61 @@ public:
         }, 1ms);
     }
 };
+
+enum PlayerChoices
+{
+    PLAYERCHOICE_RESPONSE_ARCANE        = 584
+};
+
+// 265 - A Mage's Weapon: Arcane (Fire and Frost have no artifact quests yet)
+class playerchoice_weapons_of_legend_mage : public PlayerChoiceScript
+{
+public:
+    playerchoice_weapons_of_legend_mage() : PlayerChoiceScript("playerchoice_weapons_of_legend_mage") { }
+
+    void OnResponse(WorldObject* /*object*/, Player* player, PlayerChoice const* /*choice*/, PlayerChoiceResponse const* response) override
+    {
+        // The first pick credits the quest; a late click on the window must not pick a second weapon
+        if (player->GetQuestStatus(QUEST_A_MAGES_WEAPON) != QUEST_STATUS_INCOMPLETE)
+            return;
+
+        if (response->ResponseId == PLAYERCHOICE_RESPONSE_ARCANE)
+            player->CastSpell(player, SPELL_ARCANE_CHOSEN, true);
+    }
+};
+
+// 211211 - Force Specialization (Arcane)
+// 211214 - Force Specialization (Fire)
+// 211215 - Force Specialization (Frost)
+class spell_mage_force_specialization : public SpellScript
+{
+    void HandleDummy(SpellEffIndex /*effIndex*/) const
+    {
+        Player* player = GetHitUnit()->ToPlayer();
+        if (!player)
+            return;
+
+        ChrSpecialization spec = ChrSpecialization::MageFrost;
+        if (GetSpellInfo()->Id == SPELL_FORCE_SPECIALIZATION_ARCANE)
+            spec = ChrSpecialization::MageArcane;
+        else if (GetSpellInfo()->Id == SPELL_FORCE_SPECIALIZATION_FIRE)
+            spec = ChrSpecialization::MageFire;
+
+        player->ActivateTalentGroup(sChrSpecializationStore.AssertEntry(AsUnderlyingType(spec)));
+    }
+
+    void Register() override
+    {
+        OnEffectHitTarget += SpellEffectFn(spell_mage_force_specialization::HandleDummy, EFFECT_0, SPELL_EFFECT_DUMMY);
+    }
+};
 }
 
 void AddSC_zone_orderhall_mage()
 {
     using namespace OrderHallMage;
+    new playerchoice_weapons_of_legend_mage();
+    RegisterSpellScript(spell_mage_force_specialization);
     RegisterCreatureAI(npc_image_of_kalec_clue);
     RegisterCreatureAI(npc_new_threat_clue);
     RegisterGameObjectAI(go_ethereal_communication_device);

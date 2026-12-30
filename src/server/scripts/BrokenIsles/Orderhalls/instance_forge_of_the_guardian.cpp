@@ -55,6 +55,7 @@ enum Misc
 {
     QUEST_FELSTORMS_PLEA                = 41035,
     QUEST_THE_DREADLORDS_PRIZE          = 41036,
+    QUEST_ALUNETH_GREATSTAFF            = 42001,
     OBJECTIVE_LISTEN_TO_MERYL           = 282135,
 
     MAP_VIOLET_HOLD                     = 1494,
@@ -87,6 +88,7 @@ enum Misc
     NPC_FORGE_OF_THE_GUARDIAN           = 102786,
     NPC_SIPHONING_RIFT                  = 102787,
     NPC_ALODI                           = 102846,
+    NPC_ENCHANTED_BROOM                 = 103033,
     NPC_BARRIER_BUNNY                   = 35845,
 
     CONVERSATION_MERYL_IN_DALARAN       = 1264,
@@ -107,6 +109,8 @@ enum Misc
     CONVERSATION_HALL_OF_THE_GUARDIAN   = 1281,
 
     SAY_MERYL_DREADLORD_INSIDE          = 0, // 102700
+    SAY_MERYL_TAKE_THESE_SCROLLS        = 1,
+    SAY_MERYL_TIDYING_UP                = 2,
     SAY_MERYL_REIGN_ENDS                = 0, // 102850
     SAY_KATHRANATIR_PATHETIC            = 0, // conversations 1420 and 1421 are these lines, which the 7.3.5 client lacks
     SAY_KATHRANATIR_NOT_ESCAPE          = 1,
@@ -204,6 +208,12 @@ static std::array<Position, 9> const BlinkPlaces =
 // The hall
 constexpr Position MerylWalksOut = { -817.54f, 4706.36f, 939.83f };
 constexpr Position MerylWalksBack = { -816.66f, 4695.00f, 939.84f, 3.35f };
+constexpr Position MerylTidiesUp = { -813.28f, 4697.70f, 939.66f, 0.458f };
+static std::array<Position, 4> const BroomPlaces =
+{{
+    { -816.198f, 4699.627f, 939.747f, 2.011f }, { -815.498f, 4684.328f, 939.747f, 5.102f },
+    { -801.686f, 4689.356f, 939.972f, 5.102f }, { -831.194f, 4683.199f, 940.076f, 2.159f }
+}};
 
 class instance_violet_hold_acquisition : public InstanceMapScript
 {
@@ -1012,7 +1022,43 @@ struct npc_meryl_hall_of_the_guardian : public ScriptedAI
         _listeners = std::move(listeners);
     }
 
+    // Aluneth, Greatstaff of the Magna: her words, then she and four brooms put the hall in order
+    void OnQuestAccept(Player* player, Quest const* quest) override
+    {
+        if (quest->GetQuestId() != QUEST_ALUNETH_GREATSTAFF)
+            return;
+
+        Talk(SAY_MERYL_TAKE_THESE_SCROLLS, player);
+        _scheduler.Schedule(12900ms, [this, guid = player->GetGUID()](TaskContext)
+        {
+            if (Player* listener = ObjectAccessor::GetPlayer(*me, guid))
+                Talk(SAY_MERYL_TIDYING_UP, listener);
+        });
+
+        if (_walking)
+            return;
+
+        _walking = true;
+        _scheduler.Schedule(18s, [this](TaskContext)
+        {
+            me->SetWalk(true);
+            me->GetMotionMaster()->MovePoint(POINT_TALK_WALK_OUT, MerylTidiesUp, true, MerylTidiesUp.GetOrientation());
+        });
+        _scheduler.Schedule(19300ms, [this](TaskContext)
+        {
+            for (Position const& place : BroomPlaces)
+                if (Creature* broom = me->SummonCreature(NPC_ENCHANTED_BROOM, place, TEMPSUMMON_TIMED_DESPAWN, TidyingTime))
+                    broom->GetMotionMaster()->MoveRandom(5.0f);
+        });
+        _scheduler.Schedule(19300ms + TidyingTime, [this](TaskContext)
+        {
+            _walking = false;
+            me->GetMotionMaster()->MovePoint(POINT_TALK_WALK_BACK, me->GetHomePosition(), true, me->GetHomePosition().GetOrientation());
+        });
+    }
+
 private:
+    static constexpr Milliseconds TidyingTime = 5min; // retail's brooms still swept when the recording ended, two minutes in
     static constexpr uint32 TalkStart = 4900;
     static constexpr uint32 TalkEnd = 37000;
 
