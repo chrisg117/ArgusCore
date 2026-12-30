@@ -17,13 +17,12 @@
 
 // Map 1480, the death knight's Icecrown Citadel: scenario 901 "The Blades of the Fallen Prince" (Frost artifact,
 // quest 38990 The Call of Icecrown). The map shares ICC 631's coordinates; the client's WorldSafeLocs name every
-// place the scenario moves the player to.
+// place the scenario moves the player to. Order, places, spells and times are from a retail sniff (12.1.7.71586)
 
 #include "ScriptMgr.h"
 #include "AreaTrigger.h"
 #include "AreaTriggerAI.h"
 #include "Conversation.h"
-#include "ConversationAI.h"
 #include "Creature.h"
 #include "DB2Stores.h"
 #include "GameEventSender.h"
@@ -34,13 +33,16 @@
 #include "Map.h"
 #include "MotionMaster.h"
 #include "ObjectAccessor.h"
-#include "PhasingHandler.h"
 #include "Player.h"
-#include "SceneMgr.h"
 #include "ScriptedCreature.h"
 #include "SharedDefines.h"
+#include "SpellAuraEffects.h"
 #include "SpellMgr.h"
 #include "SpellScript.h"
+#include "TaskScheduler.h"
+#include "TemporarySummon.h"
+#include "WaypointDefines.h"
+#include "WaypointManager.h"
 
 #define DataHeader "IcecrownCitadelScenario"
 
@@ -61,148 +63,217 @@ enum IcecrownCitadelScenarioData
     SCENARIO_STEP_DEATHS_MARCH                  = 1827,
     SCENARIO_STEP_YOU_HAVE_YOUR_ORDERS          = 2923,
 
+    // Events that move the scenario on and that no spell sends
     GAME_EVENT_OPEN_THE_GATE_TO_ICECROWN        = 47614,
     GAME_EVENT_ENTER_ICECROWN_CITADEL           = 45677,
-
-    SPELL_DEATH_GATE_TO_ACHERUS                 = 187753,
-    SPELL_ENTER_ICECROWN_CREDIT                 = 185861,
-    SPELL_FROST_DK_ENTRANCE                     = 196966, // conversation 744, Mograine's welcome
-    SPELL_ICECROWN_MOGRAINE_PING                = 188022,
-    SPELL_TELEPORT_TO_THRONE                    = 185869, // teleports to the Frozen Throne and sends event 45597 (step 1811)
-
-    // The Frozen Throne: the hilt of Frostmourne in its ice. Its click casts 186264 Forging (the goober's own spell), whose
-    // 4 s cast 186253 sends event 45692 when the fragments are forged
-    GO_HILT_OF_FROSTMOURNE                      = 242502,
-    GO_BLADES_OF_THE_FALLEN_PRINCE              = 247386,
-    GAME_EVENT_FRAGMENTS_FORGED                 = 45692,
-    SPELL_RETRIEVING_THE_TWIN_BLADES            = 186203, // force-casts 186202, which sends event 45608 (step 1812)
-
-    NPC_HIGHLORD_DARION_MOGRAINE                = 95193,
-
-    // The Lich King's "Enter, $n, there is much to be done." (line 1773) as a talking head; no sniffed conversation
-    CONVERSATION_THE_LICH_KING_ENTER            = 14800001,
-    CONVERSATION_SEEK_THE_FRAGMENTS             = 14800002,
-    CONVERSATION_BAELGUN                        = 14800003,
-    CONVERSATION_HALAHK                         = 14800004,
-    CONVERSATION_MAGROTH                        = 14800005,
-    CONVERSATION_GAVINRAD                       = 14800006,
-    CONVERSATION_BEHOLD_THE_HILT                = 14800007, // line 1785, "Behold, the hilt of Frostmourne..."
-    CONVERSATION_SPIRITS_REMAIN                 = 14800008, // lines 1782-1783, "It is done..." / "...purge them"
-    CONVERSATION_THE_LICH_KINGS_BLESSING        = 14800010, // lines 1786-1787, the sigil
-    CONVERSATION_YOUR_ORDERS                    = 14800011, // lines 1788-1789, the Broken Isles
-    CONVERSATION_DEATH_KNIGHTS_OF_ACHERUS       = 14800012, // line 1794, "Death Knights of Acherus, I send to you $n..."
-    CONVERSATION_DEATH_KNIGHTS_OF_ACHERUS_F     = 14800013, // line 1795, its female variant
-
-    // The Purge: inside the blades the death knight fights Arthas while Ner'zhul, out of reach, lashes out. Nothing in the
-    // client sends 1814's event; Arthas's death does. No sniff: Ner'zhul's spells are the client's frost spells of the shape
-    // the user describes (a cast nuke and a ground blast)
-    NPC_ARTHAS                                  = 95941,
-    NPC_NERZHUL                                 = 95946,
     GAME_EVENT_THE_PURGE                        = 45607,
-    SPELL_NERZHUL_FROSTBOLT                     = 195063,
-    SPELL_NERZHUL_ICY_BLAST                     = 160090, // a missile at the target's spot, 5 yd blast and a slow
-    SPELL_BLADES_OF_THE_FALLEN_PRINCE           = 186389, // 1.5 s channel back to the throne (spell_target_position)
-
-    // The blades on the throne: opening them plays "Looting the Blades"; taking 128292 casts Blade Credit, which counts
-    // "Obtain the Blades of the Fallen Prince", step 2224 (event 49193) and plays "You have done well" (197001, conversation 750)
-    ITEM_BLADES_OF_THE_FALLEN_PRINCE            = 128292,
-    SCENE_LOOTING_THE_BLADES                    = 14800001, // package 1466
-    SPELL_BLADE_CREDIT                          = 197092,
-
-    // The Lich King's blessing at his seat (1827: event 45753, which nothing sends), then his orders and the Acherus Waygate
-    // (2923: event 54787, sent on its use; 186039 Icecrown Waygate takes the player to Acherus)
+    GAME_EVENT_THE_HUNGERING_COLD               = 49193,
     GAME_EVENT_DEATHS_MARCH                     = 45753,
     GAME_EVENT_YOU_HAVE_YOUR_ORDERS             = 54787,
-    GO_ACHERUS_WAYGATE                          = 242469,
-
-    NPC_BAELGUN_FLAMEBEARD                      = 93948,
-    NPC_HALAHK_THE_DEATHBRINGER                 = 93949,
-    NPC_MAGROTH_THE_DEFENDER                    = 93950,
-    NPC_GAVINRAD_THE_CRUEL                      = 93951,
-
-    // Four chests, each its own piece of the blade
-    GO_FRAGMENT_OF_FROSTMOURNE_1                = 251882,
-    GO_FRAGMENT_OF_FROSTMOURNE_2                = 251884,
-    GO_FRAGMENT_OF_FROSTMOURNE_3                = 251885,
-    GO_FRAGMENT_OF_FROSTMOURNE_4                = 251886,
-
-    // The souls' abilities as the user's retail recording names them; no sniff, so the ids are the client's spells of that
-    // name that fit what the recording shows (a 6 s whirlwind, a self heal, a stun)
-    SPELL_WHIRLWIND                             = 55266,  // Baelgun
-    SPELL_FLASH_OF_LIGHT                        = 180571, // Halahk, 30 % self heal
-    SPELL_AVENGING_WRATH                        = 185413, // Halahk, "angel wings"
-    SPELL_HAMMER_OF_JUSTICE                     = 66940,  // Halahk, "lock you in place"
-    SPELL_AVENGERS_SHIELD                       = 187219, // Magroth
-    SPELL_HAMMER_OF_WRATH                       = 37259,  // Gavinrad
-
-    // The gargoyle gate before Baelgun: two Gatekeepers on their pressure plates and the portcullis behind them
-    NPC_STONESKIN_GATEKEEPER                    = 97320,
-    GO_SPIRE_PORTCULLIS                         = 251449,
-    SPELL_HARDENED                              = 192188,
-    BROADCAST_TEXT_GARGOYLES_LIFT_OFF           = 99548,
-
-    // The Spire's trash. No sniff: the ids are the client's spells of the name and shape the recording shows
-    NPC_SPECTRAL_KNIGHT                         = 94907,
-    NPC_PHANTOM_MAGE                            = 94913,
-    NPC_ANGUISHED_SOUL                          = 95433,
-    NPC_PHANTOM_SWORDSMAN                       = 95434,
-    NPC_SPECTRAL_KNIGHT_2                       = 97659,
-    SPELL_FROSTBOLT                             = 195063, // Phantom Mage
-    SPELL_SPECTRAL_SLASH                        = 189288, // Phantom Swordsman, Spectral Knights
-    SPELL_CHARGE                                = 190329, // Spectral Knights
-    SPELL_WAIL_OF_THE_DEAD                      = 192651, // Anguished Soul
 
     WORLD_SAFE_LOC_ACHERUS_AREA                 = 5095,
     WORLD_SAFE_LOC_DEATHBRINGERS_RISE           = 5075,
     WORLD_SAFE_LOC_THE_SPIRE_AREA               = 5214,
+    WORLD_SAFE_LOC_FROZEN_THRONE_AREA           = 5215,
 
-    DATA_ENTERED_THE_CITADEL                    = 1,
-    DATA_GATEKEEPER_LIFTED                      = 2,
+    // Acherus beside the citadel
+    NPC_KNIGHT_OF_THE_EBON_BLADE                = 93471,
+    NPC_MINERVA_RAVENSORROW                     = 95900,
+    NPC_DAGNAR_STONEBROW                        = 95904,
+    NPC_TRANSPORTER_PRESSURE_PLATE              = 100234,
+    CONVERSATION_MOGRAINE                       = 3738,
+    CONVERSATION_DAGNAR_AND_MINERVA             = 3842,
+    PATH_MOGRAINE                               = 14800900,
+    DISPLAY_WINGED_STEED                        = 26303,
+    SPELL_DEATH_GATE_TO_ACHERUS                 = 187753,
+    SPELL_ENTER_ICECROWN_CREDIT                 = 185861,
+    SPELL_FROST_DK_ENTRANCE                     = 196966, // conversation 744, "Enter, $n, there is much to be done"
+    SPELL_ICECROWN_MOGRAINE_PING                = 188022,
+    SPELL_PLATE_PRESSED                         = 193272,
 
-    POINT_MOGRAINE_RAMP_FOOT                    = 1,
-    POINT_MOGRAINE_RAMP_MIDDLE                  = 2,
-    POINT_MOGRAINE_RAMP_TOP                     = 3
+    // The Spire: the freezing corridors
+    NPC_FREEZING_WINDS                          = 97275,
+    SPELL_FREEZING_BLAST_WARNING                = 191982,
+    SPELL_FREEZING_BLAST                        = 191988, // area trigger 4872
+    SPELL_FREEZING_BLAST_TOMB                   = 191990,
+    SPELL_FREEZING_WINDS_CHANNEL                = 192033,
+    SPELL_FREEZING_WINDS                        = 192052, // area trigger 4875
+    SPELL_FREEZING_WINDS_PUSH                   = 192037,
+
+    // The Spire's trash
+    NPC_SPECTRAL_KNIGHT                         = 94907,
+    NPC_PHANTOM_MAGE                            = 94913,
+    NPC_ANGUISHED_SOUL                          = 95433,
+    NPC_PHANTOM_SWORDSMAN                       = 95434,
+    SPELL_FROST_ARMOR                           = 79865,
+    SPELL_FROSTBOLT                             = 79858,
+    SPELL_ICE_LANCE                             = 79859,
+    SPELL_SPECTRAL_SLASH                        = 189288,
+    SPELL_WAIL_OF_THE_DEAD                      = 200663,
+
+    // The gargoyle gate
+    NPC_STONESKIN_GATEKEEPER                    = 97320,
+    NPC_PRESSURE_PLATE                          = 97595,
+    GO_SPIRE_PORTCULLIS                         = 244470,
+    SPELL_SUBMERGE                              = 192153,
+    SPELL_HARDENED                              = 192188,
+    SPELL_WAIT_HERE                             = 200484,
+    SPELL_WAIT_HERE_2                           = 200593,
+    SPELL_CRACKLE                               = 192637,
+
+    // The four souls who hold a fragment each
+    NPC_BAELGUN_FLAMEBEARD                      = 93948,
+    NPC_HALAHK_THE_DEATHBRINGER                 = 93949,
+    NPC_MAGROTH_THE_DEFENDER                    = 93950,
+    NPC_GAVINRAD_THE_CRUEL                      = 93951,
+    CONVERSATION_SEEK_THE_FRAGMENTS             = 738,
+    CONVERSATION_BAELGUN                        = 740,
+    CONVERSATION_HALAHK                         = 741,
+    CONVERSATION_MAGROTH                        = 742,
+    CONVERSATION_GAVINRAD                       = 743,
+    SPELL_THUNDERCLAP                           = 81140,
+    SPELL_WHIRLWIND                             = 192647,
+    SPELL_AVATAR                                = 19135,
+    SPELL_HOLY_SHOCK                            = 79961,
+    SPELL_HOLY_LIGHT                            = 192648,
+    SPELL_AVENGING_WRATH                        = 195272,
+    SPELL_CONSECRATION                          = 200679, // area trigger 5663
+    SPELL_CONSECRATION_DAMAGE                   = 200678,
+    SPELL_AVENGERS_SHIELD_RAISE                 = 200671, // area trigger 5662
+    SPELL_AVENGERS_SHIELD                       = 200669,
+    SPELL_BLESSING_OF_KINGS                     = 79968,
+    SPELL_HAMMER_OF_WRATH                       = 79971,
+
+    // From the Spire to the throne
+    NPC_TELEPORTER                              = 95416,
+    DISPLAY_TELEPORTER                          = 21342,
+    SPELL_TELEPORT_TO_THRONE                    = 185869, // teleports to the Frozen Throne and sends event 45597 (step 1811)
+
+    // The hilt of Frostmourne. Its click casts Forging, whose 4 s cast 186253 sends event 45692 as the fragments are forged
+    GO_HILT_OF_FROSTMOURNE                      = 242502,
+    CONVERSATION_BEHOLD_THE_HILT                = 751,
+    ANIM_KIT_HILT_AT_REST                       = 5836,
+    ANIM_KIT_HILT_AWAKENS                       = 11632,
+    SPELL_FORGING                               = 186264,
+    SPELL_FROST_DK_THRONE_1                     = 196999, // conversation 749, "It is done..." / "...purge them"
+    SPELL_RETRIEVING_THE_TWIN_BLADES            = 186203, // force-casts 186202, which sends event 45608 (step 1812)
+
+    // The Purge, inside Frostmourne
+    NPC_BLADES_OF_THE_FALLEN_PRINCE             = 100577, // spell click 197962: into the blade
+    NPC_ECHO_OF_ARTHAS                          = 93963,
+    NPC_ECHO_OF_NERZHUL                         = 94982,
+    NPC_ICEFALLEN_GEIST                         = 95321,
+    NPC_ENRAGED_ZOMBIE                          = 95323,
+    NPC_MINDLESS_GHOUL                          = 95324,
+    NPC_RAZOR_ICE                               = 95622,
+    SPELL_SHADOW_STRIKE_FIRST                   = 189641,
+    SPELL_SHADOW_STRIKE                         = 189537,
+    SPELL_RAZOR_ICE                             = 189445,
+    SPELL_RAZOR_ICE_TRAP                        = 189487, // area trigger 4589
+    SPELL_RAZOR_ICE_HIT                         = 189510,
+    SPELL_CANCEL_CHANNELING                     = 164393,
+    SPELL_DIVINE_SHIELD                         = 189679,
+    SPELL_DARK_PACT                             = 200816,
+    SPELL_EMPOWER_FROSTMOURNE                   = 189034,
+    SPELL_VOIDSTEP                              = 200719, // to one of six spots (spell_target_position)
+    SPELL_VOID_BARRAGE                          = 200694, // area triggers 5664
+    SPELL_VOID_BARRAGE_HIT                      = 200697,
+    SPELL_DEAD_SPAWN                            = 189057,
+    SPELL_MERGE_GEIST                           = 189060, // heals Arthas 2%
+    SPELL_MERGE_ZOMBIE                          = 189065, // 50%
+    SPELL_MERGE_GHOUL                           = 189066, // 10%
+    SPELL_SHADOWY_SUICIDE                       = 97013,
+    SPELL_TELEPORT_PLAYERS_ON_VICTORY           = 186426,
+
+    // The blades on the throne
+    GO_BLADES_OF_THE_FALLEN_PRINCE              = 247386,
+    ITEM_BLADES_OF_THE_FALLEN_PRINCE            = 128292,
+    SPELL_LOOTING_THE_BLADES                    = 190435, // scene 1071 and a root, 9 s
+    SPELL_BLADE_CREDIT                          = 197092, // the quest's objective, and conversation 750
+
+    // The Lich King's blessing at his seat, his orders and the waygate to Acherus
+    GO_ACHERUS_WAYGATE                          = 242469,
+    SPELL_FROST_DK_COMPLETE_2                   = 197063, // conversation 752, the sigil
+    SPELL_MARK_OF_THE_LICH_KING                 = 191295,
+    SPELL_FROST_DK_COMPLETE_3                   = 197065, // conversation 753, the Broken Isles
+
+    ACTION_GATEKEEPER_LIFT_OFF                  = 1,
+    ACTION_HILT_ARRIVAL,
+    ACTION_HILT_FORGED,
+    ACTION_NERZHUL_JOINS,
+    ACTION_NERZHUL_WITHDRAWS,
+    ACTION_NERZHUL_CURSES,
+    ACTION_THE_DEAD_FALL,
+
+    DATA_GATEKEEPER_STATE                       = 1
+};
+
+enum IcecrownCitadelScenarioTexts
+{
+    // Everyone who speaks at the pull
+    SAY_AGGRO                                   = 0,
+
+    SAY_SOUL_DEATH                              = 1,
+    SAY_BAELGUN_MURADIN                         = 2,
+
+    EMOTE_GARGOYLES_LIFT_OFF                    = 0,
+
+    SAY_ARTHAS_ANY_CURSE                        = 0,
+    SAY_ARTHAS_INTRUDER                         = 1,
+    SAY_ARTHAS_NOTHING_WILL_STAND               = 2,
+    SAY_ARTHAS_ICY_CHILL                        = 3,
+    SAY_ARTHAS_THE_DARKNESS                     = 4,
+    SAY_ARTHAS_ROAR                             = 5,
+    SAY_ARTHAS_DEATH                            = 6,
+
+    SAY_NERZHUL_TAKE_UP_THE_BLADE               = 0,
+    SAY_NERZHUL_HOW_DARE_YOU                    = 1,
+    SAY_NERZHUL_LET_THE_DARKNESS                = 2,
+    EMOTE_NERZHUL_CULL_THE_SCOURGE              = 3,
+    SAY_NERZHUL_CURSE_YOU                       = 4
 };
 
 static constexpr Milliseconds SendBackDelay = 2s;
-static constexpr Milliseconds MograineWait = 2s;
-static constexpr Milliseconds SpireLineDelay = 3s;
-static constexpr float SoulGreetRange = 40.0f;
-// A soul often dies well away from its fragment, chased or pulled by the player (pass 5: Magroth at ~18 yd, Gavinrad at
-// ~21 yd); each fragment entry is unique in the instance, so the range only bounds the grid search
-static constexpr float FragmentSearchRange = 100.0f;
-static constexpr float HiltSearchRange = 30.0f;
-// The hilt's model plays its whole sequence (snow pile, Frostmourne whole, the shatter, the hilt rising) when it is created
-// in GO_STATE_ACTIVE; the user counted 3 to 5 s on the live test (step 14), so the twin blades take its place after 6 s
-static constexpr Milliseconds HiltSequenceDuration = 6s;
-static constexpr Milliseconds PurgeReturnDelay = 2s;
-static constexpr Milliseconds HeldBladesCreditDelay = 3s; // after 186389's 1.5 s channel and its teleport
-static constexpr float PurgeSearchRange = 60.0f;
+static constexpr Milliseconds ScenarioCheck = 500ms;
+static constexpr Milliseconds MograineWait = 7s;
+static constexpr Milliseconds DagnarWait = 3s;
+static constexpr Milliseconds SpireLineDelay = 1s;
+static constexpr Milliseconds ThroneLineDelay = 2500ms;
+static constexpr float PlateSearchRange = 15.0f;
 static constexpr float GargoyleGateRange = 60.0f;
 static constexpr float PressurePlateRadius = 6.0f;
-static constexpr Milliseconds PressurePlateCheck = 250ms;
-static constexpr Milliseconds AcherusLandingCheck = 1s;
-static constexpr uint8 AcherusLandingChecks = 30;
-static constexpr uint32 MapBrokenIsles = 1220;
-static constexpr float PhantomMageRange = 25.0f;
-static constexpr float KnightChargeMinRange = 8.0f;
+static constexpr float FreezingBlastWallRange = 13.0f; // from a trigger on the floor to those in the walls beside it
+static constexpr float ThroneSearchRange = 60.0f;
+static constexpr float LichKingSeatRange = 6.5f;
+static constexpr float PurgeSearchRange = 100.0f;
+static constexpr float InsideFrostmourneMinZ = 1000.0f; // the throne lies at 840, the room inside the blade at 1050
+static constexpr uint32 HalahkMana = 1534;
 
-// Mograine's walk from the landing up the ramp to Acherus's exit, on the 1480 mesh; he stops beside the path at the top
-static constexpr Position MograineRampFoot   = { -704.00f, 2205.87f, 535.96f };
-static constexpr Position MograineRampMiddle = { -692.53f, 2206.67f, 541.56f };
-static constexpr Position MograineRampTop    = { -683.50f, 2210.50f, 545.11f };
+static constexpr Position TeleporterSpot     = { 4357.63f, 2770.24f, 356.14f, 0.0f };
+static constexpr Position TwinBladesSpot     = { 504.49f, -2124.41f, 841.36f, 0.23f };
+static constexpr Position LootableBladesSpot = { 504.06772f, -2124.2432f, 840.94855f, 5.7309074f };
+static constexpr Position LichKingSeat       = { 426.43f, -2123.81f, 864.89f };
+static constexpr Position AcherusWaygateSpot = { 429.03f, -2118.35f, 864.87f, 2.14f };
 
-// Inside Frostmourne, where The Purge is fought: 631's own room inside the blade (Harvest Soul's destination, 73655)
-static constexpr Position InsideFrostmourne  = { 495.708f, -2523.76f, 1049.87f, 0.0f };
+static constexpr Position DagnarTop          = { -601.0f, 2214.1f, 550.7f };
+static constexpr Position MinervaTop         = { -600.2f, 2214.2f, 550.7f };
 
-// The Acherus Waygate, raised on the Frozen Throne's platform with the Lich King's orders
-static constexpr Position AcherusWaygateSpot = { 518.00f, -2140.00f, 840.86f, 1.57f };
+static constexpr Position ArthasSpawn        = { 513.96f, -2523.07f, 1049.95f, 0.01f };
+static constexpr Position ArthasWalkOut      = { 504.38f, -2524.76f, 1050.0f };
+static constexpr Position ArthasDarkPact     = { 521.11f, -2523.13f, 1050.0f };
+static constexpr Position NerzhulSpawn       = { 519.56f, -2515.19f, 1049.95f, 4.03f };
+static constexpr Position NerzhulDarkPact    = { 518.12f, -2515.12f, 1050.0f };
 
-static bool IsOnStep(Map const* map, uint32 stepId)
+static uint32 GetStepId(Map const* map)
 {
     InstanceMap const* instance = map->ToInstanceMap();
     InstanceScenario const* scenario = instance ? instance->GetInstanceScenario() : nullptr;
-    return scenario && scenario->GetStep() && scenario->GetStep()->ID == stepId;
+    return scenario && scenario->GetStep() ? scenario->GetStep()->ID : 0;
+}
+
+static bool IsOnStep(Map const* map, uint32 stepId)
+{
+    return GetStepId(map) == stepId;
 }
 
 // WorldSafeLocs keep their facing in degrees
@@ -230,6 +301,76 @@ static bool IsInTheScenarioOnStep(Player const* player, uint32 stepId)
         && IsOnStep(player->GetMap(), stepId);
 }
 
+static bool IsInsideFrostmourne(WorldObject const* object)
+{
+    return object->GetPositionZ() > InsideFrostmourneMinZ;
+}
+
+static void StartConversation(Player* player, uint32 conversationId)
+{
+    Conversation::CreateConversation(conversationId, player, *player, player->GetGUID());
+}
+
+// Said once the player stands where a teleport within the map takes them
+static void StartConversationAfter(Player* player, uint32 conversationId, uint32 stepId, Milliseconds delay)
+{
+    player->m_Events.AddEventAtOffset([player, conversationId, stepId]
+    {
+        if (IsInTheScenarioOnStep(player, stepId))
+            StartConversation(player, conversationId);
+    }, delay);
+}
+
+static void CastTriggered(Player* player, uint32 spellId)
+{
+    player->CastSpell(player, spellId, CastSpellExtraArgsInit{ .TriggerFlags = TRIGGERED_FULL_MASK });
+}
+
+static GameObject* SummonObject(Player* player, uint32 entry, Position const& pos)
+{
+    return player->SummonGameObject(entry, pos, QuaternionData::fromEulerAnglesZYX(pos.GetOrientation(), 0.0f, 0.0f), 0s);
+}
+
+static void TakeWing(Creature* creature)
+{
+    creature->SetCanFly(true);
+    creature->SetDisableGravity(true);
+}
+
+// The Lich King speaks of each soul as the player comes near it
+struct FragmentSoul
+{
+    uint32 Entry;
+    uint32 Conversation;
+    float Range;
+};
+
+static constexpr FragmentSoul FragmentSouls[] =
+{
+    { NPC_BAELGUN_FLAMEBEARD,      CONVERSATION_BAELGUN,  18.0f },
+    { NPC_HALAHK_THE_DEATHBRINGER, CONVERSATION_HALAHK,   52.0f },
+    { NPC_MAGROTH_THE_DEFENDER,    CONVERSATION_MAGROTH,  42.0f },
+    { NPC_GAVINRAD_THE_CRUEL,      CONVERSATION_GAVINRAD, 41.0f },
+};
+
+// Knights of the Ebon Blade who cross the sky beside Acherus, each on its own route again and again
+struct KnightFlight
+{
+    uint32 PathId;
+    Milliseconds Interval;
+    Milliseconds Duration;
+};
+
+static constexpr KnightFlight KnightFlights[] =
+{
+    { 14800910, 45s, 26109ms },
+    { 14800911, 54s, 41223ms },
+    { 14800912, 68s, 56813ms },
+    { 14800913, 86s, 55767ms },
+};
+
+// Follows the scenario's step and sets the stage for it. Everything here is read again from the step, the player's place
+// and the quest, so a death, a logout or a server hiccup in the middle never leaves the scenario stuck
 class instance_icecrown_citadel_scenario : public InstanceMapScript
 {
 public:
@@ -241,7 +382,7 @@ public:
         {
             SetHeaders(DataHeader);
 
-            // Where a player who releases after dying comes back: Acherus beside the citadel, then the Spire
+            // Where a player who releases after dying comes back: Acherus beside the citadel, then the Spire, then the throne
             SetEntranceLocation(WORLD_SAFE_LOC_ACHERUS_AREA);
         }
 
@@ -261,11 +402,214 @@ public:
             }, SendBackDelay);
         }
 
-        void SetData(uint32 type, uint32 /*data*/) override
+        void Update(uint32 diff) override
         {
-            if (type == DATA_ENTERED_THE_CITADEL)
-                SetEntranceLocation(WORLD_SAFE_LOC_THE_SPIRE_AREA);
+            _scheduler.Update(diff);
+
+            _checkTimer += Milliseconds(diff);
+            if (_checkTimer < ScenarioCheck)
+                return;
+
+            _stepTime += _checkTimer;
+            _checkTimer = 0ms;
+
+            Player* player = nullptr;
+            for (MapReference const& ref : instance->GetPlayers())
+                if (Player* candidate = ref.GetSource(); candidate->IsInWorld() && !candidate->IsBeingTeleported() && BelongsInTheScenario(candidate))
+                    player = candidate;
+            if (!player)
+                return;
+
+            if (uint32 const step = GetStepId(instance); step != _step)
+            {
+                _step = step;
+                _stepTime = 0ms;
+                OnStepStarted(player);
+            }
+
+            UpdateStep(player);
         }
+
+    private:
+        void OnStepStarted(Player* player)
+        {
+            _scheduler.CancelAll();
+            _blessing = false;
+
+            switch (_step)
+            {
+                case SCENARIO_STEP_THE_CALL_OF_THE_NORTH:
+                case SCENARIO_STEP_THE_GATES_ARE_OPEN:
+                    for (KnightFlight const& flight : KnightFlights)
+                        ScheduleFlight(flight);
+                    break;
+                case SCENARIO_STEP_SEEK_THE_FRAGMENTS:
+                case SCENARIO_STEP_TRAVEL_TO_THE_FROZEN_THRONE:
+                    SetEntranceLocation(WORLD_SAFE_LOC_THE_SPIRE_AREA);
+                    break;
+                case SCENARIO_STEP_POWER_OVERWHELMING:
+                case SCENARIO_STEP_THE_PURGE:
+                case SCENARIO_STEP_THE_HUNGERING_COLD:
+                case SCENARIO_STEP_DEATHS_MARCH:
+                case SCENARIO_STEP_YOU_HAVE_YOUR_ORDERS:
+                    SetEntranceLocation(WORLD_SAFE_LOC_FROZEN_THRONE_AREA);
+                    break;
+                default:
+                    break;
+            }
+
+            if (_step == SCENARIO_STEP_TRAVEL_TO_THE_FROZEN_THRONE)
+                if (TempSummon* teleporter = instance->SummonCreature(NPC_TELEPORTER, TeleporterSpot))
+                    teleporter->SetDisplayId(DISPLAY_TELEPORTER);
+
+            if (_step == SCENARIO_STEP_POWER_OVERWHELMING)
+                if (GameObject* hilt = player->FindNearestGameObject(GO_HILT_OF_FROSTMOURNE, ThroneSearchRange))
+                    hilt->AI()->DoAction(ACTION_HILT_ARRIVAL);
+        }
+
+        void UpdateStep(Player* player)
+        {
+            switch (_step)
+            {
+                case SCENARIO_STEP_SEEK_THE_FRAGMENTS:
+                    for (std::size_t i = 0; i < std::size(FragmentSouls); ++i)
+                    {
+                        if (_soulSpokenOf[i] || !player->IsAlive() || !player->FindNearestCreature(FragmentSouls[i].Entry, FragmentSouls[i].Range))
+                            continue;
+
+                        _soulSpokenOf[i] = true;
+                        StartConversation(player, FragmentSouls[i].Conversation);
+                    }
+                    break;
+                case SCENARIO_STEP_THE_PURGE:
+                    UpdatePurge(player);
+                    break;
+                case SCENARIO_STEP_THE_HUNGERING_COLD:
+                    UpdateHungeringCold(player);
+                    break;
+                case SCENARIO_STEP_DEATHS_MARCH:
+                    UpdateDeathsMarch(player);
+                    break;
+                case SCENARIO_STEP_YOU_HAVE_YOUR_ORDERS:
+                    if (!IsInsideFrostmourne(player) && !player->FindNearestGameObject(GO_ACHERUS_WAYGATE, 2 * ThroneSearchRange))
+                        SummonObject(player, GO_ACHERUS_WAYGATE, AcherusWaygateSpot);
+                    break;
+                default:
+                    break;
+            }
+        }
+
+        // The twin blades wait on the throne for as long as the souls within are not purged; whoever is inside alive meets
+        // them from the start, also after a death or a logout in there
+        void UpdatePurge(Player* player)
+        {
+            if (!IsInsideFrostmourne(player))
+            {
+                if (_stepTime >= 1700ms && !player->FindNearestCreature(NPC_BLADES_OF_THE_FALLEN_PRINCE, 2 * ThroneSearchRange))
+                    instance->SummonCreature(NPC_BLADES_OF_THE_FALLEN_PRINCE, TwinBladesSpot);
+                return;
+            }
+
+            if (player->IsAlive() && !player->FindNearestCreature(NPC_ECHO_OF_ARTHAS, PurgeSearchRange)
+                && !player->FindNearestCreature(NPC_ECHO_OF_ARTHAS, PurgeSearchRange, false))
+                instance->SummonCreature(NPC_ECHO_OF_ARTHAS, ArthasSpawn);
+        }
+
+        void UpdateHungeringCold(Player* player)
+        {
+            if (IsInsideFrostmourne(player))
+            {
+                // Ner'zhul has his say first
+                if (_stepTime >= 8500ms && player->IsAlive())
+                    CastTriggered(player, SPELL_TELEPORT_PLAYERS_ON_VICTORY);
+                return;
+            }
+
+            if (Creature* blades = player->FindNearestCreature(NPC_BLADES_OF_THE_FALLEN_PRINCE, 2 * ThroneSearchRange))
+                blades->DespawnOrUnsummon();
+
+            // Taken now, or already held from an earlier visit
+            if (player->HasItemCount(ITEM_BLADES_OF_THE_FALLEN_PRINCE))
+            {
+                CastTriggered(player, SPELL_LOOTING_THE_BLADES);
+                GameEvents::Trigger(GAME_EVENT_THE_HUNGERING_COLD, player, nullptr);
+                return;
+            }
+
+            if (!player->FindNearestGameObject(GO_BLADES_OF_THE_FALLEN_PRINCE, 2 * ThroneSearchRange))
+                SummonObject(player, GO_BLADES_OF_THE_FALLEN_PRINCE, LootableBladesSpot);
+        }
+
+        void UpdateDeathsMarch(Player* player)
+        {
+            if (GameObject* blades = player->FindNearestGameObject(GO_BLADES_OF_THE_FALLEN_PRINCE, 2 * ThroneSearchRange))
+                blades->DespawnOrUnsummon();
+
+            if (!player->IsAlive() || player->HasAura(SPELL_LOOTING_THE_BLADES))
+                return;
+
+            // The scene of the blades is over
+            if (!_bladeCredited)
+            {
+                _bladeCredited = true;
+                CastTriggered(player, SPELL_BLADE_CREDIT);
+                return;
+            }
+
+            // "Ascend to my throne and receive your charge"
+            if (_blessing || player->GetExactDist(LichKingSeat) > LichKingSeatRange)
+                return;
+
+            _blessing = true;
+            ObjectGuid const guid = player->GetGUID();
+            CastTriggered(player, SPELL_FROST_DK_COMPLETE_2);
+            _scheduler.Schedule(13700ms, [this, guid](TaskContext const& /*task*/) { ContinueBlessing(guid, SPELL_MARK_OF_THE_LICH_KING); });
+            _scheduler.Schedule(27s, [this, guid](TaskContext const& /*task*/) { ContinueBlessing(guid, SPELL_FROST_DK_COMPLETE_3); });
+            _scheduler.Schedule(35500ms, [this, guid](TaskContext const& /*task*/)
+            {
+                Player* blessed = ObjectAccessor::GetPlayer(instance, guid);
+                if (blessed && blessed->IsInWorld())
+                    GameEvents::Trigger(GAME_EVENT_DEATHS_MARCH, blessed, nullptr);
+                else
+                    _blessing = false; // gone in the middle: from the start when they come back
+            });
+        }
+
+        void ContinueBlessing(ObjectGuid const& guid, uint32 spellId) const
+        {
+            if (Player* player = ObjectAccessor::GetPlayer(instance, guid))
+                CastTriggered(player, spellId);
+        }
+
+        void ScheduleFlight(KnightFlight const& flight)
+        {
+            _scheduler.Schedule(2s, 20s, [this, flight](TaskContext task)
+            {
+                task.Repeat(flight.Interval);
+
+                WaypointPath const* path = sWaypointMgr->GetPath(flight.PathId);
+                if (!path || path->Nodes.empty())
+                    return;
+
+                WaypointNode const& start = path->Nodes.front();
+                if (TempSummon* knight = instance->SummonCreature(NPC_KNIGHT_OF_THE_EBON_BLADE, { start.X, start.Y, start.Z }))
+                {
+                    TakeWing(knight);
+                    knight->Mount(DISPLAY_WINGED_STEED);
+                    knight->SetReactState(REACT_PASSIVE);
+                    knight->GetMotionMaster()->MovePath(flight.PathId, false);
+                    knight->DespawnOrUnsummon(flight.Duration);
+                }
+            });
+        }
+
+        TaskScheduler _scheduler;
+        Milliseconds _checkTimer = 0ms;
+        Milliseconds _stepTime = 0ms;
+        uint32 _step = 0;
+        std::array<bool, std::size(FragmentSouls)> _soulSpokenOf = { };
+        bool _bladeCredited = false;
+        bool _blessing = false;
     };
 
     InstanceScript* GetInstanceScript(InstanceMap* map) const override
@@ -274,9 +618,8 @@ public:
     }
 };
 
-// 95193 - Highlord Darion Mograine, at the landing beside the citadel. Pinged when the player arrives (188022), he
-// greets them at once (744 Frost DK - Entrance) and speaks as he walks up the ramp to Acherus's exit, then stops beside
-// it and turns back to the player. Once per scenario: he stays at the top afterwards
+// 95193 - Highlord Darion Mograine, at the landing beside the citadel. Pinged when the player arrives (188022), he tells
+// them what lies ahead and walks up the ramp as he speaks. Once per scenario: he stays at the top afterwards
 struct npc_icc_scenario_darion_mograine : public ScriptedAI
 {
     using ScriptedAI::ScriptedAI;
@@ -288,39 +631,62 @@ struct npc_icc_scenario_darion_mograine : public ScriptedAI
 
         _playerGuid = guid;
         if (Player* player = ObjectAccessor::GetPlayer(*me, _playerGuid))
-            player->CastSpell(player, SPELL_FROST_DK_ENTRANCE, CastSpellExtraArgsInit{ .TriggerFlags = TRIGGERED_FULL_MASK });
+            StartConversation(player, CONVERSATION_MOGRAINE);
 
-        me->m_Events.AddEventAtOffset([this]
-        {
-            me->SetWalk(true);
-            me->GetMotionMaster()->MovePoint(POINT_MOGRAINE_RAMP_FOOT, MograineRampFoot);
-        }, MograineWait);
+        me->m_Events.AddEventAtOffset([this] { me->GetMotionMaster()->MovePath(PATH_MOGRAINE, false); }, MograineWait);
     }
 
-    void MovementInform(uint32 type, uint32 pointId) override
+    void WaypointPathEnded(uint32 /*nodeId*/, uint32 /*pathId*/) override
     {
-        if (type != POINT_MOTION_TYPE)
-            return;
-
-        switch (pointId)
-        {
-            case POINT_MOGRAINE_RAMP_FOOT:
-                me->GetMotionMaster()->MovePoint(POINT_MOGRAINE_RAMP_MIDDLE, MograineRampMiddle);
-                break;
-            case POINT_MOGRAINE_RAMP_MIDDLE:
-                me->GetMotionMaster()->MovePoint(POINT_MOGRAINE_RAMP_TOP, MograineRampTop);
-                break;
-            case POINT_MOGRAINE_RAMP_TOP:
-                if (Player* player = ObjectAccessor::GetPlayer(*me, _playerGuid))
-                    me->SetFacingToObject(player);
-                break;
-            default:
-                break;
-        }
+        if (Player* player = ObjectAccessor::GetPlayer(*me, _playerGuid))
+            me->SetFacingToObject(player);
     }
 
 private:
     ObjectGuid _playerGuid;
+};
+
+// Knights on the wing and the dragonkin of Acherus
+struct npc_icc_scenario_airborne : public ScriptedAI
+{
+    using ScriptedAI::ScriptedAI;
+
+    void InitializeAI() override
+    {
+        TakeWing(me);
+        ScriptedAI::InitializeAI();
+    }
+};
+
+// On the stairs to the armory: Dagnar scolds Minerva for being late, and both hurry up past the player
+struct at_icc_scenario_dagnar_and_minerva : AreaTriggerAI
+{
+    using AreaTriggerAI::AreaTriggerAI;
+
+    void OnUnitEnter(Unit* unit) override
+    {
+        Player* player = unit->ToPlayer();
+        if (_done || !player || !BelongsInTheScenario(player))
+            return;
+
+        _done = true;
+        StartConversation(player, CONVERSATION_DAGNAR_AND_MINERVA);
+        Hurry(NPC_DAGNAR_STONEBROW, DagnarTop);
+        Hurry(NPC_MINERVA_RAVENSORROW, MinervaTop);
+    }
+
+private:
+    void Hurry(uint32 entry, Position const& top) const
+    {
+        if (Creature* creature = at->FindNearestCreature(entry, 100.0f))
+            creature->m_Events.AddEventAtOffset([creature, top]
+            {
+                creature->SetWalk(true);
+                creature->GetMotionMaster()->MovePoint(0, top);
+            }, DagnarWait);
+    }
+
+    bool _done = false;
 };
 
 // The transporter pad on the lower deck belongs to the map. Stepping onto it opens the gate to Icecrown (step 1's
@@ -335,9 +701,12 @@ struct at_icc_scenario_scourge_transporter : AreaTriggerAI
         if (!player || !BelongsInTheScenario(player) || !IsOnStep(at->GetMap(), SCENARIO_STEP_THE_CALL_OF_THE_NORTH))
             return;
 
+        if (Creature* plate = at->FindNearestCreature(NPC_TRANSPORTER_PRESSURE_PLATE, PlateSearchRange))
+            plate->CastSpell(plate, SPELL_PLATE_PRESSED, true);
+
         // The core passes a game event on to the scenario only for a player who is its source
         GameEvents::Trigger(GAME_EVENT_OPEN_THE_GATE_TO_ICECROWN, player, nullptr);
-        Conversation::CreateConversation(CONVERSATION_THE_LICH_KING_ENTER, player, *player, player->GetGUID());
+        CastTriggered(player, SPELL_FROST_DK_ENTRANCE);
     }
 };
 
@@ -353,128 +722,200 @@ struct at_icc_scenario_door_to_deathbringers_rise : AreaTriggerAI
         if (!player || IsOnStep(at->GetMap(), SCENARIO_STEP_THE_CALL_OF_THE_NORTH))
             return;
 
-        bool const entering = IsOnStep(at->GetMap(), SCENARIO_STEP_THE_GATES_ARE_OPEN);
-        if (entering)
+        if (IsOnStep(at->GetMap(), SCENARIO_STEP_THE_GATES_ARE_OPEN))
         {
             GameEvents::Trigger(GAME_EVENT_ENTER_ICECROWN_CITADEL, player, nullptr);
-            player->CastSpell(player, SPELL_ENTER_ICECROWN_CREDIT, CastSpellExtraArgsInit{ .TriggerFlags = TRIGGERED_FULL_MASK });
-            if (InstanceScript* instance = at->GetInstanceScript())
-                instance->SetData(DATA_ENTERED_THE_CITADEL, 1);
+            CastTriggered(player, SPELL_ENTER_ICECROWN_CREDIT);
+            StartConversationAfter(player, CONVERSATION_SEEK_THE_FRAGMENTS, SCENARIO_STEP_SEEK_THE_FRAGMENTS, SpireLineDelay);
         }
 
         TeleportToSafeLoc(player, WORLD_SAFE_LOC_DEATHBRINGERS_RISE);
-
-        // In the Spire the Lich King sends the player after the fragments
-        if (entering)
-            player->m_Events.AddEventAtOffset([player]
-            {
-                if (player->GetMapId() == MAP_ICECROWN_CITADEL_SCENARIO)
-                    Conversation::CreateConversation(CONVERSATION_SEEK_THE_FRAGMENTS, player, *player, player->GetGUID());
-            }, SpireLineDelay);
     }
 };
 
-struct FragmentSoul
+// 97237 Freezing Blast: a trigger on the floor of each of the Spire's freezing corridors, and four more in the walls beside
+// it that light up just before the blast
+struct npc_icc_scenario_freezing_blast : public ScriptedAI
 {
-    uint32 Entry;
-    uint32 Conversation;
-    uint32 Fragment;
+    npc_icc_scenario_freezing_blast(Creature* creature) : ScriptedAI(creature)
+    {
+        me->SetReactState(REACT_PASSIVE);
+    }
+
+    void JustAppeared() override
+    {
+        if (!me->HasStringId("FreezingBlastFloor"))
+            return;
+
+        _scheduler.Schedule(1s, [this](TaskContext task)
+        {
+            std::vector<Creature*> triggers;
+            me->GetCreatureListWithEntryInGrid(triggers, me->GetEntry(), FreezingBlastWallRange);
+            for (Creature* trigger : triggers)
+                if (!trigger->HasStringId("FreezingBlastFloor"))
+                    trigger->CastSpell(trigger, SPELL_FREEZING_BLAST_WARNING);
+
+            // The warning's cast takes 1.5 s
+            task.Schedule(1800ms, [this](TaskContext const& /*task*/) { DoCastSelf(SPELL_FREEZING_BLAST); });
+            task.Repeat(12s, 13400ms);
+        });
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        _scheduler.Update(diff);
+    }
+
+private:
+    TaskScheduler _scheduler;
 };
 
-static constexpr FragmentSoul FragmentSouls[] =
+// 191988 - Freezing Blast (area trigger 4872): "Frozen in a tomb of ice!"
+struct areatrigger_icc_scenario_freezing_blast : AreaTriggerAI
 {
-    { NPC_BAELGUN_FLAMEBEARD,      CONVERSATION_BAELGUN,  GO_FRAGMENT_OF_FROSTMOURNE_1 },
-    { NPC_HALAHK_THE_DEATHBRINGER, CONVERSATION_HALAHK,   GO_FRAGMENT_OF_FROSTMOURNE_2 },
-    { NPC_MAGROTH_THE_DEFENDER,    CONVERSATION_MAGROTH,  GO_FRAGMENT_OF_FROSTMOURNE_3 },
-    { NPC_GAVINRAD_THE_CRUEL,      CONVERSATION_GAVINRAD, GO_FRAGMENT_OF_FROSTMOURNE_4 },
+    using AreaTriggerAI::AreaTriggerAI;
+
+    void OnUnitEnter(Unit* unit) override
+    {
+        if (Player* player = unit->ToPlayer())
+            CastTriggered(player, SPELL_FREEZING_BLAST_TOMB);
+    }
 };
 
-static FragmentSoul const* FindFragmentSoul(uint32 entry)
+// 192052 - Freezing Winds (area trigger 4875): "Freezing Winds push you back"
+struct areatrigger_icc_scenario_freezing_winds : AreaTriggerAI
 {
-    for (FragmentSoul const& soul : FragmentSouls)
-        if (soul.Entry == entry)
-            return &soul;
-    return nullptr;
-}
+    using AreaTriggerAI::AreaTriggerAI;
+
+    void OnUnitEnter(Unit* unit) override
+    {
+        if (Player* player = unit->ToPlayer())
+            CastTriggered(player, SPELL_FREEZING_WINDS_PUSH);
+    }
+
+    void OnUnitExit(Unit* unit) override
+    {
+        unit->RemoveAurasDueToSpell(SPELL_FREEZING_WINDS_PUSH);
+    }
+};
+
+// 192033 - Freezing Winds: the Phantom Mage at the end of a side corridor keeps the wind up for as long as it channels
+class spell_icc_scenario_freezing_winds_channel : public AuraScript
+{
+    void HandleApply(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/)
+    {
+        GetTarget()->CastSpell(GetTarget(), SPELL_FREEZING_WINDS, true);
+    }
+
+    void HandleRemove(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/)
+    {
+        GetTarget()->RemoveAreaTrigger(SPELL_FREEZING_WINDS);
+    }
+
+    void Register() override
+    {
+        AfterEffectApply += AuraEffectApplyFn(spell_icc_scenario_freezing_winds_channel::HandleApply, EFFECT_0, SPELL_AURA_DUMMY, AURA_EFFECT_HANDLE_REAL);
+        AfterEffectRemove += AuraEffectRemoveFn(spell_icc_scenario_freezing_winds_channel::HandleRemove, EFFECT_0, SPELL_AURA_DUMMY, AURA_EFFECT_HANDLE_REAL);
+    }
+};
+
+// 192037 - Freezing Winds: every 0.3 s a gust towards the corridor's entrance (west). How strong is not known
+class spell_icc_scenario_freezing_winds_push : public AuraScript
+{
+    void HandlePeriodic(AuraEffect const* /*aurEff*/)
+    {
+        PreventDefaultAction();
+        Position origin = GetTarget()->GetPosition();
+        origin.m_positionX += 5.0f;
+        GetTarget()->KnockbackFrom(origin, 6.0f, 1.0f);
+    }
+
+    void Register() override
+    {
+        OnEffectPeriodic += AuraEffectPeriodicFn(spell_icc_scenario_freezing_winds_push::HandlePeriodic, EFFECT_0, SPELL_AURA_PERIODIC_DUMMY);
+    }
+};
 
 enum FragmentSoulEvents
 {
-    EVENT_WHIRLWIND = 1,
-    EVENT_HAMMER_OF_JUSTICE,
+    EVENT_THUNDERCLAP = 1,
+    EVENT_WHIRLWIND,
+    EVENT_AVATAR,
+    EVENT_MURADIN,
+    EVENT_HOLY_SHOCK,
+    EVENT_HOLY_LIGHT,
+    EVENT_AVENGING_WRATH,
+    EVENT_CONSECRATION,
+    EVENT_AVENGERS_SHIELD_RAISE,
     EVENT_AVENGERS_SHIELD,
     EVENT_HAMMER_OF_WRATH
 };
 
 // 93948 Baelgun Flamebeard, 93949 Halahk the Deathbringer, 93950 Magroth the Defender, 93951 Gavinrad the Cruel: souls
-// freed from Frostmourne, each guarding a fragment of the blade. The Lich King speaks of each as the player nears it, and
-// the fragment it guards lies beside it, out of reach until it dies; the fragment inside counts for "Seek the Fragments"
+// freed from Frostmourne, each beside a fragment of the blade. The fragments are free to take whether they live or not
 struct npc_icc_scenario_fragment_soul : public ScriptedAI
 {
-    npc_icc_scenario_fragment_soul(Creature* creature) : ScriptedAI(creature), _soul(FindFragmentSoul(creature->GetEntry())) { }
+    using ScriptedAI::ScriptedAI;
 
-    void MoveInLineOfSight(Unit* who) override
+    void JustAppeared() override
     {
-        if (!_greeted && _soul)
-            if (Player* player = who->ToPlayer())
-                if (BelongsInTheScenario(player) && me->IsWithinDistInMap(player, SoulGreetRange)
-                    && IsOnStep(me->GetMap(), SCENARIO_STEP_SEEK_THE_FRAGMENTS))
-                {
-                    _greeted = true;
-                    Conversation::CreateConversation(_soul->Conversation, player, *player, player->GetGUID());
-                }
+        ScriptedAI::JustAppeared();
 
-        ScriptedAI::MoveInLineOfSight(who);
+        // His mana is small and never comes back (no UNIT_FLAG2_REGENERATE_POWER): in a long fight he runs dry
+        if (me->GetEntry() == NPC_HALAHK_THE_DEATHBRINGER)
+        {
+            me->SetMaxPower(POWER_MANA, HalahkMana);
+            me->SetPower(POWER_MANA, HalahkMana);
+        }
     }
 
     void Reset() override
     {
         _events.Reset();
-        _healed = false;
+        _whirlwinds = 0;
     }
 
     void JustEngagedWith(Unit* /*who*/) override
     {
+        Talk(SAY_AGGRO);
+
         switch (me->GetEntry())
         {
             case NPC_BAELGUN_FLAMEBEARD:
-                _events.ScheduleEvent(EVENT_WHIRLWIND, 10s);
+                _events.ScheduleEvent(EVENT_THUNDERCLAP, 4s);
+                _events.ScheduleEvent(EVENT_WHIRLWIND, 6500ms);
+                _events.ScheduleEvent(EVENT_MURADIN, 54s);
                 break;
             case NPC_HALAHK_THE_DEATHBRINGER:
-                _events.ScheduleEvent(EVENT_HAMMER_OF_JUSTICE, 15s);
+                _events.ScheduleEvent(EVENT_HOLY_SHOCK, 1s);
+                _events.ScheduleEvent(EVENT_HOLY_LIGHT, 13s);
+                _events.ScheduleEvent(EVENT_AVENGING_WRATH, 69s, 173s);
                 break;
             case NPC_MAGROTH_THE_DEFENDER:
-                _events.ScheduleEvent(EVENT_AVENGERS_SHIELD, 5s);
+                _events.ScheduleEvent(EVENT_CONSECRATION, 1s, 3s);
+                _events.ScheduleEvent(EVENT_AVENGERS_SHIELD_RAISE, 6s);
                 break;
             case NPC_GAVINRAD_THE_CRUEL:
-                _events.ScheduleEvent(EVENT_HAMMER_OF_WRATH, 8s);
+                _events.ScheduleEvent(EVENT_HAMMER_OF_WRATH, 5500ms);
                 break;
             default:
                 break;
         }
     }
 
-    // Halahk, at half health: wings and a heal, once
-    void DamageTaken(Unit* /*attacker*/, uint32& damage, DamageEffectType /*damageType*/, SpellInfo const* /*spellInfo*/) override
-    {
-        if (_healed || me->GetEntry() != NPC_HALAHK_THE_DEATHBRINGER || !me->HealthBelowPctDamaged(50, damage))
-            return;
-
-        _healed = true;
-        DoCastSelf(SPELL_AVENGING_WRATH, CastSpellExtraArgsInit{ .TriggerFlags = TRIGGERED_FULL_MASK });
-        DoCastSelf(SPELL_FLASH_OF_LIGHT);
-    }
-
     void JustDied(Unit* /*killer*/) override
     {
-        if (_soul)
-            if (GameObject* fragment = me->FindNearestGameObject(_soul->Fragment, FragmentSearchRange))
-                fragment->RemoveFlag(GO_FLAG_NOT_SELECTABLE);
+        Talk(SAY_SOUL_DEATH);
     }
 
     void UpdateAI(uint32 diff) override
     {
         if (!UpdateVictim())
+        {
+            if (me->GetEntry() == NPC_MAGROTH_THE_DEFENDER && !me->HasAura(SPELL_BLESSING_OF_KINGS))
+                DoCastSelf(SPELL_BLESSING_OF_KINGS);
             return;
+        }
 
         _events.Update(diff);
         if (me->HasUnitState(UNIT_STATE_CASTING))
@@ -484,48 +925,111 @@ struct npc_icc_scenario_fragment_soul : public ScriptedAI
         {
             switch (eventId)
             {
+                case EVENT_THUNDERCLAP:
+                    DoCastSelf(SPELL_THUNDERCLAP);
+                    _events.Repeat(16s, 35s);
+                    break;
                 case EVENT_WHIRLWIND:
                     DoCastSelf(SPELL_WHIRLWIND);
-                    _events.Repeat(20s);
+                    if (++_whirlwinds % 2 == 0)
+                        _events.ScheduleEvent(EVENT_AVATAR, 6s);
+                    _events.Repeat(15800ms);
                     break;
-                case EVENT_HAMMER_OF_JUSTICE:
-                    DoCastVictim(SPELL_HAMMER_OF_JUSTICE);
-                    _events.Repeat(25s);
+                case EVENT_AVATAR:
+                    DoCastSelf(SPELL_AVATAR);
+                    break;
+                case EVENT_MURADIN:
+                    Talk(SAY_BAELGUN_MURADIN);
+                    break;
+                case EVENT_HOLY_SHOCK:
+                    DoCastVictim(SPELL_HOLY_SHOCK);
+                    _events.Repeat(13s, 16s);
+                    break;
+                case EVENT_HOLY_LIGHT:
+                    if (me->HealthAbovePct(70))
+                    {
+                        _events.Repeat(2s);
+                        break;
+                    }
+                    DoCastSelf(SPELL_HOLY_LIGHT);
+                    _events.Repeat(22s, 60s);
+                    break;
+                case EVENT_AVENGING_WRATH:
+                    DoCastSelf(SPELL_AVENGING_WRATH);
+                    _events.Repeat(90s, 123s);
+                    break;
+                case EVENT_CONSECRATION:
+                    DoCastSelf(SPELL_CONSECRATION);
+                    _events.Repeat(24s, 27s);
+                    break;
+                case EVENT_AVENGERS_SHIELD_RAISE:
+                    DoCastVictim(SPELL_AVENGERS_SHIELD_RAISE);
+                    _events.ScheduleEvent(EVENT_AVENGERS_SHIELD, 1600ms);
+                    _events.Repeat(9600ms);
                     break;
                 case EVENT_AVENGERS_SHIELD:
                     DoCastVictim(SPELL_AVENGERS_SHIELD);
-                    _events.Repeat(12s);
                     break;
                 case EVENT_HAMMER_OF_WRATH:
                     DoCastVictim(SPELL_HAMMER_OF_WRATH);
-                    _events.Repeat(14s);
+                    _events.Repeat(10900ms);
                     break;
                 default:
                     break;
             }
+
+            if (me->HasUnitState(UNIT_STATE_CASTING))
+                return;
         }
     }
 
 private:
-    FragmentSoul const* _soul;
-    bool _greeted = false;
-    bool _healed = false;
     EventMap _events;
+    uint32 _whirlwinds = 0;
+};
+
+// 200679 - Consecration (area trigger 5663): burns whoever stands in it
+struct areatrigger_icc_scenario_consecration : AreaTriggerAI
+{
+    using AreaTriggerAI::AreaTriggerAI;
+
+    void OnUnitEnter(Unit* unit) override
+    {
+        if (Unit* caster = at->GetCaster())
+            if (unit->IsPlayer())
+                caster->CastSpell(unit, SPELL_CONSECRATION_DAMAGE, true);
+    }
+
+    void OnUnitExit(Unit* unit) override
+    {
+        unit->RemoveAurasDueToSpell(SPELL_CONSECRATION_DAMAGE, at->GetCasterGuid());
+    }
 };
 
 enum SpireTrashEvents
 {
     EVENT_FROSTBOLT = 1,
+    EVENT_ICE_LANCE,
     EVENT_SPECTRAL_SLASH,
-    EVENT_KNIGHT_CHARGE,
     EVENT_WAIL_OF_THE_DEAD
 };
 
-// The Spire's trash between the fragments: Phantom Mages and Swordsmen at the landing, Spectral Knights before Halahk,
-// Anguished Souls before Magroth and a pack around Gavinrad. Simple kits; the mage keeps its distance and casts
+// The Spire's trash between the fragments: Phantom Mages and Swordsmen at the landing, mounted Spectral Knights on patrol,
+// Anguished Souls before Magroth and Gavinrad
 struct npc_icc_scenario_spire_trash : public ScriptedAI
 {
-    npc_icc_scenario_spire_trash(Creature* creature) : ScriptedAI(creature) { }
+    using ScriptedAI::ScriptedAI;
+
+    void JustAppeared() override
+    {
+        ScriptedAI::JustAppeared();
+        PrepareMage();
+    }
+
+    void JustReachedHome() override
+    {
+        PrepareMage();
+    }
 
     void Reset() override
     {
@@ -534,35 +1038,33 @@ struct npc_icc_scenario_spire_trash : public ScriptedAI
 
     void AttackStart(Unit* who) override
     {
-        if (me->GetEntry() != NPC_PHANTOM_MAGE)
-        {
+        if (me->GetEntry() == NPC_PHANTOM_MAGE)
+            AttackStartCaster(who, 25.0f);
+        else
             ScriptedAI::AttackStart(who);
-            return;
-        }
-
-        if (who && me->Attack(who, false))
-            me->GetMotionMaster()->MoveChase(who, PhantomMageRange, 0.0f);
     }
 
-    void JustEngagedWith(Unit* who) override
+    void JustEngagedWith(Unit* /*who*/) override
     {
+        _preparation.CancelAll();
+
         switch (me->GetEntry())
         {
             case NPC_PHANTOM_MAGE:
+                Talk(SAY_AGGRO);
+                me->InterruptNonMeleeSpells(true);
                 _events.ScheduleEvent(EVENT_FROSTBOLT, 1s);
                 break;
             case NPC_PHANTOM_SWORDSMAN:
+                Talk(SAY_AGGRO);
                 _events.ScheduleEvent(EVENT_SPECTRAL_SLASH, 4s);
                 break;
             case NPC_SPECTRAL_KNIGHT:
-            case NPC_SPECTRAL_KNIGHT_2:
-                if (me->GetDistance(who) >= KnightChargeMinRange)
-                    DoCast(who, SPELL_CHARGE);
-                _events.ScheduleEvent(EVENT_SPECTRAL_SLASH, 5s);
-                _events.ScheduleEvent(EVENT_KNIGHT_CHARGE, 15s);
+                _events.ScheduleEvent(EVENT_SPECTRAL_SLASH, 4s);
                 break;
             case NPC_ANGUISHED_SOUL:
-                _events.ScheduleEvent(EVENT_WAIL_OF_THE_DEAD, 2s);
+                Talk(SAY_AGGRO);
+                _events.ScheduleEvent(EVENT_WAIL_OF_THE_DEAD, 1s);
                 break;
             default:
                 break;
@@ -572,7 +1074,10 @@ struct npc_icc_scenario_spire_trash : public ScriptedAI
     void UpdateAI(uint32 diff) override
     {
         if (!UpdateVictim())
+        {
+            _preparation.Update(diff);
             return;
+        }
 
         _events.Update(diff);
         if (me->HasUnitState(UNIT_STATE_CASTING))
@@ -583,35 +1088,51 @@ struct npc_icc_scenario_spire_trash : public ScriptedAI
             switch (eventId)
             {
                 case EVENT_FROSTBOLT:
+                    // A 3 s cast, and an Ice Lance right behind it
                     DoCastVictim(SPELL_FROSTBOLT);
-                    _events.Repeat(9s, 12s);
+                    _events.ScheduleEvent(EVENT_ICE_LANCE, 3700ms);
+                    _events.Repeat(5500ms);
+                    break;
+                case EVENT_ICE_LANCE:
+                    DoCastVictim(SPELL_ICE_LANCE);
                     break;
                 case EVENT_SPECTRAL_SLASH:
                     DoCastVictim(SPELL_SPECTRAL_SLASH);
-                    _events.Repeat(8s, 10s);
-                    break;
-                case EVENT_KNIGHT_CHARGE:
-                    // Only a target out of melee is worth charging; otherwise look again shortly
-                    if (me->GetVictim() && me->GetDistance(me->GetVictim()) >= KnightChargeMinRange)
-                    {
-                        DoCastVictim(SPELL_CHARGE);
-                        _events.Repeat(15s);
-                    }
-                    else
-                        _events.Repeat(2s);
+                    _events.Repeat(11s);
                     break;
                 case EVENT_WAIL_OF_THE_DEAD:
                     DoCastVictim(SPELL_WAIL_OF_THE_DEAD);
-                    _events.Repeat(6s, 8s);
+                    _events.Repeat(2400ms);
                     break;
                 default:
                     break;
             }
+
+            if (me->HasUnitState(UNIT_STATE_CASTING))
+                return;
         }
     }
 
 private:
+    void PrepareMage()
+    {
+        if (me->GetEntry() != NPC_PHANTOM_MAGE)
+            return;
+
+        _preparation.CancelAll();
+        _preparation.Schedule(1s, [this](TaskContext task)
+        {
+            DoCastSelf(SPELL_FROST_ARMOR);
+            task.Schedule(1200ms, [this](TaskContext const& /*task*/)
+            {
+                if (me->FindNearestCreature(NPC_FREEZING_WINDS, 15.0f))
+                    DoCast(SPELL_FREEZING_WINDS_CHANNEL);
+            });
+        });
+    }
+
     EventMap _events;
+    TaskScheduler _preparation;
 };
 
 static void SetSpirePortcullis(WorldObject const* searcher, bool open)
@@ -620,94 +1141,183 @@ static void SetSpirePortcullis(WorldObject const* searcher, bool open)
         portcullis->SetGoState(open ? GO_STATE_ACTIVE : GO_STATE_READY);
 }
 
-// 97320 Stoneskin Gatekeeper: one of the two gargoyles sitting on their pressure plates in the Spire corridor. They lift
-// off when a death knight comes near (at_icc_scenario_gargoyle_gate) and stay Hardened, heavy stone that damage cannot
-// kill but that may still be moved. Pulled back onto its own plate (its spawn point), a lifted Gatekeeper dies; when both
-// are dead the portcullis opens. A static areatrigger only sees players, so each one watches its own plate
+enum GatekeeperState : uint32
+{
+    GATEKEEPER_ON_ITS_PLATE,
+    GATEKEEPER_FIGHTING,
+    GATEKEEPER_HARDENED,
+    GATEKEEPER_SHATTERED
+};
+
+// 97320 Stoneskin Gatekeeper: two gargoyles asleep on the pressure plates before Baelgun. Roused (see
+// at_icc_scenario_gargoyle_gate) they attack; beaten down they harden into whole, unbreakable stone that never moves by
+// itself again but can still be pulled. With a stone on each plate both crackle away and the portcullis opens
 struct npc_icc_scenario_stoneskin_gatekeeper : public ScriptedAI
 {
-    npc_icc_scenario_stoneskin_gatekeeper(Creature* creature) : ScriptedAI(creature) { }
+    using ScriptedAI::ScriptedAI;
 
     void JustAppeared() override
     {
-        Land();
+        SettleDown();
     }
 
     void JustReachedHome() override
     {
         // The death knight died or left: back on the plate, and the way stays open for another try
-        Land();
+        SettleDown();
         SetSpirePortcullis(me, true);
     }
 
     uint32 GetData(uint32 id) const override
     {
-        return id == DATA_GATEKEEPER_LIFTED && _lifted ? 1 : 0;
+        return id == DATA_GATEKEEPER_STATE ? _state : 0;
     }
 
     void SetGUID(ObjectGuid const& guid, int32 id) override
     {
-        if (id != DATA_GATEKEEPER_LIFTED || _lifted)
+        if (id != ACTION_GATEKEEPER_LIFT_OFF || _state != GATEKEEPER_ON_ITS_PLATE)
             return;
 
-        _lifted = true;
-        _leftPlate = false;
+        _state = GATEKEEPER_FIGHTING;
+        _scheduler.CancelAll();
+        me->InterruptNonMeleeSpells(false);
+        me->RemoveAurasDueToSpell(SPELL_SUBMERGE);
         me->SetImmuneToPC(false);
         me->SetReactState(REACT_AGGRESSIVE);
         if (Player* player = ObjectAccessor::GetPlayer(*me, guid))
             AttackStart(player);
     }
 
-    void JustDied(Unit* /*killer*/) override
+    void DamageTaken(Unit* /*attacker*/, uint32& damage, DamageEffectType /*damageType*/, SpellInfo const* /*spellInfo*/) override
     {
-        std::vector<Creature*> gatekeepers;
-        me->GetCreatureListWithEntryInGrid(gatekeepers, NPC_STONESKIN_GATEKEEPER, GargoyleGateRange);
-        for (Creature* gatekeeper : gatekeepers)
-            if (gatekeeper->IsAlive())
-                return;
+        if (damage < me->GetHealth())
+            return;
 
-        SetSpirePortcullis(me, true);
+        damage = me->GetHealth() - 1;
+        if (_state == GATEKEEPER_FIGHTING)
+            Harden();
     }
 
     void UpdateAI(uint32 diff) override
     {
-        if (_lifted && !me->IsInEvadeMode())
-        {
-            _plateTimer += Milliseconds(diff);
-            if (_plateTimer >= PressurePlateCheck)
-            {
-                _plateTimer = 0ms;
-                bool const onPlate = me->GetExactDist(me->GetHomePosition()) <= PressurePlateRadius;
-                if (!onPlate)
-                    _leftPlate = true;
-                else if (_leftPlate)
-                {
-                    // Back on its plate: the stone gives way
-                    me->RemoveAurasDueToSpell(SPELL_HARDENED);
-                    me->KillSelf();
-                    return;
-                }
-            }
-        }
+        _scheduler.Update(diff);
 
-        UpdateVictim();
+        switch (_state)
+        {
+            case GATEKEEPER_HARDENED:
+                // Stone does not walk home when the fight is over: it waits for as long as somebody is there to move it
+                if (!me->SelectNearestPlayer(GargoyleGateRange))
+                {
+                    _state = GATEKEEPER_ON_ITS_PLATE;
+                    me->InterruptNonMeleeSpells(true);
+                    me->RemoveAurasDueToSpell(SPELL_HARDENED);
+                    EnterEvadeMode(EvadeReason::NoHostiles);
+                    break;
+                }
+
+                // The two seconds of its cast can be interrupted
+                if (!me->HasAura(SPELL_HARDENED) && !me->HasUnitState(UNIT_STATE_CASTING))
+                    DoCastSelf(SPELL_HARDENED);
+
+                UpdatePlate();
+                break;
+            case GATEKEEPER_FIGHTING:
+                UpdateVictim();
+                break;
+            default:
+                break;
+        }
     }
+
+    void EnterEvadeMode(EvadeReason why) override
+    {
+        if (_state != GATEKEEPER_HARDENED && _state != GATEKEEPER_SHATTERED)
+            ScriptedAI::EnterEvadeMode(why);
+    }
+
+    void Shatter()
+    {
+        _state = GATEKEEPER_SHATTERED;
+        DoCastSelf(SPELL_CRACKLE, true);
+        me->CombatStop();
+        me->SetUninteractible(true);
+        me->DespawnOrUnsummon(5s);
+    }
+
+    ObjectGuid const& GetPlate() const { return _plate; }
 
 private:
-    void Land()
+    void SettleDown()
     {
-        _lifted = false;
-        _leftPlate = false;
-        _plateTimer = 0ms;
+        _state = GATEKEEPER_ON_ITS_PLATE;
+        _plate.Clear();
+        me->RemoveAurasDueToSpell(SPELL_HARDENED);
         me->SetReactState(REACT_PASSIVE);
         me->SetImmuneToPC(true);
-        if (!me->HasAura(SPELL_HARDENED))
-            DoCastSelf(SPELL_HARDENED, CastSpellExtraArgsInit{ .TriggerFlags = TRIGGERED_FULL_MASK });
+        _scheduler.CancelAll();
+        _scheduler.Schedule(7s, [this](TaskContext const& /*task*/) { DoCastSelf(SPELL_SUBMERGE); });
     }
 
-    bool _lifted = false;
-    bool _leftPlate = false;
-    Milliseconds _plateTimer = 0ms;
+    npc_icc_scenario_stoneskin_gatekeeper* GetOther() const
+    {
+        std::vector<Creature*> gatekeepers;
+        me->GetCreatureListWithEntryInGrid(gatekeepers, NPC_STONESKIN_GATEKEEPER, GargoyleGateRange);
+        for (Creature* gatekeeper : gatekeepers)
+            if (gatekeeper != me)
+                return CAST_AI(npc_icc_scenario_stoneskin_gatekeeper, gatekeeper->AI());
+        return nullptr;
+    }
+
+    void Harden()
+    {
+        _state = GATEKEEPER_HARDENED;
+        me->AttackStop();
+        me->SetReactState(REACT_PASSIVE);
+        me->GetMotionMaster()->Clear();
+        me->StopMoving();
+
+        // Both are stone: the plates light up
+        npc_icc_scenario_stoneskin_gatekeeper const* other = GetOther();
+        if (!other || other->_state != GATEKEEPER_HARDENED)
+            return;
+
+        std::vector<Creature*> plates;
+        me->GetCreatureListWithEntryInGrid(plates, NPC_PRESSURE_PLATE, GargoyleGateRange);
+        for (Creature* plate : plates)
+        {
+            plate->CastSpell(plate, SPELL_WAIT_HERE, true);
+            if (plate == plates.front())
+                plate->CastSpell(plate, SPELL_WAIT_HERE_2, true);
+        }
+    }
+
+    void UpdatePlate()
+    {
+        Creature* plate = me->FindNearestCreature(NPC_PRESSURE_PLATE, GargoyleGateRange);
+        if (!plate || me->GetExactDist2d(plate) > PressurePlateRadius)
+        {
+            _plate.Clear();
+            return;
+        }
+
+        if (_plate == plate->GetGUID())
+            return;
+
+        _plate = plate->GetGUID();
+        plate->CastSpell(plate, SPELL_PLATE_PRESSED, true);
+
+        npc_icc_scenario_stoneskin_gatekeeper* other = GetOther();
+        if (!other || other->_state != GATEKEEPER_HARDENED || other->GetPlate().IsEmpty() || other->GetPlate() == _plate)
+            return;
+
+        SetSpirePortcullis(me, true);
+        other->Shatter();
+        Shatter();
+    }
+
+    GatekeeperState _state = GATEKEEPER_ON_ITS_PLATE;
+    ObjectGuid _plate;
+    TaskScheduler _scheduler;
 };
 
 // The corridor before the gargoyle gate: a death knight seeking the fragments wakes the two Gatekeepers, and the
@@ -726,15 +1336,16 @@ struct at_icc_scenario_gargoyle_gate : AreaTriggerAI
         at->GetCreatureListWithEntryInGrid(gatekeepers, NPC_STONESKIN_GATEKEEPER, GargoyleGateRange);
         std::erase_if(gatekeepers, [](Creature const* gatekeeper)
         {
-            return !gatekeeper->IsAlive() || gatekeeper->IsInEvadeMode() || gatekeeper->AI()->GetData(DATA_GATEKEEPER_LIFTED);
+            return !gatekeeper->IsAlive() || gatekeeper->IsInEvadeMode() || gatekeeper->AI()->GetData(DATA_GATEKEEPER_STATE) != GATEKEEPER_ON_ITS_PLATE;
         });
         if (gatekeepers.empty())
             return;
 
-        gatekeepers.front()->TextEmote(BROADCAST_TEXT_GARGOYLES_LIFT_OFF, player, true);
+        if (Creature* plate = at->FindNearestCreature(NPC_PRESSURE_PLATE, GargoyleGateRange))
+            plate->AI()->Talk(EMOTE_GARGOYLES_LIFT_OFF, player);
         SetSpirePortcullis(at, false);
         for (Creature* gatekeeper : gatekeepers)
-            gatekeeper->AI()->SetGUID(player->GetGUID(), DATA_GATEKEEPER_LIFTED);
+            gatekeeper->AI()->SetGUID(player->GetGUID(), ACTION_GATEKEEPER_LIFT_OFF);
     }
 };
 
@@ -746,26 +1357,111 @@ struct at_icc_scenario_spire_teleporter : AreaTriggerAI
 
     void OnUnitEnter(Unit* unit) override
     {
-        Player* player = unit->ToPlayer();
-        if (!player || !BelongsInTheScenario(player) || !IsOnStep(at->GetMap(), SCENARIO_STEP_TRAVEL_TO_THE_FROZEN_THRONE))
+        if (Player* player = unit->ToPlayer())
+            Carry(player);
+    }
+
+    // The fourth fragment may be taken while standing on the pad
+    void OnUpdate(uint32 /*diff*/) override
+    {
+        if (!IsOnStep(at->GetMap(), SCENARIO_STEP_TRAVEL_TO_THE_FROZEN_THRONE))
             return;
 
-        player->CastSpell(player, SPELL_TELEPORT_TO_THRONE, true);
+        for (ObjectGuid const& guid : at->GetInsideUnits())
+            if (Player* player = ObjectAccessor::GetPlayer(*at, guid))
+                return Carry(player);
+    }
 
-        // On the throne the Lich King shows the player the hilt
-        player->m_Events.AddEventAtOffset([player]
-        {
-            if (player->GetMapId() == MAP_ICECROWN_CITADEL_SCENARIO && IsOnStep(player->GetMap(), SCENARIO_STEP_POWER_OVERWHELMING))
-                Conversation::CreateConversation(CONVERSATION_BEHOLD_THE_HILT, player, *player, player->GetGUID());
-        }, SpireLineDelay);
+private:
+    void Carry(Player* player) const
+    {
+        if (!BelongsInTheScenario(player) || player->IsBeingTeleported() || !IsOnStep(at->GetMap(), SCENARIO_STEP_TRAVEL_TO_THE_FROZEN_THRONE))
+            return;
+
+        CastTriggered(player, SPELL_TELEPORT_TO_THRONE);
+        StartConversationAfter(player, CONVERSATION_BEHOLD_THE_HILT, SCENARIO_STEP_POWER_OVERWHELMING, ThroneLineDelay);
     }
 };
 
-// 45692 - sent by 186253 Forging, the 4 s cast the Hilt of Frostmourne's click starts. The fragments are forged: the
-// blades are reforged (186203, whose 186202 counts "Power Overwhelming"). The hilt plays its sequence: its model does so
-// only when created in GO_STATE_ACTIVE (a live state change shows the second half), so the clicked hilt gives way to a fresh
-// one in that state. Once it has risen the twin blades hang in its place (247386, out of reach until the return from The
-// Purge), the Lich King speaks of the spirits within, and when he is done the death knight is drawn inside Frostmourne
+// 242502 Hilt of Frostmourne, in its ice on the Frozen Throne. An anim kit holds it in its rest pose; once the fragments are
+// forged that hold ends and its model plays the whole sequence, from the blade made whole to the twin blades, while the
+// Lich King speaks of the souls within
+struct go_icc_scenario_hilt_of_frostmourne : public GameObjectAI
+{
+    using GameObjectAI::GameObjectAI;
+
+    void DoAction(int32 action) override
+    {
+        if (action == ACTION_HILT_ARRIVAL && !_forging)
+        {
+            me->SetAnimKitId(ANIM_KIT_HILT_AWAKENS, true);
+            me->SetAnimKitId(ANIM_KIT_HILT_AT_REST, false);
+        }
+    }
+
+    // In place of the goober's own use, which would close again at once
+    bool OnGossipHello(Player* player) override
+    {
+        if (_forging || !IsInTheScenarioOnStep(player, SCENARIO_STEP_POWER_OVERWHELMING))
+            return true;
+
+        _forging = true;
+        me->SetFlag(GO_FLAG_IN_USE);
+        me->SetGoState(GO_STATE_ACTIVE);
+        player->CastSpell(player, SPELL_FORGING);
+
+        // Moving breaks the cast
+        _scheduler.Schedule(5s, [this](TaskContext const& /*task*/) { Rest(); });
+        return true;
+    }
+
+    void SetGUID(ObjectGuid const& guid, int32 id) override
+    {
+        if (id != ACTION_HILT_FORGED || !_forging)
+            return;
+
+        _scheduler.CancelAll();
+        me->SetFlag(GO_FLAG_NOT_SELECTABLE);
+        me->SetAnimKitId(0, false);
+        me->SetAnimKitId(ANIM_KIT_HILT_AWAKENS, true);
+        if (Player* player = ObjectAccessor::GetPlayer(*me, guid))
+            CastTriggered(player, SPELL_FROST_DK_THRONE_1);
+
+        _scheduler.Schedule(2600ms, [this](TaskContext const& /*task*/) { me->SetGoState(GO_STATE_READY); });
+        _scheduler.Schedule(24s, [this, guid](TaskContext const& /*task*/)
+        {
+            Player* player = ObjectAccessor::GetPlayer(*me, guid);
+            if (!player || !IsInTheScenarioOnStep(player, SCENARIO_STEP_POWER_OVERWHELMING))
+            {
+                Rest(); // gone in the middle: to be forged again
+                return;
+            }
+
+            CastTriggered(player, SPELL_RETRIEVING_THE_TWIN_BLADES);
+            me->DespawnOrUnsummon();
+        });
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        _scheduler.Update(diff);
+    }
+
+private:
+    void Rest()
+    {
+        _forging = false;
+        me->RemoveFlag(GO_FLAG_IN_USE);
+        me->RemoveFlag(GO_FLAG_NOT_SELECTABLE);
+        me->SetGoState(GO_STATE_READY);
+        me->SetAnimKitId(ANIM_KIT_HILT_AT_REST, false);
+    }
+
+    bool _forging = false;
+    TaskScheduler _scheduler;
+};
+
+// 45692 - sent by 186253 Forging, the 4 s cast the hilt's click starts: the fragments are forged
 class event_icc_scenario_fragments_forged : public EventScript
 {
 public:
@@ -774,282 +1470,412 @@ public:
     void OnTrigger(WorldObject* /*object*/, WorldObject* invoker, uint32 /*eventId*/) override
     {
         Player* player = Object::ToPlayer(invoker);
-        if (!player || player->GetMapId() != MAP_ICECROWN_CITADEL_SCENARIO || !BelongsInTheScenario(player)
-            || !IsOnStep(player->GetMap(), SCENARIO_STEP_POWER_OVERWHELMING))
+        if (!player || !IsInTheScenarioOnStep(player, SCENARIO_STEP_POWER_OVERWHELMING))
             return;
 
-        player->CastSpell(player, SPELL_RETRIEVING_THE_TWIN_BLADES, CastSpellExtraArgsInit{ .TriggerFlags = TRIGGERED_FULL_MASK });
+        if (GameObject* hilt = player->FindNearestGameObject(GO_HILT_OF_FROSTMOURNE, ThroneSearchRange))
+            hilt->AI()->SetGUID(player->GetGUID(), ACTION_HILT_FORGED);
+    }
+};
 
-        if (GameObject* hilt = player->FindNearestGameObject(GO_HILT_OF_FROSTMOURNE, HiltSearchRange))
+// Where Razor Ice rises: rings around Arthas
+struct RazorIceRing
+{
+    float Distance;
+    uint8 Count;
+};
+
+static constexpr RazorIceRing RazorIceRings[] = { { 8.0f, 8 }, { 7.0f, 5 }, { 6.0f, 5 }, { 4.0f, 4 } };
+static constexpr float RazorIceScatter = 1.0f;
+
+// The dead that Dark Pact calls: when, who and where
+struct DarkPactWave
+{
+    Milliseconds Time;
+    uint32 Entry;
+    std::array<Position, 6> Spots;
+    uint8 Count;
+};
+
+static DarkPactWave const DarkPactWaves[] =
+{
+    { 13400ms, NPC_ICEFALLEN_GEIST, { { {
+        { 481.01f, -2523.32f, 1049.95f }, { 481.88f, -2525.56f, 1049.95f }, { 482.10f, -2521.39f, 1049.95f },
+        { 479.50f, -2520.40f, 1049.95f }, { 479.60f, -2526.60f, 1049.95f }, { 479.00f, -2523.50f, 1049.95f } } } }, 6 },
+    { 19400ms, NPC_MINDLESS_GHOUL,  { { { 488.27f, -2510.28f, 1049.95f } } }, 1 },
+    { 28000ms, NPC_ENRAGED_ZOMBIE,  { { { 484.34f, -2523.38f, 1049.95f } } }, 1 },
+    { 38900ms, NPC_ICEFALLEN_GEIST, { { {
+        { 491.50f, -2503.80f, 1049.95f }, { 493.00f, -2501.80f, 1049.95f }, { 494.60f, -2500.00f, 1049.95f },
+        { 496.60f, -2498.60f, 1049.95f }, { 495.80f, -2502.40f, 1049.95f }, { 493.80f, -2504.00f, 1049.95f } } } }, 6 },
+    { 49800ms, NPC_MINDLESS_GHOUL,  { { { 488.17f, -2537.98f, 1049.95f } } }, 1 },
+    { 56300ms, NPC_ICEFALLEN_GEIST, { { {
+        { 481.01f, -2523.32f, 1049.95f }, { 481.88f, -2525.56f, 1049.95f }, { 482.10f, -2521.39f, 1049.95f },
+        { 479.50f, -2520.40f, 1049.95f }, { 479.60f, -2526.60f, 1049.95f }, { 479.00f, -2523.50f, 1049.95f } } } }, 6 },
+    { 62300ms, NPC_ENRAGED_ZOMBIE,  { { { 484.34f, -2523.38f, 1049.95f } } }, 1 },
+};
+
+// 93963 Echo of Arthas Menethil, within the blades. Ner'zhul talks him into taking up the sword again until he notices the
+// death knight. At a quarter of his health he makes a Dark Pact: for a minute nothing harms him, and the dead who reach
+// him mend him. His death purges the blades (event 45607)
+struct npc_icc_scenario_echo_of_arthas : public ScriptedAI
+{
+    npc_icc_scenario_echo_of_arthas(Creature* creature) : ScriptedAI(creature), _summons(creature) { }
+
+    void JustAppeared() override
+    {
+        me->SetReactState(REACT_PASSIVE);
+        me->SetImmuneToPC(true);
+        me->SummonCreature(NPC_ECHO_OF_NERZHUL, NerzhulSpawn);
+
+        _scheduler.Schedule(3s, [this](TaskContext const& /*task*/)
         {
-            Position const spot = hilt->GetPosition();
-            QuaternionData const rotation = QuaternionData::fromEulerAnglesZYX(spot.GetOrientation(), 0.0f, 0.0f);
-            Map* map = hilt->GetMap();
-            if (GameObject* sequence = GameObject::CreateGameObject(GO_HILT_OF_FROSTMOURNE, map, spot, rotation, 255, GO_STATE_ACTIVE))
-            {
-                PhasingHandler::InheritPhaseShift(sequence, hilt);
-                sequence->SetRespawnTime(0);
-                sequence->SetSpawnedByDefault(false);
-                sequence->SetFlag(GO_FLAG_NOT_SELECTABLE);
-                map->AddToMap(sequence);
+            if (Creature* nerzhul = GetNerzhul())
+                nerzhul->AI()->Talk(SAY_NERZHUL_TAKE_UP_THE_BLADE);
+        });
+        _scheduler.Schedule(10300ms, [this](TaskContext const& /*task*/) { Talk(SAY_ARTHAS_ANY_CURSE); });
+        _scheduler.Schedule(20s, [this](TaskContext const& /*task*/)
+        {
+            if (Player* player = GetPlayer())
+                me->SetFacingToObject(player);
+            Talk(SAY_ARTHAS_INTRUDER);
+        });
+        _scheduler.Schedule(28300ms, [this](TaskContext const& /*task*/) { StepForward(); });
+    }
 
-                // On the hilt itself, so the blades hang there even if the death knight is gone by then
-                sequence->m_Events.AddEventAtOffset([sequence]
-                {
-                    sequence->SummonGameObject(GO_BLADES_OF_THE_FALLEN_PRINCE, *sequence, QuaternionData::fromEulerAnglesZYX(sequence->GetOrientation(), 0.0f, 0.0f), 0s);
-                    sequence->DespawnOrUnsummon();
-                }, HiltSequenceDuration);
-            }
-            hilt->DespawnOrUnsummon();
+    void JustSummoned(Creature* summon) override
+    {
+        _summons.Summon(summon);
+    }
+
+    void SummonedCreatureDespawn(Creature* summon) override
+    {
+        _summons.Despawn(summon);
+    }
+
+    // Nobody left to fight: the memory starts over for whoever comes back (instance script)
+    void EnterEvadeMode(EvadeReason /*why*/) override
+    {
+        _scheduler.CancelAll();
+        _summons.DespawnAll();
+        me->DespawnOrUnsummon();
+    }
+
+    void DamageTaken(Unit* /*attacker*/, uint32& damage, DamageEffectType /*damageType*/, SpellInfo const* /*spellInfo*/) override
+    {
+        if (_pact != PactState::NotYet)
+            return;
+
+        if (me->HealthBelowPctDamaged(25, damage))
+        {
+            _pact = PactState::Due;
+            if (damage >= me->GetHealth())
+                damage = me->GetHealth() - 1;
         }
-
-        player->m_Events.AddEventAtOffset([player]
-        {
-            if (!IsInTheScenarioOnStep(player, SCENARIO_STEP_THE_PURGE))
-                return;
-
-            // The teleport waits for the lines (conversation_icc_scenario_spirits_remain)
-            if (!Conversation::CreateConversation(CONVERSATION_SPIRITS_REMAIN, player, *player, player->GetGUID()))
-                player->NearTeleportTo(InsideFrostmourne);
-        }, HiltSequenceDuration);
     }
-};
 
-// 14800008 - "It is done. From the shards of Frostmourne the twin blades are born!..." / "...Enter into the spiritual realm
-// within and purge them of all that resist your domination!": at its end the death knight is drawn inside the blades
-class conversation_icc_scenario_spirits_remain : public ConversationAI
-{
-public:
-    using ConversationAI::ConversationAI;
-
-    // OnRemove runs inside RemoveFromWorld (also on a logout or a map unload), so the teleport goes on the player's events
-    void OnRemove() override
+    void JustDied(Unit* /*killer*/) override
     {
-        if (Player* player = ObjectAccessor::GetPlayer(*conversation, conversation->GetPrivateObjectOwner()))
-            player->m_Events.AddEventAtOffset([player]
-            {
-                if (IsInTheScenarioOnStep(player, SCENARIO_STEP_THE_PURGE))
-                    player->NearTeleportTo(InsideFrostmourne);
-            }, 0ms);
-    }
-};
+        Talk(SAY_ARTHAS_DEATH);
+        _summons.DespawnEntry(NPC_RAZOR_ICE);
 
-enum PurgeEvents
-{
-    EVENT_NERZHUL_FROSTBOLT = 1,
-    EVENT_NERZHUL_ICY_BLAST
-};
-
-// 95941 Arthas, within the blades: the soul the death knight purges. A plain melee fight; his death ends The Purge (event
-// 45607), his body stays, and the death knight is carried back to the throne (186389)
-struct npc_icc_scenario_purge_arthas : public ScriptedAI
-{
-    using ScriptedAI::ScriptedAI;
-
-    void JustDied(Unit* killer) override
-    {
-        Player* player = killer ? killer->GetCharmerOrOwnerPlayerOrPlayerItself() : nullptr;
-        if (!player || !IsInTheScenarioOnStep(player, SCENARIO_STEP_THE_PURGE))
-            return;
-
-        GameEvents::Trigger(GAME_EVENT_THE_PURGE, player, me);
-
-        player->m_Events.AddEventAtOffset([player]
+        me->m_Events.AddEventAtOffset([this]
         {
-            if (!IsInTheScenarioOnStep(player, SCENARIO_STEP_THE_HUNGERING_COLD))
-                return;
-
-            player->CastSpell(player, SPELL_BLADES_OF_THE_FALLEN_PRINCE, CastSpellExtraArgsInit{ .TriggerFlags = TRIGGERED_FULL_MASK });
-
-            // A death knight who already holds the blades (taken on an earlier run) has nothing to loot: once back on the
-            // throne, Blade Credit counts them
-            player->m_Events.AddEventAtOffset([player]
+            Player* player = GetPlayer();
+            if (!player || !IsInTheScenarioOnStep(player, SCENARIO_STEP_THE_PURGE))
             {
-                if (player->HasItemCount(ITEM_BLADES_OF_THE_FALLEN_PRINCE)
-                    && IsInTheScenarioOnStep(player, SCENARIO_STEP_THE_HUNGERING_COLD))
-                    player->CastSpell(player, SPELL_BLADE_CREDIT, CastSpellExtraArgsInit{ .TriggerFlags = TRIGGERED_FULL_MASK });
-            }, HeldBladesCreditDelay);
-        }, PurgeReturnDelay);
+                EnterEvadeMode(EvadeReason::Other);
+                return;
+            }
+
+            GameEvents::Trigger(GAME_EVENT_THE_PURGE, player, me);
+            if (Creature* nerzhul = GetNerzhul())
+                nerzhul->AI()->DoAction(ACTION_NERZHUL_CURSES);
+        }, 3900ms);
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        if (_pact == PactState::Due)
+            MakeDarkPact();
+
+        _scheduler.Update(diff);
+        UpdateVictim();
+    }
+
+private:
+    enum class PactState { NotYet, Due, Made };
+
+    Player* GetPlayer() const
+    {
+        return me->SelectNearestPlayer(PurgeSearchRange);
+    }
+
+    Creature* GetNerzhul() const
+    {
+        return me->FindNearestCreature(NPC_ECHO_OF_NERZHUL, PurgeSearchRange);
+    }
+
+    void StepForward()
+    {
+        Talk(SAY_ARTHAS_NOTHING_WILL_STAND);
+        me->SetImmuneToPC(false);
+        me->SetWalk(false);
+        me->GetMotionMaster()->MovePoint(0, ArthasWalkOut);
+
+        _scheduler.Schedule(2800ms, [this](TaskContext const& /*task*/) { Engage(); });
+        _scheduler.Schedule(3600ms, [this](TaskContext const& /*task*/)
+        {
+            if (Creature* nerzhul = GetNerzhul())
+                nerzhul->AI()->DoAction(ACTION_NERZHUL_JOINS);
+        });
+        _scheduler.Schedule(5800ms, [this](TaskContext const& /*task*/) { DoCastVictim(SPELL_SHADOW_STRIKE_FIRST); });
+        ScheduleRazorIce(15500ms);
+    }
+
+    void Engage()
+    {
+        me->SetReactState(REACT_AGGRESSIVE);
+        if (Player* player = GetPlayer(); player && player->IsAlive())
+            AttackStart(player);
+        if (!me->IsEngaged())
+            EnterEvadeMode(EvadeReason::NoHostiles);
+    }
+
+    void ScheduleRazorIce(Milliseconds first)
+    {
+        _razorIces = 0;
+        _scheduler.Schedule(first, [this](TaskContext task)
+        {
+            if (_razorIces++ % 3 == 0)
+                Talk(SAY_ARTHAS_ICY_CHILL);
+
+            me->InterruptNonMeleeSpells(true);
+            DoCastVictim(SPELL_RAZOR_ICE, true);
+            for (RazorIceRing const& ring : RazorIceRings)
+                for (uint8 i = 0; i < ring.Count; ++i)
+                {
+                    float const angle = 2 * float(M_PI) * i / ring.Count;
+                    float const distance = ring.Distance + frand(-RazorIceScatter, RazorIceScatter);
+                    Position const spot(me->GetPositionX() + distance * std::cos(angle), me->GetPositionY() + distance * std::sin(angle),
+                        ArthasDarkPact.GetPositionZ());
+                    me->SummonCreature(NPC_RAZOR_ICE, spot, TEMPSUMMON_TIMED_DESPAWN, 30s);
+                }
+
+            DoCastVictim(SPELL_SHADOW_STRIKE);
+            task.Repeat(20600ms);
+        });
+    }
+
+    void MakeDarkPact()
+    {
+        _pact = PactState::Made;
+        _scheduler.CancelAll();
+        me->InterruptNonMeleeSpells(true);
+        DoCastSelf(SPELL_CANCEL_CHANNELING, true);
+        DoCastSelf(SPELL_DIVINE_SHIELD, true);
+        Talk(SAY_ARTHAS_THE_DARKNESS);
+        me->AttackStop();
+        me->SetReactState(REACT_PASSIVE);
+        me->GetMotionMaster()->Clear();
+        me->GetMotionMaster()->MovePoint(0, ArthasDarkPact);
+        if (Creature* nerzhul = GetNerzhul())
+            nerzhul->AI()->DoAction(ACTION_NERZHUL_WITHDRAWS);
+
+        _scheduler.Schedule(2500ms, [this](TaskContext const& /*task*/)
+        {
+            Talk(SAY_ARTHAS_ROAR);
+            DoCastSelf(SPELL_DARK_PACT);
+        });
+        for (DarkPactWave const& wave : DarkPactWaves)
+            _scheduler.Schedule(wave.Time, [this, &wave](TaskContext const& /*task*/)
+            {
+                for (uint8 i = 0; i < wave.Count; ++i)
+                    me->SummonCreature(wave.Entry, wave.Spots[i]);
+            });
+        _scheduler.Schedule(68s, [this](TaskContext const& /*task*/) { EndDarkPact(); });
+    }
+
+    void EndDarkPact()
+    {
+        _summons.DoAction(ACTION_THE_DEAD_FALL, [](ObjectGuid const& guid)
+        {
+            return guid.GetEntry() == NPC_ICEFALLEN_GEIST || guid.GetEntry() == NPC_ENRAGED_ZOMBIE || guid.GetEntry() == NPC_MINDLESS_GHOUL;
+        });
+        me->InterruptNonMeleeSpells(true);
+        me->RemoveAurasDueToSpell(SPELL_DARK_PACT);
+        me->RemoveAurasDueToSpell(SPELL_DIVINE_SHIELD);
+        ScheduleRazorIce(17s);
+        Engage();
+    }
+
+    SummonList _summons;
+    TaskScheduler _scheduler;
+    PactState _pact = PactState::NotYet;
+    uint32 _razorIces = 0;
+};
+
+// 94982 Echo of Ner'zhul: never to be reached himself. Every 14.6 s he steps through the void to another spot and lets a
+// barrage loose from there, until Arthas makes his pact
+struct npc_icc_scenario_echo_of_nerzhul : public ScriptedAI
+{
+    npc_icc_scenario_echo_of_nerzhul(Creature* creature) : ScriptedAI(creature)
+    {
+        me->SetReactState(REACT_PASSIVE);
+        me->SetImmuneToPC(true);
+    }
+
+    void EnterEvadeMode(EvadeReason /*why*/) override { }
+
+    void DoAction(int32 action) override
+    {
+        switch (action)
+        {
+            case ACTION_NERZHUL_JOINS:
+                Talk(SAY_NERZHUL_HOW_DARE_YOU);
+                DoCastSelf(SPELL_EMPOWER_FROSTMOURNE, true);
+                _scheduler.Schedule(0ms, [this](TaskContext task)
+                {
+                    // Not DoCast: his channel over Frostmourne would hold it back
+                    me->CastSpell(me, SPELL_VOIDSTEP);
+                    // A 4 s cast, then 8 s of it
+                    task.Schedule(2400ms, [this](TaskContext const& /*task*/)
+                    {
+                        if (Player* player = me->SelectNearestPlayer(PurgeSearchRange))
+                            me->SetFacingToObject(player);
+                        me->CastSpell(me, SPELL_VOID_BARRAGE);
+                    });
+                    task.Repeat(14600ms);
+                });
+                break;
+            case ACTION_NERZHUL_WITHDRAWS:
+                _scheduler.CancelAll();
+                me->InterruptNonMeleeSpells(true);
+                me->RemoveAurasDueToSpell(SPELL_VOID_BARRAGE);
+                _scheduler.Schedule(4900ms, [this](TaskContext const& /*task*/) { me->GetMotionMaster()->MovePoint(0, NerzhulDarkPact); });
+                _scheduler.Schedule(12s, [this](TaskContext const& /*task*/)
+                {
+                    Talk(SAY_NERZHUL_LET_THE_DARKNESS);
+                    DoCastSelf(SPELL_EMPOWER_FROSTMOURNE, true);
+                });
+                _scheduler.Schedule(16s, [this](TaskContext const& /*task*/) { Talk(EMOTE_NERZHUL_CULL_THE_SCOURGE); });
+                break;
+            case ACTION_NERZHUL_CURSES:
+                _scheduler.CancelAll();
+                me->InterruptNonMeleeSpells(true);
+                Talk(SAY_NERZHUL_CURSE_YOU);
+                break;
+            default:
+                break;
+        }
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        _scheduler.Update(diff);
+    }
+
+private:
+    TaskScheduler _scheduler;
+};
+
+// 200693, 200695 - Void Barrage (area trigger 5664): a bolt that flies 70 yards and throws back whoever it meets
+struct areatrigger_icc_scenario_void_barrage : AreaTriggerAI
+{
+    using AreaTriggerAI::AreaTriggerAI;
+
+    void OnUnitEnter(Unit* unit) override
+    {
+        if (Unit* caster = at->GetCaster())
+            if (unit->IsPlayer() && unit->IsAlive())
+                caster->CastSpell(unit->GetPosition(), SPELL_VOID_BARRAGE_HIT, true);
     }
 };
 
-// 95946 Ner'zhul, within the blades: out of reach (not selectable, takes no damage), he lashes out at whoever fights Arthas
-struct npc_icc_scenario_purge_nerzhul : public ScriptedAI
+// 95622 Razor Ice: a spike that waits for a foot
+struct npc_icc_scenario_razor_ice : public ScriptedAI
 {
     using ScriptedAI::ScriptedAI;
 
     void JustAppeared() override
     {
         me->SetReactState(REACT_PASSIVE);
-        me->SetUnitFlag(UNIT_FLAG_UNINTERACTIBLE);
-        me->SetControlled(true, UNIT_STATE_ROOT);
+        DoCastSelf(SPELL_RAZOR_ICE_TRAP, true);
     }
 
-    void DamageTaken(Unit* /*attacker*/, uint32& damage, DamageEffectType /*damageType*/, SpellInfo const* /*spellInfo*/) override
-    {
-        damage = 0;
-    }
-
-    void EnterEvadeMode(EvadeReason /*why*/) override { }
-
-    void UpdateAI(uint32 diff) override
-    {
-        Creature* arthas = me->FindNearestCreature(NPC_ARTHAS, PurgeSearchRange);
-        Unit* target = arthas && arthas->IsInCombat() ? arthas->GetVictim() : nullptr;
-        if (!target)
-        {
-            if (_fighting)
-            {
-                _fighting = false;
-                _events.Reset();
-                me->CombatStop(true);
-            }
-            return;
-        }
-
-        if (!_fighting)
-        {
-            _fighting = true;
-            _events.ScheduleEvent(EVENT_NERZHUL_FROSTBOLT, 4s);
-            _events.ScheduleEvent(EVENT_NERZHUL_ICY_BLAST, 10s);
-        }
-
-        _events.Update(diff);
-        if (me->HasUnitState(UNIT_STATE_CASTING))
-            return;
-
-        while (uint32 eventId = _events.ExecuteEvent())
-        {
-            switch (eventId)
-            {
-                case EVENT_NERZHUL_FROSTBOLT:
-                    me->SetFacingToObject(target);
-                    DoCast(target, SPELL_NERZHUL_FROSTBOLT);
-                    _events.Repeat(8s);
-                    break;
-                case EVENT_NERZHUL_ICY_BLAST:
-                    DoCast(target, SPELL_NERZHUL_ICY_BLAST);
-                    _events.Repeat(15s);
-                    break;
-                default:
-                    break;
-            }
-        }
-    }
-
-private:
-    EventMap _events;
-    bool _fighting = false;
+    void UpdateAI(uint32 /*diff*/) override { }
 };
 
-// 247386 Blades of the Fallen Prince, hanging on the Frozen Throne after The Purge. Opening them plays "Looting the Blades";
-// once the blades (128292, their only loot) are taken, Blade Credit counts the objective and step 2224 and plays the Lich
-// King's "You have done well". The core has no hook for an item looted from a chest, and the loot release names no looter,
-// so the opener is remembered. They hang there from the reforging on, but can be taken only on The Hungering Cold
-struct go_icc_scenario_blades_of_the_fallen_prince : public GameObjectAI
-{
-    using GameObjectAI::GameObjectAI;
-
-    void UpdateAI(uint32 /*diff*/) override
-    {
-        bool const takeable = IsOnStep(me->GetMap(), SCENARIO_STEP_THE_HUNGERING_COLD);
-        if (takeable == !me->HasFlag(GO_FLAG_NOT_SELECTABLE))
-            return;
-
-        if (takeable)
-            me->RemoveFlag(GO_FLAG_NOT_SELECTABLE);
-        else
-            me->SetFlag(GO_FLAG_NOT_SELECTABLE);
-    }
-
-    void OnLootStateChanged(uint32 state, Unit* unit) override
-    {
-        if (state == GO_ACTIVATED)
-        {
-            Player* player = unit ? unit->ToPlayer() : nullptr;
-            if (!player || !IsInTheScenarioOnStep(player, SCENARIO_STEP_THE_HUNGERING_COLD) || _opener == player->GetGUID())
-                return;
-
-            _opener = player->GetGUID();
-            player->GetSceneMgr().PlayScene(SCENE_LOOTING_THE_BLADES);
-        }
-        else if (state == GO_JUST_DEACTIVATED)
-        {
-            Player* player = ObjectAccessor::GetPlayer(*me, _opener);
-            if (player && player->HasItemCount(ITEM_BLADES_OF_THE_FALLEN_PRINCE)
-                && IsInTheScenarioOnStep(player, SCENARIO_STEP_THE_HUNGERING_COLD))
-                player->CastSpell(player, SPELL_BLADE_CREDIT, CastSpellExtraArgsInit{ .TriggerFlags = TRIGGERED_FULL_MASK });
-        }
-    }
-
-private:
-    ObjectGuid _opener;
-};
-
-// The Lich King's seat at the top of the Frozen Throne: "Ascend to my throne and receive your charge." A death knight who
-// reaches it once the blades are taken receives his blessing
-struct at_icc_scenario_frozen_throne_seat : AreaTriggerAI
+// 189487 - Razor Ice (area trigger 4589)
+struct areatrigger_icc_scenario_razor_ice : AreaTriggerAI
 {
     using AreaTriggerAI::AreaTriggerAI;
 
     void OnUnitEnter(Unit* unit) override
     {
-        Player* player = unit->ToPlayer();
-        if (!player || !IsInTheScenarioOnStep(player, SCENARIO_STEP_DEATHS_MARCH) || _blessed.contains(player->GetGUID()))
+        Unit* caster = at->GetCaster();
+        if (!caster || !unit->IsPlayer() || !unit->IsAlive())
             return;
 
-        _blessed.insert(player->GetGUID());
-        Conversation::CreateConversation(CONVERSATION_THE_LICH_KINGS_BLESSING, player, *player, player->GetGUID());
+        caster->CastSpell(unit, SPELL_RAZOR_ICE_HIT, true);
+        if (Creature* spike = caster->ToCreature())
+            spike->DespawnOrUnsummon(500ms);
+    }
+};
+
+// 95321 Icefallen Geist, 95323 Enraged Zombie, 95324 Mindless Ghoul: they walk to Arthas and pay for his pact. They do not
+// fight back
+struct npc_icc_scenario_dark_pact_dead : public ScriptedAI
+{
+    using ScriptedAI::ScriptedAI;
+
+    void JustAppeared() override
+    {
+        me->SetReactState(REACT_PASSIVE);
+        DoCastSelf(SPELL_DEAD_SPAWN, true);
+        _scheduler.Schedule(2400ms, [this](TaskContext const& /*task*/)
+        {
+            me->SetWalk(true);
+            me->GetMotionMaster()->MovePoint(POINT_ARTHAS, ArthasDarkPact);
+            _scheduler.Schedule(500ms, [this](TaskContext task)
+            {
+                if (me->FindNearestCreature(NPC_ECHO_OF_ARTHAS, 3.0f))
+                    Merge();
+                else
+                    task.Repeat();
+            });
+        });
+    }
+
+    void EnterEvadeMode(EvadeReason /*why*/) override { }
+
+    void DoAction(int32 action) override
+    {
+        if (action == ACTION_THE_DEAD_FALL && me->IsAlive() && !_merged)
+            DoCastSelf(SPELL_SHADOWY_SUICIDE, true);
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        _scheduler.Update(diff);
     }
 
 private:
-    GuidUnorderedSet _blessed;
-};
+    static constexpr uint32 POINT_ARTHAS = 1;
 
-// 14800010 - "Where the weak showed mercy, you did not hesitate to strike..." / "I now mark you with my sigil...": the
-// blessing counts Death's March; then the Lich King gives his orders and the Acherus Waygate rises on the platform
-class conversation_icc_scenario_the_lich_kings_blessing : public ConversationAI
-{
-public:
-    using ConversationAI::ConversationAI;
-
-    void OnRemove() override
+    void Merge()
     {
-        if (Player* player = ObjectAccessor::GetPlayer(*conversation, conversation->GetPrivateObjectOwner()))
-            player->m_Events.AddEventAtOffset([player]
-            {
-                if (!IsInTheScenarioOnStep(player, SCENARIO_STEP_DEATHS_MARCH))
-                    return;
-
-                GameEvents::Trigger(GAME_EVENT_DEATHS_MARCH, player, nullptr);
-                Conversation::CreateConversation(CONVERSATION_YOUR_ORDERS, player, *player, player->GetGUID());
-                player->SummonGameObject(GO_ACHERUS_WAYGATE, AcherusWaygateSpot,
-                    QuaternionData::fromEulerAnglesZYX(AcherusWaygateSpot.GetOrientation(), 0.0f, 0.0f), 0s);
-            }, 0ms);
+        _merged = true;
+        uint32 const spellId = me->GetEntry() == NPC_ENRAGED_ZOMBIE ? SPELL_MERGE_ZOMBIE
+            : me->GetEntry() == NPC_MINDLESS_GHOUL ? SPELL_MERGE_GHOUL : SPELL_MERGE_GEIST;
+        DoCastSelf(spellId, true);
+        me->CombatStop();
+        me->SetUninteractible(true);
+        me->DespawnOrUnsummon(2s);
     }
+
+    bool _merged = false;
+    TaskScheduler _scheduler;
 };
-
-// Once the waygate has set the death knight down in Acherus, the Lich King names them to the Ebon Blade as his enforcer
-// (line 1794, or 1795 for a woman; no data plays it, so a talking head of ours). Checked each second until the
-// player is in the world on the Broken Isles, for as long as a loading screen may take
-static void SayDeathKnightsOfAcherus(Player* player, uint8 checksLeft)
-{
-    player->m_Events.AddEventAtOffset([player, checksLeft]
-    {
-        if (!player->IsInWorld() || player->IsBeingTeleported() || player->GetMapId() != MapBrokenIsles)
-        {
-            if (checksLeft > 1)
-                SayDeathKnightsOfAcherus(player, checksLeft - 1);
-            return;
-        }
-
-        if (player->GetQuestStatus(QUEST_THE_CALL_OF_ICECROWN) != QUEST_STATUS_COMPLETE)
-            return;
-
-        Conversation::CreateConversation(player->GetNativeGender() == GENDER_FEMALE ? CONVERSATION_DEATH_KNIGHTS_OF_ACHERUS_F
-            : CONVERSATION_DEATH_KNIGHTS_OF_ACHERUS, player, *player, player->GetGUID());
-    }, AcherusLandingCheck);
-}
 
 // 186039 - Icecrown Waygate (the Acherus Waygate's spell): leaving the Frozen Throne by it ends the scenario. The event goes
 // before the teleport (191275) takes the player off the map
@@ -1058,13 +1884,8 @@ class spell_icc_scenario_icecrown_waygate : public SpellScript
     void HandleBeforeCast()
     {
         if (Player* player = GetCaster()->ToPlayer())
-        {
             if (IsInTheScenarioOnStep(player, SCENARIO_STEP_YOU_HAVE_YOUR_ORDERS))
-            {
                 GameEvents::Trigger(GAME_EVENT_YOU_HAVE_YOUR_ORDERS, player, nullptr);
-                SayDeathKnightsOfAcherus(player, AcherusLandingChecks);
-            }
-        }
     }
 
     void Register() override
@@ -1072,7 +1893,6 @@ class spell_icc_scenario_icecrown_waygate : public SpellScript
         BeforeCast += SpellCastFn(spell_icc_scenario_icecrown_waygate::HandleBeforeCast);
     }
 };
-
 
 // The landing beside the citadel: a death knight who stands here at the start pings Mograine. An areatrigger needs the
 // player in the world, so a login or a teleport under the loading screen does not start him unseen. On the first arrival
@@ -1111,21 +1931,30 @@ void AddSC_instance_icecrown_citadel_scenario()
 {
     new instance_icecrown_citadel_scenario();
     RegisterCreatureAI(npc_icc_scenario_darion_mograine);
-    RegisterCreatureAI(npc_icc_scenario_fragment_soul);
-    RegisterCreatureAI(npc_icc_scenario_stoneskin_gatekeeper);
-    RegisterCreatureAI(npc_icc_scenario_spire_trash);
+    RegisterCreatureAI(npc_icc_scenario_airborne);
+    RegisterAreaTriggerAI(at_icc_scenario_landing);
+    RegisterAreaTriggerAI(at_icc_scenario_dagnar_and_minerva);
     RegisterAreaTriggerAI(at_icc_scenario_scourge_transporter);
     RegisterAreaTriggerAI(at_icc_scenario_door_to_deathbringers_rise);
-    RegisterAreaTriggerAI(at_icc_scenario_landing);
+    RegisterSpellScript(spell_icc_scenario_mograine_ping);
+    RegisterCreatureAI(npc_icc_scenario_freezing_blast);
+    RegisterAreaTriggerAI(areatrigger_icc_scenario_freezing_blast);
+    RegisterAreaTriggerAI(areatrigger_icc_scenario_freezing_winds);
+    RegisterSpellScript(spell_icc_scenario_freezing_winds_channel);
+    RegisterSpellScript(spell_icc_scenario_freezing_winds_push);
+    RegisterCreatureAI(npc_icc_scenario_fragment_soul);
+    RegisterAreaTriggerAI(areatrigger_icc_scenario_consecration);
+    RegisterCreatureAI(npc_icc_scenario_spire_trash);
+    RegisterCreatureAI(npc_icc_scenario_stoneskin_gatekeeper);
     RegisterAreaTriggerAI(at_icc_scenario_gargoyle_gate);
     RegisterAreaTriggerAI(at_icc_scenario_spire_teleporter);
+    RegisterGameObjectAI(go_icc_scenario_hilt_of_frostmourne);
     new event_icc_scenario_fragments_forged();
-    RegisterConversationAI(conversation_icc_scenario_spirits_remain);
-    RegisterCreatureAI(npc_icc_scenario_purge_arthas);
-    RegisterCreatureAI(npc_icc_scenario_purge_nerzhul);
-    RegisterGameObjectAI(go_icc_scenario_blades_of_the_fallen_prince);
-    RegisterAreaTriggerAI(at_icc_scenario_frozen_throne_seat);
-    RegisterConversationAI(conversation_icc_scenario_the_lich_kings_blessing);
+    RegisterCreatureAI(npc_icc_scenario_echo_of_arthas);
+    RegisterCreatureAI(npc_icc_scenario_echo_of_nerzhul);
+    RegisterAreaTriggerAI(areatrigger_icc_scenario_void_barrage);
+    RegisterCreatureAI(npc_icc_scenario_razor_ice);
+    RegisterAreaTriggerAI(areatrigger_icc_scenario_razor_ice);
+    RegisterCreatureAI(npc_icc_scenario_dark_pact_dead);
     RegisterSpellScript(spell_icc_scenario_icecrown_waygate);
-    RegisterSpellScript(spell_icc_scenario_mograine_ping);
 }
