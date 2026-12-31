@@ -1104,14 +1104,55 @@ private:
 // 207644 - Blink. The place he appears at a second later is chosen in his script
 class spell_kathranatir_blink : public SpellScript
 {
-    void HandleLaunch(SpellEffIndex effIndex)
+    void HandleMissile(SpellEffIndex effIndex)
     {
         PreventHitDefaultEffect(effIndex);
     }
 
+    // The aura that hides him goes on when he arrives (207645)
+    void HandleAuraTarget(WorldObject*& target)
+    {
+        target = nullptr;
+    }
+
     void Register() override
     {
-        OnEffectLaunch += SpellEffectFn(spell_kathranatir_blink::HandleLaunch, EFFECT_0, SPELL_EFFECT_TRIGGER_MISSILE);
+        OnEffectHit += SpellEffectFn(spell_kathranatir_blink::HandleMissile, EFFECT_0, SPELL_EFFECT_TRIGGER_MISSILE);
+        OnObjectTargetSelect += SpellObjectTargetSelectFn(spell_kathranatir_blink::HandleAuraTarget, EFFECT_1, TARGET_UNIT_CASTER);
+    }
+};
+
+// 207645 - Blink: he arrives, out of sight for a moment. The spell itself ends 207644, so it goes on after that
+class spell_kathranatir_blink_teleport : public SpellScript
+{
+    void HandleAfterHit()
+    {
+        Unit* caster = GetCaster();
+        if (Aura* aura = caster->AddAura(SPELL_BLINK, caster))
+        {
+            aura->SetMaxDuration(100);
+            aura->SetDuration(100);
+        }
+    }
+
+    void Register() override
+    {
+        AfterHit += SpellHitFn(spell_kathranatir_blink_teleport::HandleAfterHit);
+    }
+};
+
+// 203363 - Mark of the Guardian: the orb shows above the Forge only, not on the mage as well
+class spell_mark_of_the_guardian_lift : public AuraScript
+{
+    // The mage alone gets this effect
+    void HandleApply(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/)
+    {
+        GetAura()->SetSpellVisual({});
+    }
+
+    void Register() override
+    {
+        AfterEffectApply += AuraEffectApplyFn(spell_mark_of_the_guardian_lift::HandleApply, EFFECT_1, SPELL_AURA_MOD_PACIFY_SILENCE, AURA_EFFECT_HANDLE_REAL);
     }
 };
 
@@ -1196,6 +1237,8 @@ void AddSC_instance_forge_of_the_guardian()
     RegisterCreatureAI(npc_meryl_hall_of_the_guardian);
     new condition_meryl_at_the_violet_hold();
     RegisterSpellScript(spell_kathranatir_blink);
+    RegisterSpellScript(spell_kathranatir_blink_teleport);
+    RegisterSpellScript(spell_mark_of_the_guardian_lift);
     RegisterSpellScript(spell_violet_hold_void_blast);
     RegisterSpellScript(spell_reverse_cast_ride_seat_1);
     RegisterSpellScript(spell_mage_transport_the_forge);
