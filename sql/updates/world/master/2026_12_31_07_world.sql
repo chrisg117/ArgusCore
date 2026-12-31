@@ -1,6 +1,6 @@
 -- Dalaran (Broken Isles): its vendors sell, its trainers teach, its people carry their weapons and have their level
 -- Rows from upstream ArgusCore (99f38fde, 34423b39, b7272eed, ae6d2cd2), which took them from the AshamaneCore world database (ADB_world_735.02, GPL 2.0).
--- 2026-12-31: only for NPCs that had none here. Levels are from retail sniffs (12.1.7.71586), whose city is at the level cap
+-- 2026-12-31: only for NPCs that had none here. Levels are not from retail: who stands at the city's level there and stood too low here is set to 110, Legion's cap
 DELETE FROM `npc_vendor` WHERE `entry` IN (92185, 92457, 92460, 93521, 93524, 93527, 93528, 93530, 93532, 93537, 93538, 93544, 95844, 96479, 96483, 96484, 96778, 96779, 96782, 96784, 96785, 96790, 96796, 96801, 96802, 96803, 96804, 96805, 96806, 96809, 96812, 96969, 96976, 96977, 96978, 96979, 96987, 97003, 97009, 97011, 97012, 97331, 97332, 97339, 98723, 98724, 98725, 99867, 101097, 106655, 106930, 107109, 107326, 108468, 112007, 112720, 115264, 115287, 119272, 119484, 119486);
 INSERT INTO `npc_vendor` (`entry`, `slot`, `item`, `maxcount`, `incrtime`, `ExtendedCost`, `type`, `BonusListIDs`, `PlayerConditionID`, `IgnoreFiltering`, `VerifiedBuild`) VALUES
 (92185,0,44128,0,0,2724,1,NULL,0,0,0),
