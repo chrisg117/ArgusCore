@@ -16,7 +16,11 @@
  */
 
 #include "ScriptMgr.h"
+#include "AreaTrigger.h"
+#include "AreaTriggerAI.h"
 #include "ClassHall.h"
+#include "Containers.h"
+#include "Conversation.h"
 #include "DB2Stores.h"
 #include "GameObject.h"
 #include "GameObjectAI.h"
@@ -25,8 +29,10 @@
 #include "Log.h"
 #include "MotionMaster.h"
 #include "ObjectAccessor.h"
+#include "ObjectMgr.h"
 #include "Player.h"
 #include "ScriptedCreature.h"
+#include "ScriptedGossip.h"
 #include "PlayerChoice.h"
 #include "QuestDef.h"
 #include "SpellAuras.h"
@@ -393,31 +399,39 @@ enum AcherusHallOpeningData
     QUEST_KEEPING_YOUR_EDGE                 = 39757,
     QUEST_ADVANCED_RUNECARVING              = 39761,
 
-    NPC_TELEPORTER_BUNNY                    = 104848 // Keeping Your Edge: "Take the teleporter to the second level of Acherus"
+    NPC_TELEPORTER_BUNNY                    = 104848, // Keeping Your Edge: "Take the teleporter to the second level of Acherus"
+
+    SPELL_TELEPORT_TO_BOTTOM                = 185453,
+    SPELL_TELEPORT_TO_MIDDLE                = 185454
 };
 
-// The two ends of the hall's teleporter: the deck end at 39757's objective POI, the upper end above it (the user's ping)
-static Position const AcherusTeleporterDeck = { -1464.00f, 1124.00f, 270.50f, 0.0f };
-static Position const AcherusTeleporterUpper = { -1460.06f, 1130.99f, 314.70f, 0.0f };
-static constexpr float AcherusTeleporterSplitZ = 285.0f; // between the deck end and the upper end
-
-// 1220002 - Acherus Teleporter (fork data: the data has no Legion teleporter object for Acherus)
-// One object at each end; a click sends the death knight to the other end. Going up credits Keeping Your Edge
-struct go_acherus_hall_teleporter : GameObjectAI
+// Acherus' teleporters work by stepping on them. Up: the light on the hall's deck. Going up credits Keeping Your Edge
+struct at_acherus_hall_teleporter_up : AreaTriggerAI
 {
-    go_acherus_hall_teleporter(GameObject* go) : GameObjectAI(go) { }
+    using AreaTriggerAI::AreaTriggerAI;
 
-    bool OnGossipHello(Player* player) override
+    void OnUnitEnter(Unit* unit) override
     {
-        bool const goingUp = me->GetPositionZ() < AcherusTeleporterSplitZ;
-        Position const& destination = goingUp ? AcherusTeleporterUpper : AcherusTeleporterDeck;
-        player->NearTeleportTo(destination.GetPositionX(), destination.GetPositionY(), destination.GetPositionZ(),
-            player->GetOrientation());
+        Player* player = unit->ToPlayer();
+        if (!player || !player->IsAlive())
+            return;
 
-        if (goingUp && player->GetQuestStatus(QUEST_KEEPING_YOUR_EDGE) == QUEST_STATUS_INCOMPLETE)
+        player->CastSpell(player, SPELL_TELEPORT_TO_MIDDLE, true);
+        if (player->GetQuestStatus(QUEST_KEEPING_YOUR_EDGE) == QUEST_STATUS_INCOMPLETE)
             player->KilledMonsterCredit(NPC_TELEPORTER_BUNNY);
+    }
+};
 
-        return true;
+// Down: the light on the upper floor
+struct at_acherus_hall_teleporter_down : AreaTriggerAI
+{
+    using AreaTriggerAI::AreaTriggerAI;
+
+    void OnUnitEnter(Unit* unit) override
+    {
+        Player* player = unit->ToPlayer();
+        if (player && player->IsAlive())
+            player->CastSpell(player, SPELL_TELEPORT_TO_BOTTOM, true);
     }
 };
 
@@ -451,19 +465,418 @@ struct go_acherus_soul_forge : GameObjectAI
     }
 };
 
-// The Command Map (102589) over the hall's mission table. The template's scale (8, set for the priest's hall) lets
-// its model's sheen show through the green mist in Acherus; at 2 it stays inside the table and can still be clicked.
-// The adventure map opens from the npcflag, not from this AI
-static constexpr float AcherusCommandMapScale = 2.0f;
-
-struct npc_acherus_command_map : ScriptedAI
+// Life in Acherus, after a retail recording: who talks, trains, salutes, works and duels
+enum AcherusHallLife
 {
-    npc_acherus_command_map(Creature* creature) : ScriptedAI(creature) { }
+    NPC_KNIGHT_OF_THE_EBON_BLADE            = 93471,
+    NPC_ERICUS_DEATHBRINGER                 = 113916,
+    NPC_JANITOR_EDWARDS                     = 93571,
+    NPC_MARKSOPP_THE_TIRELESS               = 113870,
+    NPC_CORVUS_THE_FORGEMASTER              = 97072,
+    NPC_TANJIN                              = 112881,
+    NPC_MINERVA_RAVENSORROW_HALL            = 95900,
+    NPC_TRAG_HIGHMOUNTAIN_HALL              = 93569,
+
+    SPELL_CARRY_RAG                         = 185132,
+    SPELL_BREW_POTIONS                      = 130435,
+    SPELL_QUENCH                            = 224730,
+    SPELL_DUEL_VICTORY_ACHERUS              = 52994,
+
+    GO_DUEL_FLAG                            = 194306,
+
+    FACTION_ACHERUS_DUEL                    = 2502,
+
+    SAY_DEATHLORD_APPROACHES                = 0,    // Knight of the Ebon Blade
+    SAY_AT_THE_FORGE                        = 0,    // Corvus
+    WHISPER_DUEL_COUNTDOWN                  = 0,    // four lines, 0 to 3
+
+    ACTION_SALUTE                           = 1,
+
+    CONVERSATION_THE_FOUR_HORSEMEN          = 3194
+};
+
+// 39799 - Our Next Move: handed in, the Lich King speaks of the Four Horsemen
+class quest_our_next_move_death_knight : public QuestScript
+{
+public:
+    quest_our_next_move_death_knight() : QuestScript("quest_our_next_move_death_knight") { }
+
+    void OnQuestStatusChange(Player* player, Quest const* /*quest*/, QuestStatus /*oldStatus*/, QuestStatus newStatus) override
+    {
+        if (newStatus == QUEST_STATUS_REWARDED)
+            Conversation::CreateConversation(CONVERSATION_THE_FOUR_HORSEMEN, player, *player, player->GetGUID());
+    }
+};
+
+// Those who stand and talk: a gesture every few seconds. Corvus grumbles at his forge, Tanjin quenches what he forges
+struct npc_acherus_hall_talker : ScriptedAI
+{
+    npc_acherus_hall_talker(Creature* creature) : ScriptedAI(creature) { }
 
     void JustAppeared() override
     {
-        me->SetObjectScale(AcherusCommandMapScale);
+        _scheduler.CancelAll();
+        switch (me->GetEntry())
+        {
+            case NPC_CORVUS_THE_FORGEMASTER:
+                _scheduler.Schedule(30s, 130s, [this](TaskContext task)
+                {
+                    Talk(SAY_AT_THE_FORGE);
+                    task.Repeat(130s);
+                });
+                break;
+            case NPC_TANJIN:
+                _scheduler.Schedule(20s, [this](TaskContext task)
+                {
+                    DoCastSelf(SPELL_QUENCH);
+                    task.Repeat(68s);
+                });
+                break;
+            case NPC_MINERVA_RAVENSORROW_HALL:
+            case NPC_TRAG_HIGHMOUNTAIN_HALL:
+                _scheduler.Schedule(2s, 8s, [this](TaskContext task)
+                {
+                    me->HandleEmoteCommand(Trinity::Containers::SelectRandomContainerElement(InConversation));
+                    task.Repeat(7s, 9s);
+                });
+                break;
+            default:
+                _scheduler.Schedule(2s, 15s, [this](TaskContext task)
+                {
+                    me->HandleEmoteCommand(Trinity::Containers::SelectRandomContainerElement(AmongKnights));
+                    task.Repeat(5s, 15s);
+                });
+                break;
+        }
     }
+
+    void UpdateAI(uint32 diff) override
+    {
+        _scheduler.Update(diff);
+    }
+
+private:
+    static constexpr std::array<Emote, 3> AmongKnights = { EMOTE_ONESHOT_TALK, EMOTE_ONESHOT_QUESTION, EMOTE_ONESHOT_POINT };
+    static constexpr std::array<Emote, 6> InConversation = { EMOTE_ONESHOT_TALK, EMOTE_ONESHOT_POINT, EMOTE_ONESHOT_YES,
+        EMOTE_ONESHOT_EXCLAMATION, EMOTE_ONESHOT_NO, EMOTE_ONESHOT_QUESTION };
+
+    TaskScheduler _scheduler;
+};
+
+// The pairs at their weapon practice. On retail they really strike each other, for no damage; here they only swing
+struct npc_acherus_hall_sparring : ScriptedAI
+{
+    npc_acherus_hall_sparring(Creature* creature) : ScriptedAI(creature) { }
+
+    void JustAppeared() override
+    {
+        ItemTemplate const* weapon = sObjectMgr->GetItemTemplate(me->GetVirtualItemId(0));
+        bool const twoHanded = weapon && weapon->GetInventoryType() == INVTYPE_2HWEAPON;
+        me->SetEmoteState(twoHanded ? EMOTE_STATE_READY2H : EMOTE_STATE_READY1H);
+
+        _scheduler.CancelAll();
+        _scheduler.Schedule(1s, 3s, [this, twoHanded](TaskContext task)
+        {
+            me->HandleEmoteCommand(twoHanded ? EMOTE_ONESHOT_ATTACK2HTIGHT : EMOTE_ONESHOT_ATTACK1H);
+            task.Repeat(2s, 3500ms);
+        });
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        _scheduler.Update(diff);
+    }
+
+private:
+    TaskScheduler _scheduler;
+};
+
+// The knights at the Death Gate's landing salute the Deathlord
+struct npc_acherus_hall_honor_guard : ScriptedAI
+{
+    npc_acherus_hall_honor_guard(Creature* creature) : ScriptedAI(creature) { }
+
+    void DoAction(int32 action) override
+    {
+        if (action != ACTION_SALUTE)
+            return;
+
+        _scheduler.CancelAll();
+        _scheduler.Schedule(2s, 2400ms, [this](TaskContext /*task*/)
+        {
+            me->HandleEmoteCommand(EMOTE_ONESHOT_SALUTE);
+        });
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        _scheduler.Update(diff);
+    }
+
+private:
+    TaskScheduler _scheduler;
+};
+
+struct at_acherus_hall_arrival : AreaTriggerAI
+{
+    using AreaTriggerAI::AreaTriggerAI;
+
+    void OnUnitEnter(Unit* unit) override
+    {
+        Player* player = unit->ToPlayer();
+        if (!player || player->GetClass() != CLASS_DEATH_KNIGHT || _cooldown > 0ms)
+            return;
+
+        std::vector<Creature*> knights;
+        player->GetCreatureListWithEntryInGrid(knights, NPC_KNIGHT_OF_THE_EBON_BLADE, SaluteRange);
+        std::erase_if(knights, [](Creature const* knight) { return knight->GetScriptName() != "npc_acherus_hall_honor_guard"; });
+        if (knights.empty())
+            return;
+
+        _cooldown = SaluteCooldown;
+        knights.front()->AI()->Talk(SAY_DEATHLORD_APPROACHES);
+        for (Creature* knight : knights)
+            knight->AI()->DoAction(ACTION_SALUTE);
+    }
+
+    void OnUpdate(uint32 diff) override
+    {
+        _cooldown -= std::min(_cooldown, Milliseconds(diff));
+    }
+
+private:
+    static constexpr float SaluteRange = 50.0f;
+    static constexpr Milliseconds SaluteCooldown = 60s;
+
+    Milliseconds _cooldown = 0ms;
+};
+
+// Those who make rounds, and what they do where they stop
+struct npc_acherus_hall_walker : ScriptedAI
+{
+    npc_acherus_hall_walker(Creature* creature) : ScriptedAI(creature) { }
+
+    struct Stop
+    {
+        uint32 Entry;
+        Position Where;
+        uint32 Spell;
+        std::array<Emote, 3> Emotes;
+    };
+
+    void WaypointReached(uint32 /*nodeId*/, uint32 /*pathId*/) override
+    {
+        me->RemoveAurasDueToSpell(SPELL_BREW_POTIONS);
+        for (Stop const& stop : Stops)
+        {
+            if (stop.Entry != me->GetEntry() || me->GetExactDist(stop.Where) > 1.0f)
+                continue;
+
+            if (stop.Spell)
+                DoCastSelf(stop.Spell);
+
+            Milliseconds when = 500ms;
+            for (Emote emote : stop.Emotes)
+            {
+                if (emote != EMOTE_ONESHOT_NONE)
+                    _scheduler.Schedule(when, [this, emote](TaskContext /*task*/) { me->HandleEmoteCommand(emote); });
+                when += 1500ms;
+            }
+            return;
+        }
+    }
+
+    void WaypointStarted(uint32 /*nodeId*/, uint32 /*pathId*/) override
+    {
+        me->RemoveAurasDueToSpell(SPELL_BREW_POTIONS);
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        _scheduler.Update(diff);
+    }
+
+private:
+    static constexpr Emote None = EMOTE_ONESHOT_NONE;
+    static constexpr Emote Scrub = EMOTE_ONESHOT_ATTACK_UNARMED;
+    static inline std::array<Stop, 8> const Stops =
+    {{
+        { NPC_ERICUS_DEATHBRINGER, { -1467.945f, 1077.486f, 313.646f }, 0, { EMOTE_ONESHOT_TALK_NO_SHEATHE, None, None } },
+        { NPC_ERICUS_DEATHBRINGER, { -1515.792f, 1071.238f, 308.366f }, 0, { EMOTE_ONESHOT_ATTACK1H, EMOTE_ONESHOT_ATTACK_OFF, EMOTE_ONESHOT_ATTACK1H } },
+        { NPC_JANITOR_EDWARDS, { -1457.881f, 1044.862f, 313.795f }, SPELL_CARRY_RAG, { None, None, None } },
+        { NPC_JANITOR_EDWARDS, { -1534.32f, 1003.31f, 313.787f }, 0, { Scrub, Scrub, None } },
+        { NPC_JANITOR_EDWARDS, { -1555.62f, 1079.08f, 313.787f }, 0, { Scrub, Scrub, Scrub } },
+        { NPC_JANITOR_EDWARDS, { -1537.84f, 1098.12f, 313.783f }, 0, { Scrub, Scrub, None } },
+        { NPC_MARKSOPP_THE_TIRELESS, { -1410.99f, 1173.24f, 319.194f }, 0, { EMOTE_ONESHOT_POINT, None, None } },
+        { NPC_MARKSOPP_THE_TIRELESS, { -1441.748f, 1044.975f, 313.7f }, SPELL_BREW_POTIONS, { None, None, None } }
+    }};
+
+    TaskScheduler _scheduler;
+};
+
+// 113094 - Knight of the Ebon Blade: "Sounds good, prepare yourself!" A friendly duel, to the last point of health of either
+struct npc_acherus_hall_duelist : ScriptedAI
+{
+    npc_acherus_hall_duelist(Creature* creature) : ScriptedAI(creature) { }
+
+    void JustAppeared() override
+    {
+        _scheduler.CancelAll();
+        _over = false;
+        _opponent.Clear();
+        me->SetImmuneToPC(false);
+        me->SetImmuneToNPC(false);
+        me->SetNpcFlag(UNIT_NPC_FLAG_GOSSIP);
+    }
+
+    bool OnGossipSelect(Player* player, uint32 /*menuId*/, uint32 /*gossipListId*/) override
+    {
+        CloseGossipMenuFor(player);
+        if (!_opponent.IsEmpty() || player->IsInCombat())
+            return true;
+
+        _opponent = player->GetGUID();
+        me->RemoveNpcFlag(UNIT_NPC_FLAG_GOSSIP);
+        me->SetFacingToObject(player);
+        if (GameObject* flag = me->SummonGameObject(GO_DUEL_FLAG, me->GetNearPosition(3.0f, -float(M_PI_2)), QuaternionData(), 70s))
+            _flag = flag->GetGUID();
+
+        _scheduler.Schedule(1200ms, [this](TaskContext /*task*/)
+        {
+            me->HandleEmoteCommand(EMOTE_ONESHOT_POINT_NO_SHEATHE);
+        });
+        _scheduler.Schedule(5s, [this](TaskContext task)
+        {
+            uint8 const line = uint8(task.GetRepeatCounter());
+            Player* opponent = GetOpponent();
+            if (!opponent)
+            {
+                StandDown();
+                return;
+            }
+
+            if (line < 4)
+            {
+                Talk(WHISPER_DUEL_COUNTDOWN + line, opponent);
+                task.Repeat(1200ms);
+                return;
+            }
+
+            me->SetFaction(FACTION_ACHERUS_DUEL);
+            me->SetImmuneToNPC(true);
+            AttackStart(opponent);
+        });
+        return true;
+    }
+
+    // Nobody helps, and nobody dies
+    void DamageTaken(Unit* attacker, uint32& damage, DamageEffectType /*damageType*/, SpellInfo const* /*spellInfo*/) override
+    {
+        if (!attacker || attacker->GetCharmerOrOwnerOrOwnGUID() != _opponent || _over)
+        {
+            damage = 0;
+            return;
+        }
+
+        if (damage >= me->GetHealth())
+        {
+            damage = me->GetHealth() - 1;
+            End(true);
+        }
+    }
+
+    void DamageDealt(Unit* victim, uint32& damage, DamageEffectType /*damageType*/) override
+    {
+        if (victim->GetGUID() != _opponent || damage < victim->GetHealth())
+            return;
+
+        damage = victim->GetHealth() - 1;
+        End(false);
+    }
+
+    void EnterEvadeMode(EvadeReason /*why*/) override
+    {
+        if (!_opponent.IsEmpty() && !_over)
+            StandDown();
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        _scheduler.Update(diff);
+        if (_over || !UpdateVictim())
+            return;
+
+        if (me->GetDistance(me->GetHomePosition()) > DuelRange || !GetOpponent())
+            StandDown();
+    }
+
+private:
+    static constexpr float DuelRange = 40.0f;
+
+    Player* GetOpponent() const
+    {
+        Player* opponent = ObjectAccessor::GetPlayer(*me, _opponent);
+        return opponent && opponent->IsAlive() && me->IsWithinDist(opponent, DuelRange) ? opponent : nullptr;
+    }
+
+    // Called from within a blow: what ends the fight waits for the blow to be over
+    void End(bool won)
+    {
+        if (_over)
+            return;
+
+        _over = true;
+        _scheduler.CancelAll();
+        _scheduler.Schedule(1ms, [this, won](TaskContext task)
+        {
+            LeaveCombat();
+            if (!won)
+            {
+                StandDown();
+                return;
+            }
+
+            if (Player* opponent = ObjectAccessor::GetPlayer(*me, _opponent))
+                me->CastSpell(opponent, SPELL_DUEL_VICTORY_ACHERUS, true);
+
+            task.Schedule(2500ms, [this](TaskContext /*task*/) { me->HandleEmoteCommand(EMOTE_ONESHOT_BEG); });
+            task.Schedule(7700ms, [this](TaskContext /*task*/) { me->DespawnOrUnsummon(0s, 43s); });
+        });
+    }
+
+    void LeaveCombat()
+    {
+        me->RestoreFaction();
+        me->SetImmuneToPC(true);
+        me->RemoveAllAuras();
+        EngagementOver();
+        me->CombatStop(true);
+        if (Player* opponent = ObjectAccessor::GetPlayer(*me, _opponent))
+            opponent->AttackStop();
+        me->SetSheath(SHEATH_STATE_UNARMED);
+        if (GameObject* flag = ObjectAccessor::GetGameObject(*me, _flag))
+            flag->Delete();
+        _flag.Clear();
+    }
+
+    // The duel is off, or the knight has won it: back to the place, ready for the next one
+    void StandDown()
+    {
+        _scheduler.CancelAll();
+        LeaveCombat();
+        _over = false;
+        _opponent.Clear();
+        me->SetImmuneToPC(false);
+        me->SetImmuneToNPC(false);
+        me->SetFullHealth();
+        me->SetNpcFlag(UNIT_NPC_FLAG_GOSSIP);
+        me->GetMotionMaster()->MoveTargetedHome();
+    }
+
+    TaskScheduler _scheduler;
+    ObjectGuid _opponent;
+    ObjectGuid _flag;
+    bool _over = false;
 };
 
 // The Firstborn Rises (42484), in Durotar. The data stages the raise: Raise Horseman - Aura (213932, from spell_area)
@@ -694,10 +1107,17 @@ void AddSC_orderhall_death_knight()
     RegisterSpellScript(spell_dk_artifacts_choice_reward);
     RegisterSpellScript(spell_dk_the_call_of_icecrown_death_gate);
     RegisterSpellScript(spell_dk_launch_the_blades_of_the_fallen_prince_scenario);
-    RegisterGameObjectAI(go_acherus_hall_teleporter);
+    RegisterAreaTriggerAI(at_acherus_hall_teleporter_up);
+    RegisterAreaTriggerAI(at_acherus_hall_teleporter_down);
+    RegisterAreaTriggerAI(at_acherus_hall_arrival);
     RegisterGameObjectAI(go_acherus_soul_forge);
     RegisterCreatureAI(npc_dk_the_call_of_icecrown_death_gate);
-    RegisterCreatureAI(npc_acherus_command_map);
+    new quest_our_next_move_death_knight();
+    RegisterCreatureAI(npc_acherus_hall_talker);
+    RegisterCreatureAI(npc_acherus_hall_sparring);
+    RegisterCreatureAI(npc_acherus_hall_honor_guard);
+    RegisterCreatureAI(npc_acherus_hall_walker);
+    RegisterCreatureAI(npc_acherus_hall_duelist);
     new player_dk_campaign_tutorial_missions();
     RegisterCreatureAI(npc_thassarian_the_firstborn_rises);
     RegisterCreatureAI(npc_the_firstborn_rises_anchor);
