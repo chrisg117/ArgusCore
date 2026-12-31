@@ -247,7 +247,15 @@ public:
             _barrierUp = true;
 
             _scheduler.Schedule(1ms, [this](TaskContext) { Act(NPC_MERYL_VIOLET_HOLD, ACTION_GO_IN); });
-            _scheduler.Schedule(5500ms, [this](TaskContext) { Talk(NPC_MERYL_VIOLET_HOLD, SAY_MERYL_REIGN_ENDS); });
+            _scheduler.Schedule(5500ms, [this](TaskContext)
+            {
+                Talk(NPC_MERYL_VIOLET_HOLD, SAY_MERYL_REIGN_ENDS);
+                // He turns from the Forge to who has come
+                Creature* kathranatir = Get(NPC_KATHRANATIR);
+                Creature* meryl = Get(NPC_MERYL_VIOLET_HOLD);
+                if (kathranatir && meryl && !_engaged)
+                    kathranatir->SetFacingToObject(meryl);
+            });
             _scheduler.Schedule(10600ms, [this](TaskContext)
             {
                 if (!_engaged)
@@ -807,8 +815,10 @@ struct npc_siphoning_rift : public ScriptedAI
 
     void JustEngagedWith(Unit* /*who*/) override
     {
+        // It goes on feeding the Forge while it fights, until it dies
         _scheduler.CancelAll();
-        me->InterruptNonMeleeSpells(false);
+        if (!me->HasAura(SPELL_VOID_SIPHON))
+            DoCastSelf(SPELL_VOID_SIPHON);
         _scheduler.Schedule(1ms, [this](TaskContext voidBolt)
         {
             DoCastVictim(SPELL_VOID_BOLT);
