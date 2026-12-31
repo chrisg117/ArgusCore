@@ -133,6 +133,7 @@ enum Spells
     SPELL_ARCANE_CHANNELING             = 182938,
 
     SPELL_VOID_SIPHON                   = 203215,
+    SPELL_VOID_SIPHON_FORGE             = 203246, // on the Forge until the last rift dies
     SPELL_VOID_BOLT                     = 211666,
 
     SPELL_VOID_BLAST                    = 223147,
@@ -347,6 +348,8 @@ public:
                     break;
                 case STEP_THE_POWER_OF_THE_GUARDIANS:
                     MageHears(CONVERSATION_USE_THE_FORGE);
+                    if (Creature* forge = Get(NPC_FORGE_OF_THE_GUARDIAN))
+                        forge->RemoveAurasDueToSpell(SPELL_VOID_SIPHON_FORGE);
                     SetForgeUsable(true);
                     break;
                 case STEP_THE_DREADLORDS_DOWNFALL:
