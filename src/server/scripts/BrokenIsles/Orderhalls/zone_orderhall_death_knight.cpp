@@ -28,6 +28,7 @@
 #include "Item.h"
 #include "Log.h"
 #include "MotionMaster.h"
+#include "MoveSplineInit.h"
 #include "ObjectAccessor.h"
 #include "ObjectMgr.h"
 #include "Player.h"
@@ -879,134 +880,185 @@ private:
     bool _over = false;
 };
 
-// The Firstborn Rises (42484), in Durotar. The data stages the raise: Raise Horseman - Aura (213932, from spell_area)
-// puts 213614 on the override bar; 213614 force-casts the 10 s Raise Horseman (213633), which summons the invisible
-// anchor 107597 at the raise spot and gives the credit (213679). Nothing in the data seats Nazgrim on the anchor or plays
-// the exchange, so Thassarian does it here. The speaker of each line is the one its voice file is named for
-// (vo_703_thassarian_04/05, vo_703_nazgrim_02/03, vo_703_thassarian_06/07); the order follows the lines' sense
-enum TheFirstbornRises
+// Return of the Four Horsemen and what follows it: Mograine's doubts, Thassarian's word in Durotar, and each champion's as
+// they join. The Firstborn Rises also has a button, see below
+enum ReturnOfTheFourHorsemen
 {
+    QUEST_RETURN_OF_THE_FOUR_HORSEMEN   = 42449,
     QUEST_THE_FIRSTBORN_RISES           = 42484,
+    QUEST_CHAMPION_THASSARIAN           = 39816,
+    QUEST_CHAMPION_NAZGRIM              = 39818,
 
-    NPC_THASSARIAN_DUROTAR              = 107554,
+    CONVERSATION_MOGRAINES_DOUBTS       = 3223,
+    CONVERSATION_IT_IS_TIME             = 2314,
+    CONVERSATION_NAZGRIM_RISES          = 2315,
+    CONVERSATION_THASSARIAN_JOINS       = 3769,
+    CONVERSATION_NAZGRIM_JOINS          = 3770,
+
+    ACTOR_NAZGRIM_RAISED                = 53303,
+    ACTOR_INDEX_NAZGRIM_RAISED          = 1,
+
     NPC_NAZGRIM_RAISED                  = 107602,
-    NPC_RAISE_ANCHOR_DEATH_GATE         = 95854,    // the gate 190088 summons; picked from the preview lineup
 
-    SPELL_RAISE_HORSEMAN_BUTTON         = 213614,
-    SPELL_NAZGRIM_GHOST_VISUAL          = 224864,   // Shadowy Ghost Visual State, Blue; picked from the preview lineup
+    SPELL_RAISE_HORSEMAN_AURA           = 213932,
+    SPELL_SHADOWY_GHOST_VISUAL          = 211179,
+    SPELL_RAISE_HORSEMAN_FROST_AURA     = 213920,
+    SPELL_NAZGRIM_DEATH_GATE            = 220016,
 
-    TALK_THASSARIAN_IT_IS_TIME          = 0,        // 112575, on accepting the quest
-    TALK_THASSARIAN_DEATHLORD_CALLS     = 1,        // 112573, as the raise begins
-    TALK_THASSARIAN_LONG_ENOUGH         = 2,        // 112588
-    TALK_THASSARIAN_INDEED_YOU_SHALL    = 3,        // 112589
-    TALK_NAZGRIM_I_LIVE_AGAIN           = 0,        // 112584
-    TALK_NAZGRIM_SAY_NO_MORE            = 1,        // 112587
+    ANIM_KIT_NAZGRIM_KNEELS             = 5081,
 
-    ACTION_RAISE_BEGUN                  = 1,
-    DATA_RAISE_ANCHOR                   = 1,
-    POINT_NAZGRIM_DEATH_GATE            = 1
+    NPC_DARK_SUMMONER_MAROGH            = 106435,
+    NPC_PACK_OF_GHOULS                  = 106388,
+    SAY_THE_GHOULS_ARE_READY            = 0,
+    PATH_OUT_OF_THE_HOLD                = 1220700100
 };
 
-static constexpr Seconds RaiseDeathGateDuration = 90s;
+static Position const NazgrimRaiseSpot = { 1178.2f, -4467.633f, 21.3445f, 1.0996f };
+static constexpr float NazgrimRaiseRange = 5.0f;
 
-// 107554 - Thassarian (Durotar)
-struct npc_thassarian_the_firstborn_rises : public ScriptedAI
+class quest_return_of_the_four_horsemen_talks : public QuestScript
 {
-    npc_thassarian_the_firstborn_rises(Creature* creature) : ScriptedAI(creature), _sceneRunning(false) { }
+public:
+    quest_return_of_the_four_horsemen_talks() : QuestScript("quest_return_of_the_four_horsemen_talks") { }
 
-    void OnQuestAccept(Player* player, Quest const* quest) override
+    void OnQuestStatusChange(Player* player, Quest const* quest, QuestStatus oldStatus, QuestStatus newStatus) override
     {
-        if (quest->GetQuestId() == QUEST_THE_FIRSTBORN_RISES)
-            Talk(TALK_THASSARIAN_IT_IS_TIME, player);
-    }
-
-    void DoAction(int32 action) override
-    {
-        if (action == ACTION_RAISE_BEGUN && !_sceneRunning)
-            Talk(TALK_THASSARIAN_DEATHLORD_CALLS);
-    }
-
-    // The anchor has appeared: Nazgrim appears on it as a kneeling ghost, stands, speaks with Thassarian and walks out
-    // through a Death Gate. The anchor, summoned with an infinite duration, goes with him. (Retail raises the kneeling
-    // model straight up out of the ground; a spline makes the client drop the kneel, so he appears on the floor)
-    void SetGUID(ObjectGuid const& guid, int32 id) override
-    {
-        if (id != DATA_RAISE_ANCHOR)
-            return;
-
-        Creature* anchor = ObjectAccessor::GetCreature(*me, guid);
-        if (!anchor)
-            return;
-
-        if (_sceneRunning)
+        bool const accepted = oldStatus == QUEST_STATUS_NONE && newStatus == QUEST_STATUS_INCOMPLETE;
+        bool const rewarded = newStatus == QUEST_STATUS_REWARDED;
+        switch (quest->GetQuestId())
         {
-            anchor->DespawnOrUnsummon();
+            case QUEST_RETURN_OF_THE_FOUR_HORSEMEN:
+                // it has no objective, so it is complete as soon as it is taken
+                if (oldStatus == QUEST_STATUS_NONE && (newStatus == QUEST_STATUS_INCOMPLETE || newStatus == QUEST_STATUS_COMPLETE))
+                    Speak(player, CONVERSATION_MOGRAINES_DOUBTS);
+                break;
+            case QUEST_THE_FIRSTBORN_RISES:
+                if (accepted)
+                    Speak(player, CONVERSATION_IT_IS_TIME);
+                // Who takes the quest while standing on the spot does not enter it any more
+                if (newStatus != QUEST_STATUS_INCOMPLETE)
+                    player->RemoveAurasDueToSpell(SPELL_RAISE_HORSEMAN_AURA);
+                else if (player->GetMapId() == 1 && player->GetExactDist(NazgrimRaiseSpot) <= NazgrimRaiseRange)
+                    player->CastSpell(player, SPELL_RAISE_HORSEMAN_AURA, true);
+                break;
+            case QUEST_CHAMPION_THASSARIAN:
+                if (rewarded)
+                    Speak(player, CONVERSATION_THASSARIAN_JOINS);
+                break;
+            case QUEST_CHAMPION_NAZGRIM:
+                if (rewarded)
+                    Speak(player, CONVERSATION_NAZGRIM_JOINS);
+                break;
+            default:
+                break;
+        }
+    }
+
+private:
+    static void Speak(Player* player, uint32 conversationId)
+    {
+        Conversation::CreateConversation(conversationId, player, *player, player->GetGUID());
+    }
+};
+
+// The Firstborn Rises (42484), in Durotar, after a retail recording. Raise Horseman - Aura (213932) puts 213614 on the override
+// bar, only at the rock Nazgrim rises beside; 213614 force-casts the 10 s Raise Horseman (213633), which summons an unseen
+// carrier (107597) below the ground and gives the credit (213679). Nazgrim rides it up on his knees, held there by an anim
+// kit, talks with Thassarian, opens a Death Gate and walks into it
+struct at_the_firstborn_rises_raise_spot : AreaTriggerAI
+{
+    using AreaTriggerAI::AreaTriggerAI;
+
+    void OnUnitEnter(Unit* unit) override
+    {
+        Player* player = unit->ToPlayer();
+        if (player && player->GetQuestStatus(QUEST_THE_FIRSTBORN_RISES) == QUEST_STATUS_INCOMPLETE)
+            player->CastSpell(player, SPELL_RAISE_HORSEMAN_AURA, true);
+    }
+
+    void OnUnitExit(Unit* unit) override
+    {
+        unit->RemoveAurasDueToSpell(SPELL_RAISE_HORSEMAN_AURA);
+    }
+};
+
+// 107597 - Nazgrim Vehicle
+struct npc_the_firstborn_rises_anchor : public ScriptedAI
+{
+    npc_the_firstborn_rises_anchor(Creature* creature) : ScriptedAI(creature) { }
+
+    void IsSummonedBy(WorldObject* summoner) override
+    {
+        Player* raiser = summoner->ToPlayer();
+        if (!raiser)
+        {
+            me->DespawnOrUnsummon();
             return;
         }
 
-        // Only the player who raised him sees the ghost and the gate
-        ObjectGuid raiserGuid = anchor->IsSummon() ? anchor->ToTempSummon()->GetSummonerGUID() : ObjectGuid::Empty;
-        Position pos = anchor->GetPosition();
-        pos.SetOrientation(anchor->GetAbsoluteAngle(me));
-        Creature* nazgrim = me->SummonCreature(NPC_NAZGRIM_RAISED, pos, TEMPSUMMON_MANUAL_DESPAWN, 0s, 0, 0, raiserGuid);
+        me->SetFloating(true);
+
+        // Only the player who raised him sees and hears it: another may be raising theirs
+        Creature* nazgrim = me->SummonCreature(NPC_NAZGRIM_RAISED, me->GetPosition(), TEMPSUMMON_MANUAL_DESPAWN, 0s, 0, 0, raiser->GetGUID());
         if (!nazgrim)
         {
-            anchor->DespawnOrUnsummon();
+            me->DespawnOrUnsummon();
             return;
         }
 
-        _sceneRunning = true;
-        nazgrim->SetStandState(UNIT_STAND_STATE_KNEEL);
-        nazgrim->CastSpell(nazgrim, SPELL_NAZGRIM_GHOST_VISUAL, true);
-        me->SetFacingToObject(nazgrim);
+        _nazgrimGuid = nazgrim->GetGUID();
+        nazgrim->SetReactState(REACT_PASSIVE);
+        nazgrim->EnterVehicle(me, 0);
+        nazgrim->CastSpell(nazgrim, SPELL_SHADOWY_GHOST_VISUAL, true);
+        nazgrim->CastSpell(nazgrim, SPELL_RAISE_HORSEMAN_FROST_AURA, true);
+        nazgrim->SetAIAnimKitId(ANIM_KIT_NAZGRIM_KNEELS);
 
-        ObjectGuid nazgrimGuid = nazgrim->GetGUID();
-        _scheduler.Schedule(5s, [this, nazgrimGuid](TaskContext /*context*/)
+        if (Conversation* conversation = Conversation::CreateConversation(CONVERSATION_NAZGRIM_RISES, raiser, *raiser, raiser->GetGUID(), nullptr, false))
         {
-            if (Creature* nazgrim = ObjectAccessor::GetCreature(*me, nazgrimGuid))
-            {
-                nazgrim->SetStandState(UNIT_STAND_STATE_STAND);
-                nazgrim->AI()->Talk(TALK_NAZGRIM_I_LIVE_AGAIN);
-            }
-        });
-        _scheduler.Schedule(11s, [this](TaskContext /*context*/) { Talk(TALK_THASSARIAN_LONG_ENOUGH); });
-        _scheduler.Schedule(18s, [this, nazgrimGuid](TaskContext /*context*/)
-        {
-            if (Creature* nazgrim = ObjectAccessor::GetCreature(*me, nazgrimGuid))
-                nazgrim->AI()->Talk(TALK_NAZGRIM_SAY_NO_MORE);
-        });
-        _scheduler.Schedule(23s, [this](TaskContext /*context*/) { Talk(TALK_THASSARIAN_INDEED_YOU_SHALL); });
-        // The gate opens a few yards ahead of Nazgrim, turned to face him, and he walks into it
-        _scheduler.Schedule(27s, [this, nazgrimGuid, raiserGuid](TaskContext /*context*/)
-        {
-            Creature* nazgrim = ObjectAccessor::GetCreature(*me, nazgrimGuid);
-            if (!nazgrim)
-                return;
+            conversation->AddActor(ACTOR_NAZGRIM_RAISED, ACTOR_INDEX_NAZGRIM_RAISED, nazgrim->GetGUID());
+            if (!conversation->Start())
+                delete conversation;
+        }
 
-            Position gatePos = nazgrim->GetNearPosition(4.0f, 0.0f);
-            gatePos.SetOrientation(Position::NormalizeOrientation(nazgrim->GetOrientation() + float(M_PI)));
-            // Summoned by Thassarian so it outlasts Nazgrim, and left clickable: once he is through, the raiser can take it
-            // back to Acherus (its spellclick, 187753 Death Gate)
-            me->SummonCreature(NPC_RAISE_ANCHOR_DEATH_GATE, gatePos, TEMPSUMMON_TIMED_DESPAWN, RaiseDeathGateDuration, 0, 0, raiserGuid);
-            _gatePos = gatePos;
-        });
-        _scheduler.Schedule(28500ms, [this, nazgrimGuid](TaskContext /*context*/)
+        me->GetMotionMaster()->LaunchMoveSpline([](Movement::MoveSplineInit& init)
         {
-            if (Creature* nazgrim = ObjectAccessor::GetCreature(*me, nazgrimGuid))
-            {
-                nazgrim->SetWalk(true);
-                nazgrim->GetMotionMaster()->MovePoint(POINT_NAZGRIM_DEATH_GATE, _gatePos, false);
-            }
+            init.MoveTo(NazgrimRaiseSpot.GetPositionX(), NazgrimRaiseSpot.GetPositionY(), 21.317f, false);
+            init.SetFacing(NazgrimRaiseSpot.GetOrientation());
+            init.SetFly();
+            init.SetVelocity(0.5f);
         });
-        // About 1.6 s of walking at 2.5 yd/s: he disappears as he reaches the gate
-        _scheduler.Schedule(30200ms, [this, nazgrimGuid, guid](TaskContext /*context*/)
+
+        _scheduler.Schedule(6500ms, [this](TaskContext /*task*/)
         {
-            if (Creature* nazgrim = ObjectAccessor::GetCreature(*me, nazgrimGuid))
+            if (Creature* nazgrim = GetNazgrim())
+                nazgrim->ExitVehicle(&NazgrimRaiseSpot);
+        });
+        _scheduler.Schedule(24300ms, [this](TaskContext /*task*/)
+        {
+            if (Creature* nazgrim = GetNazgrim())
+                nazgrim->SetAIAnimKitId(0);
+        });
+        // 4 s to cast; the gate stands three yards ahead of him for 20 s and leads to Acherus
+        _scheduler.Schedule(30400ms, [this](TaskContext /*task*/)
+        {
+            if (Creature* nazgrim = GetNazgrim())
+                nazgrim->CastSpell(nazgrim, SPELL_NAZGRIM_DEATH_GATE);
+        });
+        _scheduler.Schedule(35300ms, [this](TaskContext /*task*/)
+        {
+            if (Creature* nazgrim = GetNazgrim())
+                nazgrim->GetMotionMaster()->LaunchMoveSpline([](Movement::MoveSplineInit& init)
+                {
+                    init.MoveTo(1179.3142f, -4465.6406f, 21.3468f, false);
+                    init.SetWalk(true);
+                    init.SetVelocity(1.25f);
+                });
+        });
+        _scheduler.Schedule(37100ms, [this](TaskContext /*task*/)
+        {
+            if (Creature* nazgrim = GetNazgrim())
                 nazgrim->DespawnOrUnsummon();
-            if (Creature* anchor = ObjectAccessor::GetCreature(*me, guid))
-                anchor->DespawnOrUnsummon();
-            me->SetFacingTo(me->GetHomePosition().GetOrientation());
-            _sceneRunning = false;
+            me->DespawnOrUnsummon();
         });
     }
 
@@ -1016,38 +1068,69 @@ struct npc_thassarian_the_firstborn_rises : public ScriptedAI
     }
 
 private:
+    Creature* GetNazgrim() const { return ObjectAccessor::GetCreature(*me, _nazgrimGuid); }
+
     TaskScheduler _scheduler;
-    bool _sceneRunning;
-    Position _gatePos;
+    ObjectGuid _nazgrimGuid;
 };
 
-// 107597 - Nazgrim Vehicle: the raise's invisible anchor, summoned by 213633 at the raise spot
-struct npc_the_firstborn_rises_anchor : public ScriptedAI
+// 219802 - Build Troop - Death Knight - Ghouls Tutorial
+// The finished pack is picked up: three ghouls stand round Marogh, for the player alone, and then run out of the hold.
+// The spell's own summons (219154 to 219156) have no places in our data
+class spell_dk_recruiting_the_troops_ghouls : public SpellScript
 {
-    npc_the_firstborn_rises_anchor(Creature* creature) : ScriptedAI(creature) { }
-
-    void IsSummonedBy(WorldObject* /*summoner*/) override
+    void HandleScript(SpellEffIndex /*effIndex*/)
     {
-        if (Creature* thassarian = me->FindNearestCreature(NPC_THASSARIAN_DUROTAR, 60.0f))
-            thassarian->AI()->SetGUID(me->GetGUID(), DATA_RAISE_ANCHOR);
-        else
-            me->DespawnOrUnsummon();
-    }
-};
+        Player* player = GetHitPlayer();
+        Creature* marogh = player ? player->FindNearestCreature(NPC_DARK_SUMMONER_MAROGH, 40.0f) : nullptr;
+        if (!marogh)
+            return;
 
-// 213614 - Raise Horseman (the override bar button)
-class spell_dk_the_firstborn_rises_raise_horseman : public SpellScript
-{
-    void HandleAfterCast()
-    {
-        if (Creature* thassarian = GetCaster()->FindNearestCreature(NPC_THASSARIAN_DUROTAR, 60.0f))
-            thassarian->AI()->DoAction(ACTION_RAISE_BEGUN);
+        marogh->AI()->Talk(SAY_THE_GHOULS_ARE_READY, player);
+
+        static Position const places[] =
+        {
+            { -1579.1354f, 1090.1997f, 270.1172f, 1.0009f },
+            { -1573.2274f, 1091.7257f, 270.1270f, 2.8282f },
+            { -1575.2830f, 1097.5122f, 270.1359f, 4.2862f }
+        };
+        for (Position const& place : places)
+            player->SummonCreature(NPC_PACK_OF_GHOULS, place, TEMPSUMMON_TIMED_DESPAWN, 30s, 0, 0, player->GetGUID());
     }
 
     void Register() override
     {
-        AfterCast += SpellCastFn(spell_dk_the_firstborn_rises_raise_horseman::HandleAfterCast);
+        OnEffectHitTarget += SpellEffectFn(spell_dk_recruiting_the_troops_ghouls::HandleScript, EFFECT_0, SPELL_EFFECT_SCRIPT_EFFECT);
     }
+};
+
+// 106388 - Pack of Ghouls
+struct npc_acherus_pack_of_ghouls : ScriptedAI
+{
+    npc_acherus_pack_of_ghouls(Creature* creature) : ScriptedAI(creature) { }
+
+    void JustAppeared() override
+    {
+        me->HandleEmoteCommand(EMOTE_ONESHOT_EAT);
+        _scheduler.Schedule(5500ms, [this](TaskContext /*task*/)
+        {
+            me->GetMotionMaster()->MovePath(PATH_OUT_OF_THE_HOLD, false);
+        });
+    }
+
+    void WaypointPathEnded(uint32 /*nodeId*/, uint32 pathId) override
+    {
+        if (pathId == PATH_OUT_OF_THE_HOLD)
+            me->DespawnOrUnsummon();
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        _scheduler.Update(diff);
+    }
+
+private:
+    TaskScheduler _scheduler;
 };
 
 // Spread the Word (43265): its objective is a kill credit for the tutorial mission (1210, Nazgrim sent to Dalaran), which
@@ -1119,7 +1202,9 @@ void AddSC_orderhall_death_knight()
     RegisterCreatureAI(npc_acherus_hall_walker);
     RegisterCreatureAI(npc_acherus_hall_duelist);
     new player_dk_campaign_tutorial_missions();
-    RegisterCreatureAI(npc_thassarian_the_firstborn_rises);
+    new quest_return_of_the_four_horsemen_talks();
+    RegisterAreaTriggerAI(at_the_firstborn_rises_raise_spot);
     RegisterCreatureAI(npc_the_firstborn_rises_anchor);
-    RegisterSpellScript(spell_dk_the_firstborn_rises_raise_horseman);
+    RegisterSpellScript(spell_dk_recruiting_the_troops_ghouls);
+    RegisterCreatureAI(npc_acherus_pack_of_ghouls);
 }
