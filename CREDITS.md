@@ -43,12 +43,15 @@ those spots may follow it too. A few of the positions are also used in `instance
 
 ## AshamaneCore
 
-<https://github.com/AshamaneProject/AshamaneCore>, GPL 2.0. Source used: its script
-`BrokenIsles/ClassHalls/class_hall_warrior.cpp` (commit b09c1c3).
+<https://github.com/AshamaneProject/AshamaneCore>, GPL 2.0. Sources used: its script
+`BrokenIsles/ClassHalls/class_hall_warrior.cpp` (commit b09c1c3), and its world
+database (ADB_world_735.02) by way of upstream ArgusCore (commits 788e70c9, 45a44177, d45bb491, 99f38fde, 34423b39,
+b7272eed, ae6d2cd2).
 
 | Added | Content | Files |
 |---|---|---|
 | 2026-12-16 | Skyhold (warrior): Aerylia as the giver of the Skyjump down to Dalaran, the Skyjump's jump point below Skyhold's edge, and the SkyJump landing cast on arrival | `sql/updates/world/master/2026_12_16_00`; `zone_orderhall_warrior.cpp` |
+| 2026-12-31 | Dalaran (Broken Isles), taken from upstream ArgusCore, which imported it from AshamaneCore's world database and compared it with DestinyCore's: the city's people and objects, vendor stock, trainers, some weapons and gossip links, NPC flags, and the places of bankers, mailboxes and portals. Changed: spawns we already had, the Hall of Shadows, quest characters and the Violet Hold's guards left out; poses and levels from retail sniffs | `sql/updates/world/master/2026_12_31_05` to `_07` |
 
 ## Read for comparison
 
