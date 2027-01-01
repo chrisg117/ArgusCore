@@ -168,6 +168,9 @@ struct npc_image_of_kalec_clue : public ScriptedAI
             return;
 
         _conversation = conversationId;
+        // He comes turned to the player
+        me->SetOrientation(me->GetAbsoluteAngle(player));
+        me->SetFacingToObject(player);
         me->SendPlaySpellVisual(player, VISUAL_TELEPORT, 0, 0, 0.0f);
         StartConversation(conversationId, player, { { 1, me } }, player->GetGUID());
 
