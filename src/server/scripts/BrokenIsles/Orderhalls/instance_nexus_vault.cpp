@@ -238,8 +238,6 @@ constexpr uint32 SOUND_ALUNETH_FREED = 64075;
 
 constexpr Position VaultEntrance = { 3723.76f, 7359.61f, 266.8f };
 constexpr Position AzuregosFreed = { 3864.689f, 7359.581f, 268.038f, 2.619f };
-// The Echo looks this way while the barrage flies, wherever the mage is
-constexpr float BarrageFacing = 5.8998f;
 constexpr Position LibrariumMiddle = { 4067.622f, 7453.76f, 267.394f, 6.169f };
 constexpr Position EchoAppears = { 4067.734f, 7453.73f, 267.394f, 3.032f };
 constexpr Position BeforeTheRift = { 4197.0f, 7417.1f, 262.6f };
@@ -508,7 +506,6 @@ public:
                     if (_barrierOpen && !_energyHeard && player->GetExactDist(3957.73f, 7536.32f, 248.42f) < 25.0f)
                     {
                         _energyHeard = true;
-                        SetEntranceLocation(SAFE_LOC_LIBRARIUM_WAY);
                         MageHears(CONVERSATION_UNSTABLE_ENERGY, 0, Get(NPC_AZUREGOS));
                     }
                     if (!_librariumReached && Get(NPC_AZUREGOS) && player->GetExactDist(LibrariumMiddle) < 45.0f)
@@ -1101,7 +1098,7 @@ private:
     TaskScheduler _scheduler;
 };
 
-// 106751 - Unstable Energy: it goes off again and again, whoever is near
+// 106751 - Unstable Energy: it goes off every 6 to 11 seconds, whoever is near. Those on the ground have the larger of its two spells
 struct npc_nexus_vault_unstable_energy : public ScriptedAI
 {
     npc_nexus_vault_unstable_energy(Creature* creature) : ScriptedAI(creature) { }
@@ -1111,29 +1108,28 @@ struct npc_nexus_vault_unstable_energy : public ScriptedAI
         me->SetReactState(REACT_PASSIVE);
         me->SetDisableGravity(true);
         SetCombatMovement(false);
-        // The second of its spells would throw it away too
-        me->ApplySpellImmune(0, IMMUNITY_EFFECT, SPELL_EFFECT_KNOCK_BACK, true);
-        _timer = urand(0, 2800);
+        // The larger spell throws its caster too, and nothing is immune to it
+        me->SetControlled(true, UNIT_STATE_ROOT);
+        _timer = urand(0, 11000);
     }
 
     void EnterEvadeMode(EvadeReason /*why*/) override { }
 
     void UpdateAI(uint32 diff) override
     {
-        _timer += diff;
-        if (_timer < 2800)
+        if (_timer > diff)
+        {
+            _timer -= diff;
             return;
+        }
 
-        _timer = 0;
-        if (!me->SelectNearestPlayer(60.0f))
-            return;
-        DoCastSelf(_second ? SPELL_UNSTABLE_ENERGY_2 : SPELL_UNSTABLE_ENERGY_1);
-        _second = !_second;
+        _timer = urand(6000, 11000);
+        if (me->SelectNearestPlayer(60.0f))
+            DoCastSelf(me->HasStringId("UnstableEnergyGround") ? SPELL_UNSTABLE_ENERGY_2 : SPELL_UNSTABLE_ENERGY_1);
     }
 
 private:
     uint32 _timer = 0;
-    bool _second = false;
 };
 
 // 106747 - Azuregos, an elf, who goes with the mage
@@ -1280,7 +1276,9 @@ struct npc_echo_of_aluneth : public ScriptedAI
         {
             if (Later(barrage))
                 return;
-            me->SetFacingTo(BarrageFacing);
+            // At whom it fights when the cast begins, and that way until the last orb is out
+            _barrageFacing = me->GetAbsoluteAngle(me->GetVictim());
+            me->SetFacingTo(_barrageFacing);
             DoCastSelf(SPELL_ARCANE_BARRAGE);
             barrage.Repeat(28s, 37s);
         });
@@ -1298,6 +1296,8 @@ struct npc_echo_of_aluneth : public ScriptedAI
         _scheduler.Update(diff);
     }
 
+    float GetBarrageFacing() const { return _barrageFacing; }
+
 private:
     bool Later(TaskContext& task) const
     {
@@ -1308,6 +1308,7 @@ private:
     }
 
     TaskScheduler _scheduler;
+    float _barrageFacing = 0.0f;
 };
 
 // 106712 - Nexus-Prince Bilaal, before the void takes him
@@ -1733,9 +1734,13 @@ class spell_nexus_vault_arcane_barrage : public SpellScript
         float const distance = behind ? frand(0.0f, 10.0f) : 15.0f;
         float const back = behind ? 30.0f : 0.0f;
         Position pos = GetCaster()->GetPosition();
-        pos.m_positionX += distance * std::cos(angle) - back * std::cos(BarrageFacing);
-        pos.m_positionY += distance * std::sin(angle) - back * std::sin(BarrageFacing);
-        pos.SetOrientation(BarrageFacing);
+        float facing = pos.GetOrientation();
+        if (Creature* echo = GetCaster()->ToCreature())
+            if (npc_echo_of_aluneth const* ai = dynamic_cast<npc_echo_of_aluneth const*>(echo->AI()))
+                facing = ai->GetBarrageFacing();
+        pos.m_positionX += distance * std::cos(angle) - back * std::cos(facing);
+        pos.m_positionY += distance * std::sin(angle) - back * std::sin(facing);
+        pos.SetOrientation(facing);
         dest.Relocate(pos);
     }
 
