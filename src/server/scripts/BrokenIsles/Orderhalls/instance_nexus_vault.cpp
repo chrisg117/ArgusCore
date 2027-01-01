@@ -81,6 +81,9 @@ enum Misc
     ACTION_FIGHT                        = 1,
     ACTION_BILAAL_BEATEN                = 2,
     ACTION_TO_THE_LEDGE                 = 3,
+    ACTION_INTO_THE_LIBRARIUM           = 4,
+    ACTION_BESIDE_THE_ECHO              = 5,
+    ACTION_WITH_THE_MAGE                = 6,
 
     DATA_BILAAL_DEAD                    = 1,
     DATA_SCROLL_PLACED                  = 2,
@@ -240,6 +243,10 @@ constexpr Position VaultEntrance = { 3723.76f, 7359.61f, 266.8f };
 constexpr Position AzuregosFreed = { 3864.689f, 7359.581f, 268.038f, 2.619f };
 constexpr Position LibrariumMiddle = { 4067.622f, 7453.76f, 267.394f, 6.169f };
 constexpr Position EchoAppears = { 4067.734f, 7453.73f, 267.394f, 3.032f };
+// The round middle of the Librarium is an island of the navigation mesh: no path leads over its bridge
+constexpr Position LibrariumBridge = { 4103.964f, 7458.104f, 267.342f };
+constexpr Position AzuregosInTheLibrarium = { 4060.566f, 7448.917f, 267.391f };
+constexpr Position AzuregosBesideTheEcho = { 4076.689f, 7450.474f, 267.391f };
 constexpr Position BeforeTheRift = { 4197.0f, 7417.1f, 262.6f };
 // The elf runs ahead to the ledge, and leaps off it to come back as the dragon
 constexpr Position AzuregosOnTheLedge = { 4200.02f, 7415.8f, 262.94f };
@@ -453,9 +460,11 @@ public:
                 case STEP_ECHOES_OF_ANCIENT_POWER:
                     SetEntranceLocation(SAFE_LOC_LIBRARIUM);
                     instance->SummonCreature(NPC_ECHO_OF_ALUNETH, EchoAppears);
+                    _scheduler.Schedule(550ms, [this](TaskContext) { Act(NPC_AZUREGOS, ACTION_BESIDE_THE_ECHO); });
                     break;
                 case STEP_THE_WAY_OUT_IS_THROUGH:
                     MageHears(CONVERSATION_ECHO_DEFEATED, 1, Get(NPC_AZUREGOS));
+                    Act(NPC_AZUREGOS, ACTION_WITH_THE_MAGE);
                     instance->SpawnGroupSpawn(SPAWN_GROUP_BILAAL, true);
                     instance->SummonCreature(NPC_CHANNELER, ChannelerPlace);
                     for (std::size_t i = 0; i < 2; ++i)
@@ -598,10 +607,21 @@ public:
             SetEntranceLocation(SAFE_LOC_LIBRARIUM_WAY);
             _credits.Trigger(EVENT_LIBRARIUM_REACHED);
             Speech(SAY_AZUREGOS_LIBRARIUM, { 0ms, 8000ms, 16500ms, 26200ms });
+            // He runs ahead to the middle of the room, and speaks on the way
+            Act(NPC_AZUREGOS, ACTION_INTO_THE_LIBRARIUM);
+            _scheduler.Schedule(26200ms, [this](TaskContext)
+            {
+                if (Creature* azuregos = Get(NPC_AZUREGOS))
+                    if (Player* mage = FindScenarioPlayer(instance))
+                        azuregos->SetFacingToObject(mage);
+            });
             _scheduler.Schedule(31700ms, [this](TaskContext)
             {
                 if (Creature* azuregos = Get(NPC_AZUREGOS))
+                {
+                    azuregos->SetFacingTo(0.6283f);
                     azuregos->HandleEmoteCommand(EMOTE_ONESHOT_POINT);
+                }
                 if (Creature* bunny = instance->SummonCreature(NPC_DAVES_BUNNY, LibrariumMiddle, nullptr, 9s))
                     bunny->CastSpell(bunny, SPELL_ECHO_SPAWN, true);
             });
@@ -950,7 +970,7 @@ struct npc_nexus_vault_scion : public ScriptedAI
         {
             case NPC_SCION_OF_FIRE:
                 Every(1ms, 2500ms, SPELL_FIREBALL, true);
-                Every(6s, 9s, SPELL_BLAZE, false);
+                Every(4700ms, 9s, SPELL_BLAZE, false);
                 break;
             case NPC_SCION_OF_ICE:
                 Every(1ms, 2500ms, SPELL_FROSTBOLT, true);
@@ -1135,6 +1155,10 @@ private:
 // 106747 - Azuregos, an elf, who goes with the mage
 struct npc_azuregos_companion : public ScriptedAI
 {
+    static constexpr uint32 POINT_BRIDGE = 1;
+    static constexpr uint32 POINT_PLACE = 2;
+    static constexpr uint32 POINT_ACROSS = 3;
+
     npc_azuregos_companion(Creature* creature) : ScriptedAI(creature) { }
 
     void JustAppeared() override
@@ -1151,13 +1175,61 @@ struct npc_azuregos_companion : public ScriptedAI
             damage = 0;
     }
 
-    // Ahead to the ledge, whatever he was doing and however far behind he was
     void DoAction(int32 action) override
     {
-        if (action != ACTION_TO_THE_LEDGE)
+        switch (action)
+        {
+            case ACTION_INTO_THE_LIBRARIUM:
+                TakePlace(AzuregosInTheLibrarium, true);
+                break;
+            case ACTION_BESIDE_THE_ECHO:
+                TakePlace(AzuregosBesideTheEcho, false);
+                break;
+            case ACTION_WITH_THE_MAGE:
+                _keepsPlace = false;
+                _onTheWay = false;
+                if (Player* mage = FindScenarioPlayer(me->GetMap()))
+                    Follow(mage);
+                break;
+            case ACTION_TO_THE_LEDGE:
+                ToTheLedge();
+                break;
+            default:
+                break;
+        }
+    }
+
+    void MovementInform(uint32 type, uint32 id) override
+    {
+        if (type != POINT_MOTION_TYPE || !_onTheWay)
             return;
 
+        switch (id)
+        {
+            case POINT_BRIDGE:
+                me->m_Events.AddEventAtOffset([this]()
+                {
+                    if (_onTheWay && _keepsPlace)
+                        me->GetMotionMaster()->MovePoint(POINT_PLACE, _place, false);
+                }, 1ms);
+                break;
+            case POINT_PLACE:
+                _onTheWay = false;
+                break;
+            case POINT_ACROSS:
+                // Follows again with the next update
+                _onTheWay = false;
+                break;
+            default:
+                break;
+        }
+    }
+
+    // Ahead to the ledge, whatever he was doing and however far behind he was
+    void ToTheLedge()
+    {
         _atTheLedge = true;
+        _onTheWay = false;
         me->InterruptNonMeleeSpells(true);
         me->GetMotionMaster()->Clear();
         if (Player* mage = FindScenarioPlayer(me->GetMap()); mage && !me->IsWithinDist(mage, 20.0f))
@@ -1182,7 +1254,18 @@ struct npc_azuregos_companion : public ScriptedAI
         if (!mage || !mage->IsAlive())
             return;
 
-        if (!me->IsWithinDist(mage, 60.0f))
+        // In the Librarium he has places of his own, and fights from there
+        if (_onTheWay)
+        {
+            // Something may have held him up
+            _stood = me->isMoving() ? 0 : _stood + 1;
+            if (_stood < 3)
+                return;
+            _onTheWay = false;
+        }
+        _stood = 0;
+
+        if (!_keepsPlace && !me->IsWithinDist(mage, 60.0f))
         {
             me->InterruptNonMeleeSpells(true);
             me->NearTeleportTo(mage->GetNearPosition(3.0f, float(M_PI) / 2.0f));
@@ -1191,7 +1274,7 @@ struct npc_azuregos_companion : public ScriptedAI
         }
 
         // A mage who runs on is not left alone for a fight
-        if (_fighting && !me->IsWithinDist(mage, 30.0f))
+        if (!_keepsPlace && _fighting && !me->IsWithinDist(mage, 30.0f))
         {
             me->InterruptNonMeleeSpells(true);
             Follow(mage);
@@ -1202,8 +1285,24 @@ struct npc_azuregos_companion : public ScriptedAI
             return;
 
         // The mage was away
-        if (!_fighting && me->GetMotionMaster()->GetCurrentMovementGeneratorType() != FOLLOW_MOTION_TYPE)
+        if (!_keepsPlace && !_fighting && me->GetMotionMaster()->GetCurrentMovementGeneratorType() != FOLLOW_MOTION_TYPE)
             Follow(mage);
+
+        // Left standing where the navigation mesh ends: over the bridge of the Librarium, or straight to the mage he still sees
+        if (!_keepsPlace && !_fighting && !me->isMoving() && !me->IsWithinDist(mage, 8.0f))
+        {
+            auto onTheIsland = [](Unit const* unit) { return unit->GetExactDist(LibrariumMiddle) < 29.0f; };
+            if (onTheIsland(me) != onTheIsland(mage) && me->GetExactDist(LibrariumBridge) > 5.0f)
+            {
+                GoAcross(LibrariumBridge, !onTheIsland(me), 0.0f);
+                return;
+            }
+            if (!mage->IsFalling() && std::abs(me->GetPositionZ() - mage->GetPositionZ()) < 3.0f && me->IsWithinLOSInMap(mage))
+            {
+                GoAcross(mage->GetPosition(), false, 3.0f);
+                return;
+            }
+        }
 
         // He fights whom the mage fights
         Unit* target = mage->IsInCombat() ? mage->GetVictim() : nullptr;
@@ -1216,7 +1315,7 @@ struct npc_azuregos_companion : public ScriptedAI
             return;
         }
 
-        if (!me->IsWithinDist(mage, 30.0f) || !me->IsWithinDist(target, 28.0f) || !me->IsWithinLOSInMap(target))
+        if ((!_keepsPlace && !me->IsWithinDist(mage, 30.0f)) || !me->IsWithinDist(target, 28.0f) || !me->IsWithinLOSInMap(target))
         {
             if (_fighting)
                 Follow(mage);
@@ -1240,9 +1339,42 @@ struct npc_azuregos_companion : public ScriptedAI
     }
 
 private:
+    void TakePlace(Position const& place, bool overTheBridge)
+    {
+        _place = place;
+        _keepsPlace = true;
+        _onTheWay = true;
+        _fighting = false;
+        me->InterruptNonMeleeSpells(true);
+        me->GetMotionMaster()->Clear();
+        // One who was left behind sets out from the mage's side
+        if (Player* mage = FindScenarioPlayer(me->GetMap()); mage && me->GetExactDist(place) > 65.0f)
+            me->NearTeleportTo(mage->GetNearPosition(3.0f, float(M_PI) / 2.0f));
+        // A move in the same update as the teleport would start from the old place and undo it
+        me->m_Events.AddEventAtOffset([this, overTheBridge]()
+        {
+            if (!_onTheWay || !_keepsPlace)
+                return;
+            if (overTheBridge)
+                me->GetMotionMaster()->MovePoint(POINT_BRIDGE, LibrariumBridge);
+            else
+                me->GetMotionMaster()->MovePoint(POINT_PLACE, _place, false);
+        }, 200ms);
+    }
+
+    void GoAcross(Position const& to, bool generatePath, float distance)
+    {
+        _onTheWay = true;
+        me->GetMotionMaster()->Clear();
+        me->GetMotionMaster()->MovePoint(POINT_ACROSS, to, generatePath, {}, {}, MovementWalkRunSpeedSelectionMode::ForceRun, distance);
+    }
+
     void Follow(Player* mage)
     {
         _fighting = false;
+        if (_keepsPlace)
+            return;
+
         me->SetFaction(mage->GetFaction());
         me->GetMotionMaster()->Clear();
         me->GetMotionMaster()->MoveFollow(mage, 3.0f, ChaseAngle(float(M_PI) / 2.0f));
@@ -1251,6 +1383,10 @@ private:
     uint32 _timer = 0;
     uint32 _evocation = 20000;
     bool _atTheLedge = false;
+    Position _place;
+    bool _keepsPlace = false;
+    bool _onTheWay = false;
+    uint8 _stood = 0;
     bool _fighting = false;
 };
 
