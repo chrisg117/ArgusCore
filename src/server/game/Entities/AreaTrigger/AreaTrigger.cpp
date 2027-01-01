@@ -763,7 +763,14 @@ void AreaTrigger::HandleUnitEnterExit(std::vector<Unit*> const& newTargetList)
     for (Unit* unit : newTargetList)
     {
         if (exitUnits.erase(unit->GetGUID()) == 0) // erase(key_type) returns number of elements erased
+        {
+            // On the way to another place, and here only until the client has answered: who is revived by a release must not
+            // enter again what killed them
+            if (Player const* player = unit->ToPlayer(); player && player->IsBeingTeleportedNear())
+                continue;
+
             enteringUnits.push_back(unit);
+        }
 
         _insideUnits.insert(unit->GetGUID());
     }
