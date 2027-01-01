@@ -52,6 +52,7 @@ b7272eed, ae6d2cd2).
 |---|---|---|
 | 2026-12-16 | Skyhold (warrior): Aerylia as the giver of the Skyjump down to Dalaran, the Skyjump's jump point below Skyhold's edge, and the SkyJump landing cast on arrival | `sql/updates/world/master/2026_12_16_00`; `zone_orderhall_warrior.cpp` |
 | 2026-12-31 | Dalaran (Broken Isles), taken from upstream ArgusCore, which imported it from AshamaneCore's world database and compared it with DestinyCore's: the city's people and objects, vendor stock, trainers, some weapons and gossip links, NPC flags, and the places of bankers, mailboxes and portals. Changed: spawns we already had, the Hall of Shadows, quest characters and the Violet Hold's guards left out; poses and levels from retail sniffs | `sql/updates/world/master/2026_12_31_05` to `_07` |
+| 2027-01-01 | Dalaran's portals in the Chamber of the Guardian and the Greyfang Enclave: nine places and facings, taken from upstream ArgusCore. Changed: the Horde's Shattrath portal shares the Alliance one's place | `sql/updates/world/master/2027_01_01_01` |
 
 ## Read for comparison
 
