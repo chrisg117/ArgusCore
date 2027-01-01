@@ -1715,6 +1715,33 @@ private:
     bool _hit = false;
 };
 
+// Each icicle starts at the Scion and flies to a place of its own before it: within 20 yards around the middle, 23 yards ahead
+struct at_nexus_vault_icicle : at_nexus_vault_missile<SPELL_ICICLE_HIT, false>
+{
+    using at_nexus_vault_missile::at_nexus_vault_missile;
+
+    void OnInitialize() override
+    {
+        Unit* scion = at->GetCaster();
+        if (!scion)
+            return;
+
+        float const angle = frand(0.0f, 2.0f * float(M_PI));
+        float const away = 20.0f * std::sqrt(rand_norm());
+        float const ahead = 23.0f + away * std::cos(angle);
+        float const aside = away * std::sin(angle);
+        Position const from = scion->GetPosition();
+        Position to = from;
+        scion->MovePositionToFirstCollision(to, std::hypot(ahead, aside), std::atan2(aside, ahead));
+
+        at->Relocate(from);
+        at->RelocateStationaryPosition(from);
+        G3D::Vector3 const start(from.GetPositionX(), from.GetPositionY(), from.GetPositionZ());
+        G3D::Vector3 const end(to.GetPositionX(), to.GetPositionY(), to.GetPositionZ());
+        at->InitSplines({ start, start, end, end });
+    }
+};
+
 // The orbs of the barrage are gone at the end of their way
 struct at_nexus_vault_barrage_orb : at_nexus_vault_missile<SPELL_ARCANE_BARRAGE_HIT, true>
 {
@@ -1840,7 +1867,6 @@ private:
 
 // 6671 - Gravity Bomb: it lies there for 45 s until somebody steps on it
 using at_nexus_vault_gravity_bomb = at_nexus_vault_missile<SPELL_GRAVITY_BOMB_HIT, true>;
-using at_nexus_vault_icicle = at_nexus_vault_missile<SPELL_ICICLE_HIT, false>;
 using at_nexus_vault_arcane_orb = at_nexus_vault_missile<SPELL_ARCANE_ORB_HIT, false>;
 using at_nexus_vault_barrage = NexusVault::at_nexus_vault_barrage_orb;
 
