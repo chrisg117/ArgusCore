@@ -4129,10 +4129,12 @@ void GameObject::BuildValuesUpdateWithMask(uint8 updateType, ByteBuffer* data, P
                     if (!MeetsInteractCondition(target))
                         dynFlags |= GO_DYNFLAG_LO_NO_INTERACT;
 
-                    if (SpawnMetadata const* data = sObjectMgr->GetSpawnMetadata(SPAWN_TYPE_GAMEOBJECT, GetSpawnId()))
-                        if (data->spawnTrackingData && !data->spawnTrackingQuestObjectives.empty())
-                            if (target->GetSpawnTrackingStateByObjectives(data->spawnTrackingData->SpawnTrackingId, data->spawnTrackingQuestObjectives) != SpawnTrackingState::Active)
-                                dynFlags &= ~GO_DYNFLAG_LO_ACTIVATE;
+                    // a quest giver is used after its objective is done, to hand the quest in
+                    if (GetGoType() != GAMEOBJECT_TYPE_QUESTGIVER)
+                        if (SpawnMetadata const* data = sObjectMgr->GetSpawnMetadata(SPAWN_TYPE_GAMEOBJECT, GetSpawnId()))
+                            if (data->spawnTrackingData && !data->spawnTrackingQuestObjectives.empty())
+                                if (target->GetSpawnTrackingStateByObjectives(data->spawnTrackingData->SpawnTrackingId, data->spawnTrackingQuestObjectives) != SpawnTrackingState::Active)
+                                    dynFlags &= ~GO_DYNFLAG_LO_ACTIVATE;
                 }
 
                 *data << ((uint32(pathProgress) << 16) | uint32(dynFlags));
@@ -4164,9 +4166,8 @@ void GameObject::BuildValuesUpdateWithMask(uint8 updateType, ByteBuffer* data, P
                 uint32 stateWorldEffectId = m_uint32Values[index];
 
                 // TODO: TheLegionPreservationProject: multiple world effects?
-                if (IsCreature())
-                    if (SpawnTrackingStateData const* spawnTrackingStateData = GetSpawnTrackingStateDataForPlayer(target))
-                        stateWorldEffectId = spawnTrackingStateData->StateWorldEffects.empty() ? 0 : spawnTrackingStateData->StateWorldEffects[0];
+                if (SpawnTrackingStateData const* spawnTrackingStateData = GetSpawnTrackingStateDataForPlayer(target))
+                    stateWorldEffectId = spawnTrackingStateData->StateWorldEffects.empty() ? 0 : spawnTrackingStateData->StateWorldEffects[0];
 
                 *data << stateWorldEffectId;
             }
@@ -4174,9 +4175,8 @@ void GameObject::BuildValuesUpdateWithMask(uint8 updateType, ByteBuffer* data, P
             {
                 uint32 stateSpellVisualId = m_uint32Values[index];
 
-                if (IsCreature())
-                    if (SpawnTrackingStateData const* spawnTrackingStateData = GetSpawnTrackingStateDataForPlayer(target))
-                        stateSpellVisualId = spawnTrackingStateData->StateSpellVisualId.value_or(0);
+                if (SpawnTrackingStateData const* spawnTrackingStateData = GetSpawnTrackingStateDataForPlayer(target))
+                    stateSpellVisualId = spawnTrackingStateData->StateSpellVisualId.value_or(0);
 
                 *data << stateSpellVisualId;
             }
@@ -4184,9 +4184,8 @@ void GameObject::BuildValuesUpdateWithMask(uint8 updateType, ByteBuffer* data, P
             {
                 uint32 stateAnimId = m_uint32Values[index];
 
-                if (IsCreature())
-                    if (SpawnTrackingStateData const* spawnTrackingStateData = GetSpawnTrackingStateDataForPlayer(target))
-                        stateAnimId = spawnTrackingStateData->StateAnimId.value_or(stateAnimId);
+                if (SpawnTrackingStateData const* spawnTrackingStateData = GetSpawnTrackingStateDataForPlayer(target))
+                    stateAnimId = spawnTrackingStateData->StateAnimId.value_or(stateAnimId);
 
                 *data << stateAnimId;
             }
@@ -4194,9 +4193,8 @@ void GameObject::BuildValuesUpdateWithMask(uint8 updateType, ByteBuffer* data, P
             {
                 uint32 stateAnimKitId = m_uint32Values[index];
 
-                if (IsCreature())
-                    if (SpawnTrackingStateData const* spawnTrackingStateData = GetSpawnTrackingStateDataForPlayer(target))
-                        stateAnimKitId = spawnTrackingStateData->StateAnimKitId.value_or(0);
+                if (SpawnTrackingStateData const* spawnTrackingStateData = GetSpawnTrackingStateDataForPlayer(target))
+                    stateAnimKitId = spawnTrackingStateData->StateAnimKitId.value_or(0);
 
                 *data << stateAnimKitId;
             }
