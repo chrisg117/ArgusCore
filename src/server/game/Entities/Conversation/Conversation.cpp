@@ -22,6 +22,7 @@
 #include "Creature.h"
 #include "CreatureAISelector.h"
 #include "DB2Stores.h"
+#include "GameTime.h"
 #include "IteratorPair.h"
 #include "Log.h"
 #include "Map.h"
@@ -31,6 +32,7 @@
 #include "Unit.h"
 #include "UpdateData.h"
 #include "WorldSession.h"
+#include <atomic>
 
 Conversation::Conversation() : WorldObject(false), _duration(0)
 {
@@ -90,13 +92,22 @@ void Conversation::Remove()
     }
 }
 
+// It seems the client does not play a conversation again whose guid it has already played, until it is closed. Counted per map, the first
+// conversation of an instance had the same guid on every visit, so they are counted for the whole realm, from a start that
+// a restart of the server does not repeat
+static ObjectGuid::LowType GenerateConversationLowGuid()
+{
+    static std::atomic<ObjectGuid::LowType> next(ObjectGuid::LowType(GameTime::GetStartTime()) << 8);
+    return (next++ & ObjectGuid::GetMaxCounter(HighGuid::Conversation));
+}
+
 Conversation* Conversation::CreateConversation(uint32 conversationEntry, Unit* creator, Position const& pos, ObjectGuid privateObjectOwner, SpellInfo const* spellInfo /*= nullptr*/, bool autoStart /*= true*/)
 {
     ConversationTemplate const* conversationTemplate = sConversationDataStore->GetConversationTemplate(conversationEntry);
     if (!conversationTemplate)
         return nullptr;
 
-    ObjectGuid::LowType lowGuid = creator->GetMap()->GenerateLowGuid<HighGuid::Conversation>();
+    ObjectGuid::LowType lowGuid = GenerateConversationLowGuid();
 
     Conversation* conversation = new Conversation();
     conversation->Create(lowGuid, conversationEntry, creator->GetMap(), creator, pos, privateObjectOwner, spellInfo);
