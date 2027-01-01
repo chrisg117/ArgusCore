@@ -53,6 +53,8 @@ enum Misc
     MAP_NEXUS_VAULT                     = 1583,
     SCENARIO_THE_NEXUS_VAULT            = 1101,
     SPAWN_GROUP_BILAAL                  = 15830,
+    FACTION_TUNNEL_ABERRANT             = 1814,
+    FACTION_TUNNEL_STALKER              = 1965,
     ITEM_ALUNETH                        = 127857,
 
     SAFE_LOC_START                      = 5448,
@@ -78,6 +80,7 @@ enum Misc
 
     ACTION_FIGHT                        = 1,
     ACTION_BILAAL_BEATEN                = 2,
+    ACTION_TO_THE_LEDGE                 = 3,
 
     DATA_BILAAL_DEAD                    = 1,
     DATA_SCROLL_PLACED                  = 2,
@@ -85,6 +88,10 @@ enum Misc
 
     POINT_BEFORE_THE_PLATFORM           = 1,
     POINT_OVER_THE_PLATFORM             = 2,
+    POINT_LANDING                       = 3,
+
+    // Never shown: Aluneth is taken at the click
+    GOSSIP_MENU_ALUNETH                 = 106756,
 
     ANIM_TIER_HOVERING                  = 3,
 };
@@ -102,6 +109,7 @@ enum Creatures
     NPC_ECHO_OF_ALUNETH                 = 106706,
     NPC_BILAAL                          = 106708,
     NPC_STALKER                         = 106710,
+    NPC_ABERRANT                        = 106569,
     NPC_CHANNELER                       = 106711,
     NPC_BILAAL_BEFORE                   = 106712,
     NPC_AZUREGOS                        = 106747,
@@ -134,10 +142,19 @@ enum Conversations
 enum Spells
 {
     SPELL_VOID_BINDING                  = 208026,
+    SPELL_ARCANE_SHIELD                 = 209811,
     SPELL_AZUREGOS_TRANSFORM            = 207752,
+    SPELL_AZUREGOS_TRANSFORM_LANDED     = 207897,
+
+    DISPLAY_AZUREGOS_ELF                = 68826,
+    ANIM_KIT_WALKS_HURT                 = 5001,
+
     SPELL_ARCANE_MISSILES_AZUREGOS      = 227734,
     SPELL_IMPROVED_EVOCATION            = 211765,
     SPELL_CONVERSATION_RIFT             = 211763,
+    SPELL_COSMETIC_ALPHA_STATE_0        = 228258,
+
+    SPELL_VISUAL_AZUREGOS_CHANGES       = 49798,
     SPELL_AZUREGOS_CHANNEL              = 223908,
     SPELL_SUMMON_PORTAL                 = 203523,
 
@@ -151,13 +168,19 @@ enum Spells
     SPELL_ARCANE_ORB_HIT                = 209852,
     SPELL_DARK_EMPOWERMENT              = 227731,
     SPELL_NETHERBLADE                   = 209308,
+    SPELL_ARCANE_BARRAGE_ABERRANT       = 215999,
+    SPELL_ARCANE_MISSILES_ABERRANT      = 209856,
+    SPELL_QUICKENING_ABERRANT           = 227380,
     SPELL_SHADOWSTEP                    = 209309,
     SPELL_UNSTABLE_ENERGY_1             = 211755,
     SPELL_UNSTABLE_ENERGY_2             = 211748,
+    SPELL_UNSTABLE_GROUND               = 211750,
 
     SPELL_ECHO_SPAWN                    = 211768,
     SPELL_ARCANE_MISSILES               = 209856,
     SPELL_ARCANE_BARRAGE                = 216901,
+    SPELL_ARCANE_BARRAGE_BEHIND         = 216903,
+    SPELL_ARCANE_BARRAGE_AROUND         = 216904,
     SPELL_ARCANE_BARRAGE_HIT            = 216906,
     SPELL_QUICKENING                    = 216908,
 
@@ -191,6 +214,12 @@ enum Spells
     SPELL_ALUNETH                       = 211954,
 };
 
+enum AnimKits
+{
+    ANIM_KIT_LIES_DOWN                  = 9627,
+    ANIM_KIT_GETS_UP                    = 9626
+};
+
 enum Texts
 {
     SAY_AZUREGOS_LIBRARIUM              = 0, // four
@@ -207,13 +236,25 @@ enum Texts
 
 constexpr uint32 SOUND_ALUNETH_FREED = 64075;
 
+constexpr Position VaultEntrance = { 3723.76f, 7359.61f, 266.8f };
 constexpr Position AzuregosFreed = { 3864.689f, 7359.581f, 268.038f, 2.619f };
+// The Echo looks this way while the barrage flies, wherever the mage is
+constexpr float BarrageFacing = 5.8998f;
 constexpr Position LibrariumMiddle = { 4067.622f, 7453.76f, 267.394f, 6.169f };
 constexpr Position EchoAppears = { 4067.734f, 7453.73f, 267.394f, 3.032f };
 constexpr Position BeforeTheRift = { 4197.0f, 7417.1f, 262.6f };
+// The elf runs ahead to the ledge, and leaps off it to come back as the dragon
+constexpr Position AzuregosOnTheLedge = { 4200.02f, 7415.8f, 262.94f };
+constexpr Position AzuregosLeaps = { 4199.46f, 7405.51f, 268.746f };
 constexpr Position AzuregosAtTheRift = { 4197.229f, 7408.315f, 257.944f, 1.613f };
 // Off his back at the rift again, if the flight breaks
 constexpr Position MageAtTheRift = { 4196.1f, 7421.4f, 262.2f, 4.71f };
+// Bilaal beaten, the dragon comes in over the platform, lands, and walks to where he opens the portal as the elf
+constexpr Position AzuregosTurnsIn = { 4239.048f, 7156.74f, 281.055f };
+constexpr Position AzuregosOverhead = { 4210.805f, 7104.813f, 291.9f };
+constexpr Position AzuregosLands = { 4210.805f, 7104.813f, 268.1875f };
+constexpr Position AzuregosWalksBy = { 4206.639f, 7095.286f, 268.4375f };
+constexpr Position AzuregosOpensPortal = { 4203.973f, 7089.759f, 268.1875f, 5.236f };
 constexpr Position BilaalAppears = { 4211.827f, 7105.71f, 268.904f, 1.433f };
 constexpr Position PortalToTheVaultPlace = { 4210.876f, 7089.679f, 267.538f, 1.732f };
 constexpr Position PortalToTheNexusPlace = { 1152.585f, 1002.016f, 309.289f, 2.212f };
@@ -226,6 +267,8 @@ static std::array<Position, 4> const CrosswindPlaces =
     { 4191.6763f, 7098.7456f, 268.2f }, { 4190.3975f, 7112.893f, 268.2f }, { 4204.652f, 7127.2725f, 268.2f }, { 4226.145f, 7088.5815f, 277.12f }
 }};
 constexpr float BelowThePlatformZ = 245.0f;
+// A client that is slow to answer falls on through the wind, and dies below the floor of the map at about 180
+constexpr float ThroughTheWindZ = 225.0f;
 
 // Three of the ethereals come out of the way to the rift when the Echo is gone
 constexpr Position ChannelerPlace = { 4172.044f, 7467.846f, 265.403f, 2.294f };
@@ -257,17 +300,21 @@ struct ProjectionRing
     float Radius;
     uint32 Count;
 };
-// All of them go round at one speed: 10.6 s for a radius of 10 yards
+// 10.6 s round a circle of 10 yards; the later ones are a little faster
 constexpr float ProjectionSpeed = 5.92f;
+constexpr float LaterProjectionSpeed = 6.37f;
+// The later ones come out from under Aluneth, fly outward and go round from there
+constexpr Position ProjectionsComeFrom = { 1117.3f, 1047.9f, 307.31f };
+constexpr float DomeRadius = 8.0f;
 static std::array<ProjectionRing, 5> const FirstProjections =
 {{
     { 1094.2f, 1078.4f, 309.9f, 10.0f, 2 }, { 1099.0f, 1013.9f, 309.9f, 10.0f, 2 }, { 1156.2f, 1056.6f, 309.9f, 10.0f, 2 },
-    { 1117.6f, 1048.0f, 308.9f, 15.0f, 2 }, { 1117.6f, 1048.0f, 308.9f, 20.0f, 2 }
+    { 1117.3f, 1047.9f, 308.9f, 15.0f, 2 }, { 1117.3f, 1047.9f, 308.9f, 20.0f, 2 }
 }};
 static std::array<ProjectionRing, 6> const LaterProjections =
 {{
-    { 1117.6f, 1048.0f, 308.9f, 25.0f, 2 }, { 1117.6f, 1048.0f, 309.9f, 30.0f, 2 }, { 1117.6f, 1048.0f, 309.9f, 35.0f, 2 },
-    { 1117.6f, 1048.0f, 309.9f, 40.0f, 2 }, { 1117.6f, 1048.0f, 309.9f, 45.0f, 2 }, { 1117.6f, 1048.0f, 310.9f, 50.0f, 4 }
+    { 1117.3f, 1047.9f, 308.9f, 25.0f, 2 }, { 1117.3f, 1047.9f, 309.9f, 30.0f, 2 }, { 1117.3f, 1047.9f, 309.9f, 35.0f, 2 },
+    { 1117.3f, 1047.9f, 309.9f, 40.0f, 2 }, { 1117.3f, 1047.9f, 309.9f, 45.0f, 2 }, { 1117.3f, 1047.9f, 310.9f, 50.0f, 4 }
 }};
 
 class instance_nexus_vault : public InstanceMapScript
@@ -291,7 +338,6 @@ public:
             _started = true;
             if (InstanceScenario* scenario = sScenarioMgr->CreateInstanceScenario(instance, SCENARIO_THE_NEXUS_VAULT))
                 instance->SetInstanceScenario(scenario);
-            _scheduler.Schedule(15s, [this](TaskContext) { MageHears(CONVERSATION_AZUREGOS_BOUND); });
         }
 
         void OnCreatureCreate(Creature* creature) override
@@ -422,9 +468,7 @@ public:
                         }
                     break;
                 case STEP_CONSUMED_BY_VOID:
-                    if (Creature* azuregos = Get(NPC_AZUREGOS))
-                        azuregos->DespawnOrUnsummon();
-                    _dragonWaits = true;
+                    AzuregosBecomesTheDragon();
                     break;
                 case STEP_BREAKING_AND_BINDING:
                     BilaalIsBeaten();
@@ -440,6 +484,12 @@ public:
             switch (_stepId)
             {
                 case STEP_THE_AZURE_PRISONER:
+                    // He speaks with the first steps in, however long the mage stands at the entrance
+                    if (!_prisonerHeard && player->GetExactDist2d(VaultEntrance) > 5.0f)
+                    {
+                        _prisonerHeard = true;
+                        MageHears(CONVERSATION_AZUREGOS_BOUND);
+                    }
                     if (Creature* fire = Get(NPC_SCION_OF_FIRE); fire && fire->IsEngaged() && !_bondsHeard)
                     {
                         _bondsHeard = true;
@@ -465,7 +515,7 @@ public:
                         LibrariumReached();
                     break;
                 case STEP_THE_WAY_OUT_IS_THROUGH:
-                    if (!_riftReached && player->GetExactDist(BeforeTheRift) < 12.0f)
+                    if (!_riftReached && player->GetExactDist(BeforeTheRift) < 27.0f)
                         RiftReached();
                     break;
                 case STEP_CONSUMED_BY_VOID:
@@ -529,6 +579,8 @@ public:
                 return;
 
             bound->RemoveAurasDueToSpell(SPELL_VOID_BINDING);
+            bound->SetAIAnimKitId(0);
+            bound->PlayOneShotAnimKitId(ANIM_KIT_GETS_UP);
             MageHears(CONVERSATION_AZUREGOS_FREE, 0, bound);
             _scheduler.Schedule(45600ms, [this](TaskContext)
             {
@@ -551,6 +603,8 @@ public:
             Speech(SAY_AZUREGOS_LIBRARIUM, { 0ms, 8000ms, 16500ms, 26200ms });
             _scheduler.Schedule(31700ms, [this](TaskContext)
             {
+                if (Creature* azuregos = Get(NPC_AZUREGOS))
+                    azuregos->HandleEmoteCommand(EMOTE_ONESHOT_POINT);
                 if (Creature* bunny = instance->SummonCreature(NPC_DAVES_BUNNY, LibrariumMiddle, nullptr, 9s))
                     bunny->CastSpell(bunny, SPELL_ECHO_SPAWN, true);
             });
@@ -563,13 +617,41 @@ public:
         void RiftReached()
         {
             _riftReached = true;
-            Speech(SAY_AZUREGOS_RIFT, { 0ms, 17000ms, 21100ms, 27500ms });
-            _scheduler.Schedule(5400ms, [this](TaskContext)
+            Act(NPC_AZUREGOS, ACTION_TO_THE_LEDGE);
+            Speech(SAY_AZUREGOS_RIFT, { 4070ms, 21030ms, 25040ms, 31510ms });
+            _scheduler.Schedule(9690ms, [this](TaskContext)
             {
                 if (Player* mage = FindScenarioPlayer(instance))
                     mage->CastSpell(mage, SPELL_CONVERSATION_RIFT, true);
             });
-            _scheduler.Schedule(30500ms, [this](TaskContext) { _credits.Credit(STEP_THE_WAY_OUT_IS_THROUGH, { EVENT_RIFT_REACHED }); });
+            _scheduler.Schedule(34740ms, [this](TaskContext) { _credits.Credit(STEP_THE_WAY_OUT_IS_THROUGH, { EVENT_RIFT_REACHED }); });
+        }
+
+        void AzuregosBecomesTheDragon()
+        {
+            _dragonComing = true;
+            if (Creature* azuregos = Get(NPC_AZUREGOS))
+            {
+                azuregos->GetMotionMaster()->Clear();
+                azuregos->GetMotionMaster()->MoveJumpWithGravity(AzuregosLeaps, 8.0f, 19.865f);
+            }
+            _scheduler.Schedule(1620ms, [this](TaskContext)
+            {
+                Creature* azuregos = Get(NPC_AZUREGOS);
+                if (!azuregos)
+                    return;
+
+                if (Player* mage = FindScenarioPlayer(instance))
+                    azuregos->SendPlaySpellVisual(mage, SPELL_VISUAL_AZUREGOS_CHANGES, 0, 0, 0.0f);
+                azuregos->CastSpell(azuregos, SPELL_COSMETIC_ALPHA_STATE_0, true);
+            });
+            _scheduler.Schedule(2030ms, [this](TaskContext)
+            {
+                _dragonComing = false;
+                instance->SummonCreature(NPC_AZUREGOS_FLYING, AzuregosAtTheRift);
+                if (Creature* azuregos = Get(NPC_AZUREGOS))
+                    azuregos->DespawnOrUnsummon();
+            });
         }
 
         void BilaalIsBeaten()
@@ -609,6 +691,34 @@ public:
             }
         }
 
+        void ProjectFromTheMiddle(ProjectionRing const& ring) const
+        {
+            for (uint32 i = 0; i < ring.Count; ++i)
+            {
+                Creature* projection = instance->SummonCreature(NPC_ARCANE_PROJECTION, ProjectionsComeFrom);
+                if (!projection)
+                    continue;
+
+                float const outward = float(M_PI) * 2.0f * i / ring.Count;
+                projection->GetMotionMaster()->LaunchMoveSpline([ring, outward](Movement::MoveSplineInit& init)
+                {
+                    Movement::PointsArray path;
+                    path.emplace_back(ProjectionsComeFrom.GetPositionX(), ProjectionsComeFrom.GetPositionY(), ProjectionsComeFrom.GetPositionZ());
+                    for (uint32 step = 0; step < 16; ++step)
+                    {
+                        float const angle = outward - float(M_PI) * 2.0f * step / 16;
+                        path.emplace_back(ring.X + ring.Radius * std::cos(angle), ring.Y + ring.Radius * std::sin(angle), ring.Z);
+                    }
+                    init.MovebyPath(path);
+                    init.SetFly();
+                    init.SetSmooth();
+                    init.SetCyclic();
+                    init.SetUncompressed();
+                    init.SetVelocity(LaterProjectionSpeed);
+                });
+            }
+        }
+
         void ScrollPlaced(uint32 dome)
         {
             if (_scrolls & (1 << dome))
@@ -621,7 +731,7 @@ public:
             {
                 case 0:
                     for (ProjectionRing const& ring : LaterProjections)
-                        Project(ring);
+                        ProjectFromTheMiddle(ring);
                     _scheduler.Schedule(1400ms, [this](TaskContext) { Whisper(WHISPER_ALUNETH_SCROLL); });
                     break;
                 case 1:
@@ -636,9 +746,11 @@ public:
                     {
                         aluneth->CastSpell(aluneth, SPELL_ALUNETH_FREED, true);
                         aluneth->PlayDirectSound(SOUND_ALUNETH_FREED);
-                        // Retail's object to click is later than Legion: here the staff itself is taken
+                        // Retail's object to click is later than Legion: here the staff itself is taken. A client is only told of the
+                        // gossip flag when there is a menu
                         aluneth->SetFaction(FACTION_FRIENDLY);
                         aluneth->SetImmuneToPC(false);
+                        aluneth->SetGossipMenuId(GOSSIP_MENU_ALUNETH);
                         aluneth->SetNpcFlag(UNIT_NPC_FLAG_GOSSIP);
                     }
                     _scheduler.Schedule(4100ms, [this](TaskContext) { Whisper(WHISPER_ALUNETH_LAST); });
@@ -676,22 +788,40 @@ public:
         // Nobody falls to death from the platform: a wind throws them up and sets them down again
         void Crosswind(Player* player)
         {
-            if (player->GetPositionY() > 7180.0f || player->GetPositionZ() > BelowThePlatformZ || player->GetVehicle() || player->HasAura(SPELL_CROSSWIND))
+            if (player->GetPositionY() > 7180.0f || player->GetPositionZ() > BelowThePlatformZ || player->GetVehicle())
                 return;
 
-            player->CastSpell(player, SPELL_CROSSWIND, true);
-            player->m_Events.AddEventAtOffset([player]()
+            if (_fallen)
             {
-                if (!player->IsInWorld() || !player->IsAlive() || player->IsBeingTeleported() || player->GetMapId() != MAP_NEXUS_VAULT)
+                if (player->GetPositionZ() < ThroughTheWindZ)
+                    SetDown(player);
+                return;
+            }
+
+            _fallen = true;
+            player->CastSpell(player, SPELL_CROSSWIND, true);
+            _scheduler.Schedule(5s, [this, guid = player->GetGUID(), fall = ++_fall](TaskContext)
+            {
+                if (fall != _fall)
                     return;
-                Position const* nearest = &CrosswindPlaces[0];
-                for (Position const& place : CrosswindPlaces)
-                    if (player->GetExactDist2d(place) < player->GetExactDist2d(*nearest))
-                        nearest = &place;
-                Position target = *nearest;
-                target.SetOrientation(player->GetOrientation());
-                player->NearTeleportTo(target);
-            }, 5s);
+
+                _fallen = false;
+                if (Player* player = instance->GetPlayer(guid); player && player->IsAlive() && !player->IsBeingTeleported())
+                    SetDown(player);
+            });
+        }
+
+        void SetDown(Player* player)
+        {
+            ++_fall;
+            _fallen = false;
+            Position const* nearest = &CrosswindPlaces[0];
+            for (Position const& place : CrosswindPlaces)
+                if (player->GetExactDist2d(place) < player->GetExactDist2d(*nearest))
+                    nearest = &place;
+            Position target = *nearest;
+            target.SetOrientation(player->GetOrientation());
+            player->NearTeleportTo(target);
         }
 
         void Speech(uint8 firstText, std::array<Milliseconds, 4> const& times)
@@ -750,8 +880,11 @@ public:
         ObjectGuid _barrier;
         uint32 _stepId = 0;
         uint32 _watch = 0;
+        uint32 _fall = 0;
+        bool _fallen = false;
         uint32 _scrolls = 0;
         bool _started = false;
+        bool _prisonerHeard = false;
         bool _bondsHeard = false;
         bool _barrierOpen = false;
         bool _energyHeard = false;
@@ -778,6 +911,7 @@ struct npc_azuregos_bound : public ScriptedAI
     void JustAppeared() override
     {
         me->SetReactState(REACT_PASSIVE);
+        me->SetAIAnimKitId(ANIM_KIT_LIES_DOWN);
         DoCastSelf(SPELL_VOID_BINDING, true);
     }
 };
@@ -793,6 +927,12 @@ struct npc_nexus_vault_scion : public ScriptedAI
         me->SetImmuneToAll(_waiting);
     }
 
+    void JustAppeared() override
+    {
+        if (_waiting)
+            DoCastSelf(SPELL_ARCANE_SHIELD, true);
+    }
+
     // The one before is dead
     void DoAction(int32 action) override
     {
@@ -800,14 +940,11 @@ struct npc_nexus_vault_scion : public ScriptedAI
             return;
 
         _waiting = false;
+        me->RemoveAurasDueToSpell(SPELL_ARCANE_SHIELD);
         me->SetImmuneToAll(false);
-        // Unless the mage is faster
-        me->m_Events.AddEventAtOffset([this]()
-        {
-            if (me->IsAlive() && !me->IsEngaged())
-                if (Player* player = me->SelectNearestPlayer(60.0f))
-                    AttackStart(player);
-        }, 7s);
+        if (me->IsAlive() && !me->IsEngaged())
+            if (Player* player = me->SelectNearestPlayer(60.0f))
+                AttackStart(player);
     }
 
     void JustEngagedWith(Unit* /*who*/) override
@@ -861,12 +998,83 @@ private:
     bool _waiting;
 };
 
+// Two pairs of a Nexus-Stalker and an Aberrant fight each other before the Librarium. Neither wins: they stay at 65 of 100 health
+// until the mage takes a hand, and the one that is left recovers
+static void FightEachOther(Creature* me, uint32 enemyEntry, uint32 faction)
+{
+    me->m_Events.AddEventAtOffset([me, enemyEntry, faction]()
+    {
+        if (!me->HasStringId("NexusVaultTunnelFight") || !me->IsAlive() || me->IsEngaged())
+            return;
+
+        me->SetFaction(faction);
+        Creature* enemy = me->FindNearestCreature(enemyEntry, 10.0f);
+        if (!enemy)
+            return;
+
+        me->OverrideSparringHealthPct(65.0f);
+        me->SetHealth(me->CountPctFromMaxHealth(65));
+        me->AI()->AttackStart(enemy);
+    }, 1s);
+}
+
+// 106569 - Arcane Aberrant
+struct npc_nexus_vault_aberrant : public ScriptedAI
+{
+    npc_nexus_vault_aberrant(Creature* creature) : ScriptedAI(creature) { }
+
+    void Reset() override
+    {
+        _scheduler.CancelAll();
+        FightEachOther(me, NPC_STALKER, FACTION_TUNNEL_ABERRANT);
+    }
+
+    void JustEngagedWith(Unit* /*who*/) override
+    {
+        Every(1ms, 1200ms, SPELL_ARCANE_BARRAGE_ABERRANT);
+        Every(7s, 20s, SPELL_ARCANE_MISSILES_ABERRANT);
+        _scheduler.Schedule(6s, 9s, [this](TaskContext quickening)
+        {
+            DoCastSelf(SPELL_QUICKENING_ABERRANT, true);
+            quickening.Repeat(32s);
+        });
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        if (!UpdateVictim())
+            return;
+        _scheduler.Update(diff);
+    }
+
+private:
+    void Every(Milliseconds first, Milliseconds again, uint32 spellId)
+    {
+        _scheduler.Schedule(first, [this, again, spellId](TaskContext task)
+        {
+            if (me->HasUnitState(UNIT_STATE_CASTING))
+            {
+                task.Repeat(200ms);
+                return;
+            }
+            DoCastVictim(spellId);
+            task.Repeat(again);
+        });
+    }
+
+    TaskScheduler _scheduler;
+};
+
 // 106710 - Voidtouched Nexus-Stalker
 struct npc_nexus_vault_stalker : public ScriptedAI
 {
     npc_nexus_vault_stalker(Creature* creature) : ScriptedAI(creature) { }
 
-    void Reset() override { _scheduler.CancelAll(); }
+    void Reset() override
+    {
+        _scheduler.CancelAll();
+        FightEachOther(me, NPC_ABERRANT, FACTION_TUNNEL_STALKER);
+    }
 
     void JustEngagedWith(Unit* /*who*/) override
     {
@@ -947,6 +1155,21 @@ struct npc_azuregos_companion : public ScriptedAI
             damage = 0;
     }
 
+    // Ahead to the ledge, whatever he was doing and however far behind he was
+    void DoAction(int32 action) override
+    {
+        if (action != ACTION_TO_THE_LEDGE)
+            return;
+
+        _atTheLedge = true;
+        me->InterruptNonMeleeSpells(true);
+        me->GetMotionMaster()->Clear();
+        if (Player* mage = FindScenarioPlayer(me->GetMap()); mage && !me->IsWithinDist(mage, 20.0f))
+            me->NearTeleportTo(mage->GetNearPosition(3.0f, float(M_PI)));
+        // A move in the same update as the teleport would start from the old place and undo it
+        me->m_Events.AddEventAtOffset([this]() { me->GetMotionMaster()->MovePoint(0, AzuregosOnTheLedge); }, 200ms);
+    }
+
     void EnterEvadeMode(EvadeReason /*why*/) override { }
 
     void UpdateAI(uint32 diff) override
@@ -956,6 +1179,8 @@ struct npc_azuregos_companion : public ScriptedAI
         if (_timer < 1000)
             return;
         _timer = 0;
+        if (_atTheLedge)
+            return;
 
         Player* mage = FindScenarioPlayer(me->GetMap());
         if (!mage || !mage->IsAlive())
@@ -965,6 +1190,14 @@ struct npc_azuregos_companion : public ScriptedAI
         {
             me->InterruptNonMeleeSpells(true);
             me->NearTeleportTo(mage->GetNearPosition(3.0f, float(M_PI) / 2.0f));
+            Follow(mage);
+            return;
+        }
+
+        // A mage who runs on is not left alone for a fight
+        if (_fighting && !me->IsWithinDist(mage, 30.0f))
+        {
+            me->InterruptNonMeleeSpells(true);
             Follow(mage);
             return;
         }
@@ -987,7 +1220,7 @@ struct npc_azuregos_companion : public ScriptedAI
             return;
         }
 
-        if (!me->IsWithinDist(target, 28.0f) || !me->IsWithinLOSInMap(target))
+        if (!me->IsWithinDist(mage, 30.0f) || !me->IsWithinDist(target, 28.0f) || !me->IsWithinLOSInMap(target))
         {
             if (_fighting)
                 Follow(mage);
@@ -1021,6 +1254,7 @@ private:
 
     uint32 _timer = 0;
     uint32 _evocation = 20000;
+    bool _atTheLedge = false;
     bool _fighting = false;
 };
 
@@ -1037,6 +1271,8 @@ struct npc_echo_of_aluneth : public ScriptedAI
         {
             if (Later(missiles))
                 return;
+            // It keeps the place where it first casts
+            SetCombatMovement(false);
             DoCastVictim(SPELL_ARCANE_MISSILES);
             missiles.Repeat(17s, 28s);
         });
@@ -1044,7 +1280,8 @@ struct npc_echo_of_aluneth : public ScriptedAI
         {
             if (Later(barrage))
                 return;
-            DoCastVictim(SPELL_ARCANE_BARRAGE);
+            me->SetFacingTo(BarrageFacing);
+            DoCastSelf(SPELL_ARCANE_BARRAGE);
             barrage.Repeat(28s, 37s);
         });
         _scheduler.Schedule(22s, [this](TaskContext quickening)
@@ -1280,11 +1517,47 @@ struct npc_azuregos_flying : public ScriptedAI
 
     void DoAction(int32 action) override
     {
-        if (action == ACTION_BILAAL_BEATEN && !_arrived)
+        if (action != ACTION_BILAAL_BEATEN)
+            return;
+
+        _arrived = true;
+        _scheduler.CancelAll();
+        me->RemoveNpcFlag(UNIT_NPC_FLAG_SPELLCLICK);
+        me->GetMotionMaster()->Clear();
+        me->StopMoving();
+        // From anywhere on his round he is overhead at the same time: what he says goes on by the clock
+        _scheduler.Schedule(6070ms, [this](TaskContext)
         {
-            _arrived = true;
-            Circle();
-        }
+            float const way = me->GetExactDist(AzuregosTurnsIn) + AzuregosTurnsIn.GetExactDist(AzuregosOverhead);
+            Fly({ AzuregosTurnsIn, AzuregosOverhead }, way / 6.06f, POINT_LANDING);
+        });
+        _scheduler.Schedule(12130ms, [this](TaskContext) { Fly({ AzuregosLands }, 15.0f, POINT_LANDING); });
+        _scheduler.Schedule(13780ms, [this](TaskContext)
+        {
+            me->SetDisableGravity(false);
+            me->SetAnimTier(AnimTier::Ground);
+        });
+        _scheduler.Schedule(15820ms, [this](TaskContext) { DoCastSelf(SPELL_AZUREGOS_TRANSFORM_LANDED, true); });
+        _scheduler.Schedule(17030ms, [this](TaskContext)
+        {
+            me->SetDisplayId(DISPLAY_AZUREGOS_ELF);
+            me->SetAIAnimKitId(ANIM_KIT_WALKS_HURT);
+            me->GetMotionMaster()->LaunchMoveSpline([this](Movement::MoveSplineInit& init)
+            {
+                Movement::PointsArray path;
+                path.emplace_back(me->GetPositionX(), me->GetPositionY(), me->GetPositionZ());
+                for (Position const& position : { AzuregosWalksBy, AzuregosOpensPortal })
+                    path.emplace_back(position.GetPositionX(), position.GetPositionY(), position.GetPositionZ());
+                init.MovebyPath(path);
+                init.SetWalk(true);
+                init.SetVelocity(2.5f);
+            }, POINT_LANDING);
+        });
+        _scheduler.Schedule(23860ms, [this](TaskContext)
+        {
+            me->SetAIAnimKitId(0);
+            me->SetFacingTo(AzuregosOpensPortal.GetOrientation());
+        });
     }
 
     void UpdateAI(uint32 diff) override { _scheduler.Update(diff); }
@@ -1292,7 +1565,8 @@ struct npc_azuregos_flying : public ScriptedAI
 private:
     void Fly(std::vector<Position> const& way, float speed, uint32 point)
     {
-        me->GetMotionMaster()->LaunchMoveSpline([this, &way, speed](Movement::MoveSplineInit& init)
+        // Runs later than this call: the way has to be its own
+        me->GetMotionMaster()->LaunchMoveSpline([this, way, speed](Movement::MoveSplineInit& init)
         {
             Movement::PointsArray path;
             path.emplace_back(me->GetPositionX(), me->GetPositionY(), me->GetPositionZ());
@@ -1320,7 +1594,7 @@ private:
             init.SetSmooth();
             init.SetCyclic();
             init.SetUncompressed();
-            init.SetVelocity(8.3f);
+            init.SetVelocity(9.25f);
         });
     }
 
@@ -1329,7 +1603,7 @@ private:
     bool _arrived = false;
 };
 
-// 113142 - Arcane Projection: hit, it is harmless for 5 s
+// 113142 - Arcane Projection: a harmless wisp for 7 s when it is hit, and for 5 s when it flies into one of the domes
 struct npc_nexus_vault_projection : public ScriptedAI
 {
     npc_nexus_vault_projection(Creature* creature) : ScriptedAI(creature) { }
@@ -1345,7 +1619,7 @@ struct npc_nexus_vault_projection : public ScriptedAI
     {
         if (damage >= me->GetHealth())
             damage = me->GetHealth() - 1;
-        if (!me->HasAura(SPELL_ARCANE_PROJECTION_HIT))
+        if (_wisp <= 0)
             _hit = true;
     }
 
@@ -1353,29 +1627,42 @@ struct npc_nexus_vault_projection : public ScriptedAI
 
     void UpdateAI(uint32 diff) override
     {
-        if (_hit)
+        bool const inDome = std::any_of(DomePlaces.begin(), DomePlaces.end(), [this](Position const& dome) { return me->GetExactDist2d(dome) < DomeRadius; });
+        if (_wisp > 0)
         {
-            _hit = false;
-            me->RemoveAurasDueToSpell(SPELL_ARCANE_PROJECTION);
-            if (!me->HasAura(SPELL_ARCANE_PROJECTION_HIT))
-                DoCastSelf(SPELL_ARCANE_PROJECTION_HIT, true);
+            _wisp -= diff;
+            if (_wisp <= 0)
+            {
+                me->RemoveAurasDueToSpell(SPELL_ARCANE_PROJECTION_HIT);
+                me->RemoveUnitFlag(UNIT_FLAG_UNINTERACTIBLE);
+                me->SetFullHealth();
+                me->CombatStop();
+                DoCastSelf(SPELL_ARCANE_PROJECTION, true);
+            }
         }
+        else if (_hit)
+            BecomeWisp(7000);
+        else if (inDome && !_inDome)
+            BecomeWisp(5000);
 
-        _timer += diff;
-        if (_timer < 500)
-            return;
-        _timer = 0;
-        if (!me->HasAura(SPELL_ARCANE_PROJECTION) && !me->HasAura(SPELL_ARCANE_PROJECTION_HIT))
-        {
-            me->SetFullHealth();
-            me->CombatStop();
-            DoCastSelf(SPELL_ARCANE_PROJECTION, true);
-        }
+        _hit = false;
+        _inDome = inDome;
     }
 
 private:
-    uint32 _timer = 0;
+    void BecomeWisp(int32 duration)
+    {
+        _wisp = duration;
+        me->RemoveAurasDueToSpell(SPELL_ARCANE_PROJECTION);
+        DoCastSelf(SPELL_ARCANE_PROJECTION_HIT, true);
+        if (Aura* aura = me->GetAura(SPELL_ARCANE_PROJECTION_HIT))
+            aura->SetDuration(duration);
+        me->SetUnitFlag(UNIT_FLAG_UNINTERACTIBLE);
+    }
+
+    int32 _wisp = 0;
     bool _hit = false;
+    bool _inDome = false;
 };
 
 // 106756 - Aluneth. Three scrolls, and the staff can be taken
@@ -1427,6 +1714,38 @@ private:
     bool _hit = false;
 };
 
+// The orbs of the barrage are gone at the end of their way
+struct at_nexus_vault_barrage_orb : at_nexus_vault_missile<SPELL_ARCANE_BARRAGE_HIT, true>
+{
+    using at_nexus_vault_missile::at_nexus_vault_missile;
+
+    void OnDestinationReached() override { at->Remove(); }
+};
+
+// 216903, 216904 - Arcane Barrage: the orbs start up to 10 yards from a place 30 yards behind the Echo, and 15 yards from the Echo on
+// any side. All of them fly the same way
+class spell_nexus_vault_arcane_barrage : public SpellScript
+{
+    void SetDest(SpellDestination& dest)
+    {
+        bool const behind = GetSpellInfo()->Id == SPELL_ARCANE_BARRAGE_BEHIND;
+        float const angle = frand(0.0f, 2.0f * float(M_PI));
+        float const distance = behind ? frand(0.0f, 10.0f) : 15.0f;
+        float const back = behind ? 30.0f : 0.0f;
+        Position pos = GetCaster()->GetPosition();
+        pos.m_positionX += distance * std::cos(angle) - back * std::cos(BarrageFacing);
+        pos.m_positionY += distance * std::sin(angle) - back * std::sin(BarrageFacing);
+        pos.SetOrientation(BarrageFacing);
+        dest.Relocate(pos);
+    }
+
+    void Register() override
+    {
+        OnDestinationTargetSelect += SpellDestinationTargetSelectFn(spell_nexus_vault_arcane_barrage::SetDest, EFFECT_0,
+            m_scriptSpellId == SPELL_ARCANE_BARRAGE_BEHIND ? TARGET_DEST_DEST_RANDOM : TARGET_DEST_DEST_RADIUS);
+    }
+};
+
 // 6667, 6668, 6669 - Force of Gravity: stronger each time
 struct at_nexus_vault_gravity : AreaTriggerAI
 {
@@ -1453,6 +1772,18 @@ private:
             case SPELL_FORCE_OF_GRAVITY_2: return -4.0f;
             default: return -7.0f;
         }
+    }
+};
+
+// 11418 - Unstable ground: the clouds across the way to the Librarium, which a mage blinks over
+struct at_nexus_vault_unstable_ground : AreaTriggerAI
+{
+    using AreaTriggerAI::AreaTriggerAI;
+
+    void OnUnitEnter(Unit* unit) override
+    {
+        if (Player* player = unit->ToPlayer())
+            player->CastSpell(player, SPELL_UNSTABLE_GROUND, true);
     }
 };
 
@@ -1506,7 +1837,7 @@ private:
 using at_nexus_vault_gravity_bomb = at_nexus_vault_missile<SPELL_GRAVITY_BOMB_HIT, true>;
 using at_nexus_vault_icicle = at_nexus_vault_missile<SPELL_ICICLE_HIT, false>;
 using at_nexus_vault_arcane_orb = at_nexus_vault_missile<SPELL_ARCANE_ORB_HIT, false>;
-using at_nexus_vault_barrage = at_nexus_vault_missile<SPELL_ARCANE_BARRAGE_HIT, true>;
+using at_nexus_vault_barrage = NexusVault::at_nexus_vault_barrage_orb;
 
 // 225023, 225025, 225026 - Placing Ancient Scroll of Meitre. The spells send the events of the step themselves
 class spell_mage_place_scroll_of_meitre : public SpellScript
@@ -1560,6 +1891,7 @@ void AddSC_instance_nexus_vault()
     new instance_nexus_vault();
     RegisterCreatureAI(npc_azuregos_bound);
     RegisterCreatureAI(npc_nexus_vault_scion);
+    RegisterCreatureAI(npc_nexus_vault_aberrant);
     RegisterCreatureAI(npc_nexus_vault_stalker);
     RegisterCreatureAI(npc_nexus_vault_unstable_energy);
     RegisterCreatureAI(npc_azuregos_companion);
@@ -1575,7 +1907,9 @@ void AddSC_instance_nexus_vault()
     RegisterAreaTriggerAI(at_nexus_vault_barrage);
     RegisterAreaTriggerAI(at_nexus_vault_gravity);
     RegisterAreaTriggerAI(at_nexus_vault_gravity_bomb);
+    RegisterAreaTriggerAI(at_nexus_vault_unstable_ground);
     RegisterAreaTriggerAI(at_nexus_vault_dome);
+    RegisterSpellScript(spell_nexus_vault_arcane_barrage);
     RegisterSpellScript(spell_mage_place_scroll_of_meitre);
     RegisterSpellScript(spell_mage_wield_aluneth);
 }
