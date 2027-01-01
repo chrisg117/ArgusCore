@@ -64,7 +64,7 @@ enum class AreaTriggerCreatePropertiesFlag : uint32
     HasDynamicShape                = 0x00002,
     HasAttached                    = 0x00004,
     HasFaceMovementDir             = 0x00008,
-    HasFollowsTerrain              = 0x00010, // NYI
+    HasFollowsTerrain              = 0x00010,
     AlwaysExterior                 = 0x00020,
     HasTargetRollPitchYaw          = 0x00040, // NYI
     HasAnimId                      = 0x00080, // DEPRECATED

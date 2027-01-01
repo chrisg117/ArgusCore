@@ -1017,6 +1017,9 @@ void AreaTrigger::InitSplineOffsets(std::vector<Position> const& offsets, Option
     float angleSin = std::sin(GetOrientation());
     float angleCos = std::cos(GetOrientation());
 
+    // Everything else flies level: the ground below its path, or the lack of it, is nothing to it
+    bool followsTerrain = GetCreateProperties() && GetCreateProperties()->Flags.HasFlag(AreaTriggerCreatePropertiesFlag::HasFollowsTerrain);
+
     // This is needed to rotate the spline, following caster orientation
     std::vector<G3D::Vector3> rotatedPoints;
     rotatedPoints.resize(offsets.size());
@@ -1027,7 +1030,8 @@ void AreaTrigger::InitSplineOffsets(std::vector<Position> const& offsets, Option
         rotatedPoints[i].y = GetPositionY() + (offset.GetPositionY() * angleCos + offset.GetPositionX() * angleSin);
         rotatedPoints[i].z = GetPositionZ();
 
-        UpdateAllowedPositionZ(rotatedPoints[i].x, rotatedPoints[i].y, rotatedPoints[i].z);
+        if (followsTerrain)
+            UpdateAllowedPositionZ(rotatedPoints[i].x, rotatedPoints[i].y, rotatedPoints[i].z);
         rotatedPoints[i].z += offset.GetPositionZ();
     }
 
